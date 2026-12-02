@@ -1597,21 +1597,26 @@ export class EnergyFlowView {
     const cfg = this.cfg, color = this.colors;
     const b1 = cfg.battery1.show ? state.battery1 || {} : {}, b2 = cfg.battery2.show ? state.battery2 || {} : {};
     const solar = cfg.solar.show ? Math.max(0, flow(state.solar)) : 0;
-    const b1w = flow(b1.power), b2w = flow(b2.power), grid = flow(state.grid);
+    const offgrid = state.offgrid ?? cfg.offgrid ?? false;
+    this.svg.classList.toggle("ef-offgrid", offgrid);
+    const outage = offgrid && state.gridVoltage === 0;
+    this.svg.classList.toggle("ef-grid-outage", outage);
+    const gridPower = offgrid ? 0 : state.grid;
+    const b1w = flow(b1.power), b2w = flow(b2.power), grid = flow(gridPower);
     let home = state.home;
     // Home worked out from the others only when every part in the picture has a reading: with one sensor unavailable
     // the sum would be wrong, so home shows a dash too. The car is apart from home: what it takes (+) or gives (−)
     // is set aside first, when there is a reading for it.
     // A car with a sensor set up counts even when its reading is unavailable (then home is unknown too).
     const carIn = cfg.ev?.entity || !missing(state.ev) ? (missing(state.ev) ? null : -state.ev) : false;
-    const inputs = [state.grid, cfg.solar.show && state.solar, cfg.battery1.show && b1.power, cfg.battery2.show && b2.power,
+    const inputs = [gridPower, cfg.solar.show && state.solar, cfg.battery1.show && b1.power, cfg.battery2.show && b2.power,
       carIn].filter((v) => v !== false);
     if (missing(home) && inputs.every((v) => !missing(v))) {
       home = Math.max(0, inputs.reduce((sum, v) => sum + v, 0));
     }
     this.text("ef-solar", kw(missing(state.solar) ? null : Math.max(0, state.solar)), !solar);
     this.text("ef-home", kw(home), !flow(home));
-    this.text("ef-grid", kw(state.grid), !grid);
+    this.text("ef-grid", outage ? "Grid outage" : offgrid ? "Off-grid" : kw(gridPower), !grid && !offgrid);
     // The garage is on or off in the config: on, its shutter is up and the car shows, charging or not. The EV label
     // shows whenever there is a power or charge reading for the car (0 kW still shows its charge), the garage shut
     // too: then it points at the door.

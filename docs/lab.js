@@ -28,6 +28,7 @@
     battery2: { show: true, name: "Battery 2", color: "#4aa5f2", face: "#4b4e54" },
     ev: { show: false, name: "EV", color: "#9b7bea" },
     garage: "closed",
+    offgrid: false,
     lights: "on",
   };
   // Home's other loads in Try it, as shares of the home reading: they are part of it, so never add up to more.
@@ -125,7 +126,10 @@
     if (!state.derive) return;
     // net power from solar, the batteries and the car (the car takes + or gives −)
     const net = (c.solar.show ? p.solar : 0) + (c.battery1.show ? p.b1 : 0) + (c.battery2.show ? p.b2 : 0) - (evLive() ? p.ev : 0);
-    if (state.derive === "grid") p.grid = +(p.home - net).toFixed(1);
+    if (c.offgrid) {
+      p.grid = 0;
+      p.home = Math.max(0, +net.toFixed(1));
+    } else if (state.derive === "grid") p.grid = +(p.home - net).toFixed(1);
     else {
       p.home = Math.max(0, +(net + p.grid).toFixed(1));
       if (net + p.grid < 0) p.grid = +(-net).toFixed(1);  // more than home could take: the rest goes out to the street
@@ -455,7 +459,7 @@
     { key: "solar", sliders: [["solar", 0, 5]], show: "show", colors: [["color", "Flow"]] },
     { key: "battery1", sliders: [["b1", -5, 5], ["b1soc", 0, 100, "Charge"]], show: "show", colors: [["color", "Flow"], ["face", "Glass"]] },
     { key: "battery2", sliders: [["b2", -5, 5], ["b2soc", 0, 100, "Charge"]], show: "show", colors: [["color", "Flow"], ["face", "Glass"]] },
-    { key: "grid", sliders: [["grid", -20, 30]], colors: [["color", "Flow"]] },
+    { key: "grid", sliders: [["grid", -20, 30]], colors: [["color", "Flow"]], toggle: ["offgrid", "Off-grid", true, false] },
     { key: "home", sliders: [["home", 0, 12]], colors: [], toggle: ["lights", "Lights", "on", "off"] },
     { key: "ev", sliders: [["ev", -3, 7], ["evsoc", 0, 100, "Charge"]], show: "show", toggle: ["garage", "Garage", "open", "closed"], colors: [["color", "Flow"]] },
   ];
@@ -515,6 +519,7 @@
       }
       for (const [key, min, max, sub] of row.sliders) {
         const track = slider(key, min, max, sub ? 1 : 0.1, sub ? "%" : "kW");
+        if (c.offgrid && (key === "grid" || key === "home")) sliders[key].input.disabled = true;
         if (sub) {
           const line = document.createElement("div");
           line.className = "prow-sub";
@@ -573,6 +578,7 @@
     if (c.battery2.show) block("battery2", [["power", "sensor.battery_2_power"], ["soc", "sensor.battery_2_charge"]]);
     else lines.push("battery2: false");
     if (c.garage === "open") lines.push("garage: on");
+    if (c.offgrid) lines.push("offgrid: yes");
     if (c.lights === "off") lines.push("lights: off");
     if (c.ev.show) {
       lines.push("ev:", "  entity: sensor.ev_charger_power", "  soc: sensor.ev_battery_level");
