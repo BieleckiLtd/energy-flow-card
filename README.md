@@ -48,15 +48,24 @@ battery2:
   soc: sensor.battery2_level
 # battery2: false                      # only one battery (either can go): its label and the grid's are then centred
 # garage: on                           # shutter rolled up (or a cover entity): the car and its wall charger
+# offgrid: binary_sensor.gateway_off_grid  # or yes / no
 # lights: light.living_room             # house lights: on, off or an entity; tap the window to toggle
 # theme: light                        # auto (follows Home Assistant), light or dark, or an input_select / input_boolean entity
+# popup: false                         # turn off custom details popups to open Home Assistant's native entity dialog instead
+# time_format: "24"                    # auto (default), "12" or "24" for popup charts and forecasts
 # ev: sensor.ev_charger_power          # the car's power, + charging, − giving power out
+# solar:
+#   entity: sensor.solar_power
+#   arrays:                            # optional: PVWatts solar forecast (with Open-Meteo)
+#     - { name: Roof SW, size: 2.05, tilt: 4/12, azimuth: 225, dc_ac: 1.2, losses: 14 }
 ```
 
 | Option | For | Meaning |
 | --- | --- | --- |
 | `entity` | solar, grid, home | Power sensor (W, kW or MW) |
 | `import` / `export` | grid | Two positive sensors instead of one signed one |
+| `voltage` | grid | Optional utility-side AC voltage sensor in volts. While off-grid, a reading of 0 V turns the grid cross red. A positive or missing reading leaves it amber. |
+| `offgrid` | card | Choose Yes or No in the visual editor, or supply a binary sensor or input boolean. Yes or an active sensor draws the open grid connection and stops grid flow. No (default) restores the normal meter and animation. |
 | `power`, `soc` | battery1, battery2 | Signed power sensor and charge (%) |
 | `discharge` / `charge` | battery1, battery2 | Two positive sensors instead of one signed one |
 | `invert` | grid, batteries, ev, extras | Flip the sign if your sensor counts the other way |
@@ -74,10 +83,13 @@ battery2:
 | `title` | card | Optional heading |
 | `effects` | card | Level of detail: `auto` (default), `high`, `medium` or `low`. With `auto`, where the animation stays choppy the card asks which level to use and keeps the answer on that device |
 | `theme` | card | `auto` (default) follows Home Assistant's light or dark mode; `light` or `dark` keeps one; or an `input_select` / `select` (options `light`, `dark`, `auto`) or `input_boolean` (on = dark) entity, to switch from the dashboard. Light mode has a pale sky and ground, light walls under a grey roof and dark labels; colours you set yourself are kept |
+| `popup` | card | `true` (default) opens the card's built-in details popups (interactive Day/Week/Month/Year trend charts, power breakdown, and weather/solar forecasts) when you tap a label or the sky. Set `popup: false` to open Home Assistant's native `more-info` dialog instead |
+| `time_format` | card | Clock style for popup charts and weather forecasts: `auto` (default, follows Home Assistant / device locale), `"24"` or `"12"` |
+| `arrays` | solar | Optional list of solar arrays (`{ name, size, tilt, azimuth, dc_ac, losses }`) for hourly and daily expected solar generation via Open-Meteo and the PVWatts model. `tilt` accepts degrees (`0–90`) or a roof pitch such as `4/12`; `azimuth` is compass degrees (`180` south, `225` SW, `270` west); `dc_ac` defaults to `1.2` and `losses` to `14` %. Optional `solar.latitude` / `solar.longitude` override the card's coordinates |
 | `time` | card | For trying the picture: an `input_datetime` (date and time) or timestamp sensor that the sun, moon and clock follow instead of now |
 | `look` | card | `glass`, `roof`, `wall`, `window`, `background` colours |
 
-Tap a label to open that sensor's details.
+Tap a label to open its details popup (or Home Assistant's entity dialog when `popup: false`), or tap the sky for the weather and solar forecast. Inside any popup, tap the info button in the top-right corner to open the underlying entity in Home Assistant.
 
 ## Older devices
 

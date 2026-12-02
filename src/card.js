@@ -3,6 +3,8 @@
 // through preview(), without Home Assistant.
 import { EnergyFlowView, DEFAULTS, WEATHERS, effectsLevel, validColor, christmasSeason, themed } from "./view.js";
 import { energySky } from "./sky.js";
+import { normalizeSolarArrays } from "./solar.js";
+import { EnergyFlowPopup, POPUP_CSS } from "./popup.js";
 import { SVG, VERSION, PULSE_PROFILE, PULSE_WORKER } from "./svg.js";
 
 // Home Assistant's weather states -> the picture's weather
@@ -16,13 +18,19 @@ const isEntity = (v) => typeof v === "string" && /^[a-z_]+\.[\w-]+$/i.test(v.tri
 // Entity states that count as open (the garage) or on (the lights). A cover still opening is drawn shut: its shutter
 // rolls up, and the car's pulses start, once it is all the way open; closing, it comes down at once.
 const OPEN = ["open", "on"], ON = ["on", "open"];
+const isOffGrid = (value) => ["yes", "on", "true", "1"].includes(String(value).trim().toLowerCase());
 
 // The config as written (YAML or the editor) -> every option filled in. A part given as a plain string is its entity.
 // festive: an easter egg, not in the editor or the README. Decorations from 6 December to 6 January, on unless
 // festive (or christmas, its name before 0.8) is false.
 export function normalizeConfig(config = {}) {
+  const tf = String(config.time_format ?? "").trim();
   const out = { title: config.title || "", weather: config.weather || "", temperature: config.temperature || "", latitude: config.latitude, longitude: config.longitude,
     festive: (config.festive ?? config.christmas) !== false, effects: effectsLevel(config.effects),
+    // Custom details popup on tap (default on); set popup: false to open Home Assistant's native more-info dialog.
+    popup: config.popup !== false,
+    // 12-hour or 24-hour clock in popups and charts, or auto (follows Home Assistant / device locale).
+    time_format: tf === "12" || tf === "24" ? tf : "auto",
     // auto, high, medium or low — or an entity (input_select / select) whose state chooses the detail level.
     effectsEntity: isEntity(config.effects) ? config.effects.trim() : "",
     // light or dark, or auto: Home Assistant's own dark mode (outside it, the device's). Or an entity (an input_select,
@@ -32,6 +40,8 @@ export function normalizeConfig(config = {}) {
     // For trying the picture: an entity holding a date and time (input_datetime, or a timestamp sensor) that the sky and
     // the clock follow instead of now.
     timeEntity: isEntity(config.time) ? config.time.trim() : "",
+    offgrid: isOffGrid(config.offgrid),
+    offgridEntity: isEntity(config.offgrid) ? config.offgrid.trim() : "",
     // The garage and the house lights: on or off, or an entity (a cover, switch or light) that says which and that a
     // tap on the shutter or the window toggles. Without one a tap toggles the picture alone.
     garage: [true, 1, "1", "open", "on"].includes(config.garage) ? "open" : "closed",
@@ -47,9 +57,14 @@ export function normalizeConfig(config = {}) {
     delete c.glass;
     const part = { ...DEFAULTS[key], ...c };
     for (const k of ["color", "face"]) if (part[k] && !validColor(part[k])) part[k] = DEFAULTS[key][k];
+    if (key === "solar") {
+      part.arrays = normalizeSolarArrays(c.arrays);
+      part.latitude = Number.isFinite(Number(c.latitude)) && c.latitude !== "" && c.latitude !== null ? Number(c.latitude) : undefined;
+      part.longitude = Number.isFinite(Number(c.longitude)) && c.longitude !== "" && c.longitude !== null ? Number(c.longitude) : undefined;
+    }
     if ("show" in DEFAULTS[key]) {
-      // The batteries are on unless switched off; solar shows once it has a sensor.
-      const hasEntity = !!(c.entity || c.power || c.soc || c.charge || c.discharge);
+      // The batteries are on unless switched off; solar shows once it has a sensor or configured arrays.
+      const hasEntity = !!(c.entity || c.power || c.soc || c.charge || c.discharge || (key === "solar" && part.arrays?.length));
       part.show = c.show ?? (config.preview || key.startsWith("battery") ? true : hasEntity);
     }
     out[key] = part;
@@ -81,18 +96,21 @@ export class EnergyFlowCard extends HTMLElement {
         :host { display: block; }
         ha-card, .card { overflow: hidden; contain: layout style; background: var(--efc-background, #17181a); border-radius: var(--ha-card-border-radius, 12px); }
         .card { display: block; }
-        .picture { contain: layout style paint; }
+        .picture { contain: layout style paint; touch-action: manipulation; }
         .title { margin: 0; padding: 14px 16px 0; font: 500 16px/1.3 var(--paper-font-body1_-_font-family, system-ui, sans-serif); color: #f1f1f1; }
         .light .title { color: #1d1e20; }
         /* Not an icon: back to SVG's own defaults, whatever the page around it inherits. */
         .picture svg { display: block; width: 100%; height: auto; fill: #000; stroke: none; stroke-width: 1; stroke-linecap: butt; stroke-linejoin: miter; letter-spacing: normal; }
+        ${POPUP_CSS}
       </style>
       <div class="card" part="card"><h2 class="title" hidden></h2><div class="picture"></div></div>`;
     this.picture = this.shadowRoot.querySelector(".picture");
     this.titleEl = this.shadowRoot.querySelector(".title");
     this.view = EnergyFlowCard.createView(this.picture);
+    this.popup = new EnergyFlowPopup(this);
     this.view.onVisible = () => { if (this.readingsPending) this.queueReadings(); };
     this.view.part("ef-labels").addEventListener("click", (e) => this.openMoreInfo(e));
+    this.view.part("ef-tap-sky")?.addEventListener("click", () => this.openWeather());
     this.view.part("ef-tap-garage").addEventListener("click", () => this.toggle("garage"));
     this.view.part("ef-tap-window").addEventListener("click", () => this.tapWindow());
     this.local = {};
@@ -132,6 +150,7 @@ export class EnergyFlowCard extends HTMLElement {
     clearInterval(this.clock);
     this.clock = null;
     this.scheme?.removeEventListener?.("change", this.onScheme);
+    this.popup?.close();
     this.view.suspend();
     // Moved on the dashboard or back on a view switch, it carries on as it was. Still off the page after a while, it
     // was thrown away (the editor makes cards anew): its GPU memory goes at once, which older devices need.
@@ -151,10 +170,12 @@ export class EnergyFlowCard extends HTMLElement {
     this.effectsMode = null;
     this.applyEffects();
     this.applyTheme();
+    this.popup?.resetWeather();
     for (const [id, part] of [["ef-solar-label", "solar"], ["ef-home-name", "home"], ["ef-home", "home"],
       ["ef-grid-name", "grid"], ["ef-grid", "grid"], ["ef-ev-label", "ev"], ["ef-b1-label", "battery1"], ["ef-b2-label", "battery2"]]) {
-      this.view.part(id).classList.toggle("ef-clickable", !!this.entityOf(part));
+      this.view.part(id).classList.toggle("ef-clickable", this.partClickable(part));
     }
+    this.view.part("ef-tap-sky")?.classList.toggle("ef-clickable", !!(this.config.weather || this.config.temperature || this.config.solar.arrays.length));
     this.render();
   }
 
@@ -284,10 +305,32 @@ export class EnergyFlowCard extends HTMLElement {
     return c.entity || c.power || c.soc || c.import || c.discharge || "";
   }
 
+  partClickable(part) {
+    if (this.entityOf(part)) return true;
+    if (part === "solar" && this.config.solar.arrays?.length) return true;
+    if (part === "home" && this.config.home.extras?.length) return true;
+    return false;
+  }
+
+  openWeather() {
+    if (!this._hass) return;
+    const hasLoc = Number.isFinite(Number(this.config.latitude ?? this._hass.config?.latitude))
+      && Number.isFinite(Number(this.config.longitude ?? this._hass.config?.longitude));
+    if (!this.config.weather && !this.config.temperature && !this.config.solar.arrays?.length && !hasLoc) return;
+    if (this.config.popup) {
+      this.popup.show("weather");
+      return;
+    }
+    const entityId = this.config.weather || this.config.temperature;
+    if (entityId) this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
+  }
+
   openMoreInfo(event) {
+    if (!this._hass) return;
     const extra = event.target.closest?.("[data-entity]")?.dataset.entity;
-    if (extra && this._hass) {
-      this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: extra }, bubbles: true, composed: true }));
+    if (extra) {
+      if (this.config.popup) this.popup.show("home", { extraEntity: extra });
+      else this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: extra }, bubbles: true, composed: true }));
       return;
     }
     const target = event.target.closest("[id]");
@@ -295,8 +338,13 @@ export class EnergyFlowCard extends HTMLElement {
       "ef-grid": "grid", "ef-grid-name": "grid", "ef-ev": "ev", "ef-ev-name": "ev" };
     let part = map[target?.id];
     if (!part) part = event.target.closest("#ef-b1-label") ? "battery1" : event.target.closest("#ef-b2-label") ? "battery2" : "";
-    const entityId = part && this.entityOf(part);
-    if (!entityId || !this._hass) return;
+    if (!part || !this.partClickable(part)) return;
+    if (this.config.popup) {
+      this.popup.show(part);
+      return;
+    }
+    const entityId = this.entityOf(part);
+    if (!entityId) return;
     this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
   }
 
@@ -312,6 +360,14 @@ export class EnergyFlowCard extends HTMLElement {
     if (v === null) return null;
     const unit = String(this._hass.states[entityId].attributes?.unit_of_measurement || "W").toLowerCase();
     return v * (UNIT[unit] ?? 1);
+  }
+
+  gridVolts(entityId) {
+    const sensor = this._hass?.states[entityId];
+    if (!sensor || !String(sensor.state ?? "").trim()) return null;
+    const value = Number(sensor.state);
+    const scale = { V: 1, mV: 0.001, kV: 1000 }[sensor.attributes?.unit_of_measurement ?? "V"];
+    return Number.isFinite(value) && scale ? value * scale : null;
   }
 
   // One signed reading from either a signed sensor or a pair of always-positive ones.
@@ -348,6 +404,8 @@ export class EnergyFlowCard extends HTMLElement {
       extras: cfg.home.extras.map((e) => ({ name: e.name || hass.states[e.entity]?.attributes?.friendly_name || e.entity,
         power: this.signed(e, "entity"), entity: e.entity })),
       grid: this.signed(cfg.grid, "entity", "import", "export"),
+      gridVoltage: this.gridVolts(cfg.grid.voltage),
+      offgrid: cfg.offgridEntity ? isOffGrid(hass.states[cfg.offgridEntity]?.state) : cfg.offgrid,
       ev: this.signed(cfg.ev, "entity"),
       evSoc: this.number(cfg.ev.soc),
       battery1: { power: this.signed(cfg.battery1, "power", "discharge", "charge"), soc: this.number(cfg.battery1.soc) },
@@ -381,6 +439,7 @@ export class EnergyFlowCard extends HTMLElement {
     const state = this.previewState || (this._hass ? this.readHass() : null);
     if (state) this.view.update({ ...state, garage: this.switchedOn("garage"), lights: this.switchedOn("lights"),
       decorations: this.switchedOn("lights") && (this.local.decorations ?? true) });
+    if (this.popup?.open) this.popup.refresh();
   }
 
   getCardSize() { return 7; }
@@ -396,6 +455,8 @@ export class EnergyFlowCard extends HTMLElement {
         { name: "title", selector: text },
         { name: "weather", selector: { entity: { domain: "weather" } } },
         { name: "temperature", selector: { entity: { domain: "sensor", device_class: "temperature" } } },
+        { name: "offgrid", default: "no", selector: { select: { mode: "dropdown", custom_value: true, options: [
+          { value: "no", label: "No" }, { value: "yes", label: "Yes" }] } } },
         { name: "garage", selector: { select: { mode: "dropdown", custom_value: true, options: [
           { value: "closed", label: "Off: shutter down" }, { value: "open", label: "On: the car and its wall charger" }] } } },
         { name: "lights", default: "on", selector: { select: { mode: "dropdown", custom_value: true, options: [
@@ -405,11 +466,22 @@ export class EnergyFlowCard extends HTMLElement {
           { value: "medium", label: "Medium" }, { value: "low", label: "Low" }] } } },
         { name: "theme", selector: { select: { mode: "dropdown", options: [
           { value: "auto", label: "Auto: follows Home Assistant" }, { value: "dark", label: "Dark" }, { value: "light", label: "Light" }] } } },
+        { name: "popup", default: true, selector: { boolean: {} } },
+        { name: "time_format", default: "auto", selector: { select: { mode: "dropdown", options: [
+          { value: "auto", label: "Auto: follows Home Assistant" }, { value: "24", label: "24-hour (14:00)" }, { value: "12", label: "12-hour (2:00 PM)" }] } } },
         { type: "expandable", name: "solar", title: "Solar", schema: [
           { name: "entity", selector: power }, { name: "name", selector: text }, color("color"),
-          { name: "show", selector: { boolean: {} } }] },
+          { name: "show", selector: { boolean: {} } },
+          { name: "arrays", selector: { object: { multiple: true, label_field: "name", description_field: "size", fields: {
+            name: { label: "Name", selector: text },
+            size: { label: "Size (kW)", required: true, selector: { number: { min: 0.1, max: 200, step: 0.01, mode: "box" } } },
+            tilt: { label: "Tilt (degrees or roof pitch like 4/12)", selector: text },
+            azimuth: { label: "Facing (° — 180 south, 225 SW, 270 west)", selector: { number: { min: 0, max: 359, step: 1, mode: "box" } } },
+            dc_ac: { label: "DC/AC ratio (panel kW ÷ inverter kW)", selector: { number: { min: 0.1, max: 3, step: 0.05, mode: "box" } } },
+            losses: { label: "Losses (%, usually 14)", selector: { number: { min: 0, max: 99, step: 1, mode: "box" } } } } } } }] },
         { type: "expandable", name: "grid", title: "Grid", schema: [
           { name: "entity", selector: power }, { name: "import", selector: power }, { name: "export", selector: power },
+          { name: "voltage", selector: { entity: { domain: "sensor", device_class: "voltage" } } },
           { name: "invert", selector: { boolean: {} } }, { name: "name", selector: text }, color("color")] },
         { type: "expandable", name: "home", title: "Home", schema: [
           { name: "entity", selector: power }, { name: "name", selector: text },
@@ -453,15 +525,21 @@ export class EnergyFlowCard extends HTMLElement {
 }
 
 const LABELS = {
-  title: "Title", weather: "Weather entity", temperature: "Outdoor temperature sensor (optional)", garage: "Garage (or a cover, switch or light entity; tap the shutter to toggle)", lights: "House lights (or a light or switch entity; tap the window to toggle)", effects: "Detail", theme: "Theme", entity: "Power sensor", import: "Import sensor (instead of one signed sensor)",
+  offgrid: "Off-grid",
+  voltage: "Utility-side AC voltage sensor (V)",
+  title: "Title", weather: "Weather entity", temperature: "Outdoor temperature sensor (optional)", garage: "Garage (or a cover, switch or light entity; tap the shutter to toggle)", lights: "House lights (or a light or switch entity; tap the window to toggle)", effects: "Detail", theme: "Theme", popup: "Details popup", time_format: "Time format", arrays: "Solar arrays (for expected generation)", entity: "Power sensor", import: "Import sensor (instead of one signed sensor)",
   export: "Export sensor", invert: "Flip the sign", name: "Name", color: "Flow colour (#rrggbb)", show: "Show in picture",
   power: "Power sensor", soc: "Charge (%) sensor", discharge: "Discharge sensor (instead of one signed sensor)",
   charge: "Charge sensor", face: "Glass cover colour (#rrggbb, any colour)", glass: "Solar glass", roof: "Roof", wall: "Wall",
   window: "Window", background: "Background", extras: "Other loads (listed above home)",
 };
 const HELPERS = {
+  offgrid: "Choose Yes to show the grid disconnected, or enter a binary sensor that turns on while off-grid.",
   temperature: "Above 30 °C the air shimmers; below 3 °C frost grows, fully at -10 °C. Without a sensor the weather entity's temperature is used.",
   effects: "Auto asks on a device where the animation is choppy, and keeps the answer there.",
+  popup: "Show history charts and weather/solar forecasts when you tap a label or the sky. Turn off to open Home Assistant's own entity dialog.",
+  time_format: "Clock style used in popup charts and weather forecasts.",
+  arrays: "One entry per set of panels facing one way. Uses Open-Meteo and the PVWatts model to predict hourly and daily solar output.",
   extras: "Pool, A/C, dishwasher... each with its own power sensor. Shown above the home reading; more than three scroll.",
   invert: "Grid: + is import. Batteries: + is discharging. EV: + is charging the car. Turn on if your sensor uses the other sign.",
 };

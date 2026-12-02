@@ -37,6 +37,11 @@
 .ef-lane{fill:none;stroke:#343434;stroke-width:13}
 .ef-pipe-shade{fill:none;stroke:#000;stroke-opacity:.3;stroke-width:4.2;transform:translate(.9px,4.2px)}
 .ef-grid-pipe .ef-pipe-shade{transform:translate(-4px,2.2px)}
+.ef-offgrid .ef-grid-pipe{clip-path:url(#ef-grid-gap)}
+#ef-grid-switch{display:none}
+.ef-offgrid #ef-grid-switch{display:inline}
+.ef-grid-outage #ef-grid-switch path:first-child{stroke:#831e19}
+.ef-grid-outage #ef-grid-switch path:last-child{stroke:#ff453a}
 /* The cold sky lifts the cover glass above the black silicon by day. */
 .ef-pv-skylight{opacity:1}
 .ef[data-time=night] .ef-pv-skylight{opacity:.1}
@@ -900,6 +905,7 @@
 <path id="ef-rail-b2" d="M527 886.24L583 874.2"/>
 <path id="ef-rail-house" d="M583 855.2L761 816.93"/>
 <path id="ef-rail-grid" d="M580.5 901V974Q580.5 989.5 594 994.4L960 1127.5"/>
+<clipPath id="ef-grid-gap"><path d="M0 0H675V1408H0Z M746 0H1170V1408H746Z"/></clipPath>
 <!-- Pulse paths run between the visible ends of each wire. -->
 <path id="ef-route-b1" d="M423.5 980.545H562.5"/>
 <path id="ef-route-b2" d="M529 999.545H562.5"/>
@@ -3200,6 +3206,10 @@
   <use href="#ef-rail-grid" class="ef-pipe-shade"/>
 </g>
 <path id="ef-grid-end" d="M850 1087.5L962 1128.2" fill="none" stroke="url(#ef-grid-fade)" stroke-width="15"/>
+<g id="ef-grid-switch" transform="translate(710 1037)" fill="none" stroke-linecap="round">
+  <path d="M-31 3L31 5 M3 -9L-2 16" stroke="#81430c" stroke-width="9"/>
+  <path d="M-31 -1L31 1 M3 -13L-2 12" stroke="#ffa32a" stroke-width="6"/>
+</g>
 
 <!-- Window rails follow the same ridge axis as the wall-mounted pipes. -->
 <path class="ef-light-only" d="M757 893.8L931.8 856.218" fill="none" stroke="#22252e" stroke-width="1.35" opacity=".55"/>
@@ -4009,7 +4019,8 @@
 <path class="ef-lead" id="ef-b2-lead" d="M495 1043.4V1132"/>
 <path class="ef-lead" id="ef-grid-lead" d="M895 1132V1072"/>
 <path class="ef-lead" id="ef-ev-lead" d="M102 369V796"/>
-<!-- What a tap opens or shuts: the garage doorway and the window (see the card) -->
+<!-- What a tap opens or shuts: the sky (weather/solar), the garage doorway and the window (see the card) -->
+<path id="ef-tap-sky" class="ef-tap" d="M0 0 H1170 V420 L981 420 L763 361.575 L672 382.14 L505 160.03 L0 268.605 Z"/>
 <path id="ef-tap-garage" class="ef-tap" d="M0 714 235 797.5 235 1047.5 0 964Z"/>
 <path id="ef-tap-window" class="ef-tap" d="M757 734.5 931.5 696.9825 931.5 855.4825 757 893Z"/>
 <g id="ef-labels">
