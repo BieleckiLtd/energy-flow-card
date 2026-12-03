@@ -41,6 +41,17 @@ jobs:
       - name: Build the card
         run: node build.mjs
 
+      - name: Put the card on the demo's Home dashboard
+        run: |
+          cp -r ha-demo/energyflow ha-frontend/demo/src/configs/
+          f=ha-frontend/demo/src/configs/demo-configs.ts
+          sed -i 's#sections: () => import("./sections").then((mod) => mod.demoSections),#sections: () => import("./energyflow").then((mod) => mod.demoEnergyFlow),#' "$f"
+          grep -q 'mod.demoEnergyFlow' "$f"
+          cp dist/energy-flow-card.js ha-demo/ef-sim.js ha-frontend/demo/public/
+          t=ha-frontend/demo/src/html/index.html.template
+          sed -i 's#<ha-demo></ha-demo>#<ha-demo></ha-demo>\n    <script type="module" src="/energy-flow-card.js"></script>\n    <script src="/ef-sim.js"></script>#' "$t"
+          grep -q 'energy-flow-card.js' "$t"
+
       - name: Build the Home Assistant frontend demo
         working-directory: ha-frontend
         env:
@@ -67,6 +78,18 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
+
+      # The full app (sidebar, settings, dashboards) only works from the root of a domain.
+      - name: Package the full app
+        run: |
+          cp ha-frontend/demo/dist/index.html ha-frontend/demo/dist/404.html
+          touch ha-frontend/demo/dist/.nojekyll
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ha-app
+          path: ha-frontend/demo/dist
+          include-hidden-files: true
 
   deploy:
     needs: build
