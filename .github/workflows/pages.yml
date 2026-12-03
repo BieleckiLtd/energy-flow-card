@@ -58,7 +58,7 @@ jobs:
           cp -r docs/. _site/
           cp -r ha-frontend/demo/dist/. _site/ha/embed/
           touch _site/.nojekyll
-          test -f _site/ha/embed/frontend_latest/embed.js
+          test -f _site/ha/embed/embed.js
 
       - uses: actions/upload-pages-artifact@v3
         with:
