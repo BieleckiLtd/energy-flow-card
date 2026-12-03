@@ -63,33 +63,20 @@ jobs:
           pnpm install --frozen-lockfile
           ./node_modules/.bin/gulp build-demo
 
+      # The lab at /, the Home Assistant app at /ha/. The app's routes are hash routes, so only its file
+      # paths need the subpath Pages serves this project under.
       - name: Assemble the site
         run: |
-          mkdir -p _site/ha/embed
+          mkdir -p _site/ha
           cp -r docs/. _site/
-          cp -r ha-frontend/demo/dist/. _site/ha/embed/
+          cp -r ha-frontend/demo/dist/. _site/ha/
+          rm -f _site/ha/_headers _site/ha/components.html
+          node ha-demo/rebase.mjs _site/ha "/${{ github.event.repository.name }}/ha"
           touch _site/.nojekyll
-          # The embed script imports its bundle by an absolute path; Pages serves this site under a subpath.
-          cat _site/ha/embed/embed.js
-          sed -i 's#"/frontend_latest/#"./frontend_latest/#g; s#'"'"'/frontend_latest/#'"'"'./frontend_latest/#g' _site/ha/embed/embed.js
-          cat _site/ha/embed/embed.js
-          grep -q '\./frontend_latest/' _site/ha/embed/embed.js
 
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
-
-      # The full app (sidebar, settings, dashboards) only works from the root of a domain.
-      - name: Package the full app
-        run: |
-          cp ha-frontend/demo/dist/index.html ha-frontend/demo/dist/404.html
-          touch ha-frontend/demo/dist/.nojekyll
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: ha-app
-          path: ha-frontend/demo/dist
-          include-hidden-files: true
 
   deploy:
     needs: build
