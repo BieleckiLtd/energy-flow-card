@@ -67,6 +67,7 @@ const energyFlowSection = {
 export const demoEnergyFlow: DemoConfig = {
   ...demoSections,
   name: "Home Demo",
+  theme: { theme: "default", dark: true },
   lovelace: (localize) => {
     const base = demoSections.lovelace(localize);
     const [home, ...rest] = base.views as any[];

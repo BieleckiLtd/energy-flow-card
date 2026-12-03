@@ -47,6 +47,10 @@ jobs:
           f=ha-frontend/demo/src/configs/demo-configs.ts
           sed -i 's#sections: () => import("./sections").then((mod) => mod.demoSections),#sections: () => import("./energyflow").then((mod) => mod.demoEnergyFlow),#' "$f"
           grep -q 'mod.demoEnergyFlow' "$f"
+          # Dark by default (a visitor's own choice in their profile still wins)
+          s=ha-frontend/demo/src/stubs/frontend.ts
+          sed -i 's#const DEFAULT_THEME: ThemeSettings = { theme: "default", dark: false };#const DEFAULT_THEME: ThemeSettings = { theme: "default", dark: true };#' "$s"
+          grep -q 'dark: true }' "$s"
           cp dist/energy-flow-card.js ha-demo/ef-sim.js ha-frontend/demo/public/
           t=ha-frontend/demo/src/html/index.html.template
           sed -i 's#<ha-demo></ha-demo>#<ha-demo></ha-demo>\n    <script type="module" src="/energy-flow-card.js"></script>\n    <script src="/ef-sim.js"></script>#' "$t"
