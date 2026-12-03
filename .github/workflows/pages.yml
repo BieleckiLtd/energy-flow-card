@@ -1,0 +1,73 @@
+name: Pages
+
+# Publishes docs/ (the lab) and docs/ha/ (the card inside the real Home Assistant frontend) to GitHub Pages.
+# The frontend demo is built here on Linux and is not committed: it is large and does not build on Windows.
+# Needs Settings -> Pages -> Source: GitHub Actions.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+env:
+  # Pinned: the frontend's build and embed API change often. Bump it on purpose and check docs/ha/.
+  HA_FRONTEND_REF: e96bca7bc2fe8ca6f6f6a36903e6a141c4e81475
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/checkout@v4
+        with:
+          repository: home-assistant/frontend
+          ref: ${{ env.HA_FRONTEND_REF }}
+          path: ha-frontend
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: ha-frontend/.nvmrc
+
+      - name: Build the card
+        run: node build.mjs
+
+      - name: Build the Home Assistant frontend demo
+        working-directory: ha-frontend
+        env:
+          NODE_OPTIONS: --max-old-space-size=8192
+        run: |
+          corepack enable pnpm
+          pnpm install --frozen-lockfile
+          ./node_modules/.bin/gulp build-demo
+
+      - name: Assemble the site
+        run: |
+          mkdir -p _site/ha/embed
+          cp -r docs/. _site/
+          cp -r ha-frontend/demo/dist/. _site/ha/embed/
+          touch _site/.nojekyll
+          test -f _site/ha/embed/frontend_latest/embed.js
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
