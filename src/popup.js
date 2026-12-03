@@ -346,6 +346,8 @@ dialog.ef-dialog.closing::backdrop, dialog.ef-dialog.folding::backdrop {
   animation: ef-bd-out .1s ease-in forwards;
 }
 dialog.ef-dialog { overscroll-behavior: contain; }
+/* Shown as a popover (see show()) the backdrop lets taps through to the page: this takes them, as the dialog itself. */
+dialog.ef-dialog::before { content: ""; position: fixed; inset: 0; touch-action: none; }
 dialog.ef-dialog * { box-sizing: border-box; }
 dialog.ef-dialog button, dialog.ef-dialog select { font: inherit; color: inherit; touch-action: manipulation; }
 .wx-ic, .pop-ic, .pop-ic-sm, .wx-dv-go svg { fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
@@ -743,6 +745,15 @@ export class EnergyFlowPopup {
     this.moreBtn = this.dialog.querySelector("[data-popup-more]");
     this.body = this.dialog.querySelector(".ef-sheet-body");
     this.navPill = this.dialog.querySelector(".ef-nav-pill");
+    // Shown as a top-layer popover where the browser has them. showModal() makes the page behind inert, and restyling
+    // the picture's two thousand nodes for that held the sheet back: a tenth of a second on a desktop, far longer on a
+    // phone. A popover opens in a few milliseconds; the history and forecast then fill their skeletons.
+    this.usePopover = typeof this.dialog.showPopover === "function";
+    if (this.usePopover) {
+      this.dialog.setAttribute("popover", "manual");
+      this.dialog.setAttribute("aria-modal", "true");
+    }
+    this.shown = false;
     card.shadowRoot.appendChild(this.dialog);
 
     this.active = null; // { part, extraEntity, wxTab }
@@ -766,7 +777,7 @@ export class EnergyFlowPopup {
     this.bindEvents();
   }
 
-  get open() { return this.dialog.open; }
+  get open() { return this.shown; }
   hour12() { return resolveHour12(this.card.config.time_format, this.card._hass); }
   isFahrenheit() { return /F/i.test(this.card._hass?.config?.unit_system?.temperature || ""); }
   tempUnit() { return this.isFahrenheit() ? "°F" : "°C"; }
@@ -801,7 +812,6 @@ export class EnergyFlowPopup {
       ev.preventDefault();
       this.close();
     });
-    this.dialog.addEventListener("close", () => this.cleanup());
 
     // Prevent wheel and touch overscroll from chaining to Home Assistant's background view.
     this.dialog.addEventListener("wheel", (ev) => {
@@ -1091,7 +1101,16 @@ export class EnergyFlowPopup {
     };
     this.dialog.addEventListener("keydown", (ev) => {
       if (!this.open || !this.active) return;
+      // A popover has no Escape or focus trap of its own, as a modal dialog does.
+      if (this.usePopover && ev.key === "Tab") {
+        const stops = [...this.dialog.querySelectorAll("button, select")].filter((el) => !el.disabled && !el.hidden && el.getClientRects().length);
+        const at = stops.indexOf(this.dialog.getRootNode().activeElement);
+        const to = ev.shiftKey ? (at <= 0 ? stops.length - 1 : -1) : (at === stops.length - 1 ? 0 : -1);
+        if (to >= 0 && stops[to]) { ev.preventDefault(); stops[to].focus(); }
+        return;
+      }
       if (ev.target?.tagName === "SELECT" || ev.target?.tagName === "INPUT") return;
+      if (this.usePopover && ev.key === "Escape") { ev.preventDefault(); this.close(); return; }
       if (ev.key === "ArrowLeft") { ev.preventDefault(); this.stepPart(-1); }
       else if (ev.key === "ArrowRight") { ev.preventDefault(); this.stepPart(1); }
     });
@@ -1222,33 +1241,42 @@ export class EnergyFlowPopup {
     if (part === "weather" || (part === "solar" && this.card.config.solar.arrays?.length)) this.ensureWeather();
     this.renderSheet();
     this.body.scrollTop = 0;
-    if (!this.dialog.open) {
+    if (!this.shown) {
       window.addEventListener("touchmove", this.onWinTouchMove, { capture: true, passive: false });
       window.addEventListener("touchend", this.onWinTouchEnd, { capture: true, passive: true });
       window.addEventListener("touchcancel", this.onWinTouchCancel, { capture: true, passive: true });
       window.addEventListener("pointermove", this.onWinPointerMove, { capture: true });
       window.addEventListener("pointerup", this.onWinPointerUp, { capture: true });
       window.addEventListener("pointercancel", this.onWinPointerUp, { capture: true });
-      this.dialog.showModal();
+      if (this.usePopover) this.dialog.showPopover();
+      else this.dialog.showModal();
+      this.shown = true;
     }
     this.placeDayPages();
   }
 
   close(immediate = false) {
-    if (!this.dialog.open) return;
+    if (!this.shown) return;
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
     if (immediate || reduced || !this.dialog.isConnected) {
-      clearTimeout(this.dismissTimer);
-      this.dialog.close();
+      this.hide();
       return;
     }
     if (this.dialog.classList.contains("closing") || this.dialog.classList.contains("folding")) return;
     clearTimeout(this.heightTimer);
     this.dialog.classList.add("closing");
     const ms = window.innerWidth < 640 ? 110 : 100;
-    this.dismissTimer = setTimeout(() => {
-      if (this.dialog.open) this.dialog.close();
-    }, ms);
+    this.dismissTimer = setTimeout(() => this.hide(), ms);
+  }
+
+  hide() {
+    if (!this.shown) return;
+    this.shown = false;
+    try {
+      if (this.usePopover) this.dialog.hidePopover();
+      else this.dialog.close();
+    } catch { /* taken off the page, the browser has hidden it already */ }
+    this.cleanup();
   }
 
   cleanup() {
