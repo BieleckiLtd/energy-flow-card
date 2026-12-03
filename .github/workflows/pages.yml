@@ -58,7 +58,11 @@ jobs:
           cp -r docs/. _site/
           cp -r ha-frontend/demo/dist/. _site/ha/embed/
           touch _site/.nojekyll
-          test -f _site/ha/embed/embed.js
+          # The embed script imports its bundle by an absolute path; Pages serves this site under a subpath.
+          cat _site/ha/embed/embed.js
+          sed -i 's#"/frontend_latest/#"./frontend_latest/#g; s#'"'"'/frontend_latest/#'"'"'./frontend_latest/#g' _site/ha/embed/embed.js
+          cat _site/ha/embed/embed.js
+          grep -q '\./frontend_latest/' _site/ha/embed/embed.js
 
       - uses: actions/upload-pages-artifact@v3
         with:
