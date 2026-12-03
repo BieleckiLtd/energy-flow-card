@@ -45,6 +45,8 @@ jobs:
         working-directory: ha-frontend
         env:
           NODE_OPTIONS: --max-old-space-size=8192
+          # English only: the nightly translations need a GitHub login that CI does not have.
+          SKIP_FETCH_NIGHTLY_TRANSLATIONS: "1"
         run: |
           corepack enable pnpm
           pnpm install --frozen-lockfile
