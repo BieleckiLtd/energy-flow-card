@@ -3401,14 +3401,18 @@ button.ef-flow-tile.active { border-color: var(--c, var(--accent)); }
 .wx-loading { font-size: 13px; color: var(--muted); padding: 8px 0; text-align: center; }
 @media (max-width: 639px) {
   dialog.ef-dialog, dialog.ef-dialog.wide {
-    width: calc(100vw - 16px); max-width: calc(100vw - 16px);
-    margin: auto auto max(8px, env(safe-area-inset-bottom));
-    max-height: calc(100dvh - max(16px, env(safe-area-inset-top)) - max(8px, env(safe-area-inset-bottom)));
+    width: 100vw; max-width: 100vw;
+    margin: auto 0 0;
+    max-height: calc(100dvh - max(16px, env(safe-area-inset-top)));
   }
   .ef-sheet {
-    max-height: calc(100dvh - max(16px, env(safe-area-inset-top)) - max(8px, env(safe-area-inset-bottom)));
+    max-height: calc(100dvh - max(16px, env(safe-area-inset-top)));
+    border-width: 1px 0 0; border-radius: 24px 24px 0 0;
+    box-shadow: 0 -12px 40px rgba(0, 0, 0, .36);
     animation: ef-sd-up .14s cubic-bezier(.2, .9, .3, 1);
   }
+  .ef-sheet-body { padding-bottom: calc(86px + env(safe-area-inset-bottom)); }
+  .ef-nav-dock { padding-bottom: calc(14px + env(safe-area-inset-bottom)); }
   dialog.ef-dialog.closing .ef-sheet {
     animation: ef-sd-down .11s cubic-bezier(.4, 0, 1, 1) forwards;
   }
