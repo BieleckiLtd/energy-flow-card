@@ -700,7 +700,7 @@ class PulseRenderer {
   scheduleMasks() {
     const svg = this.svg;
     const fog = svg.getAttribute("data-weather") === "fog";
-    const occluders = ["ef-light", "ef-no-solar", "ef-no-b1", "ef-no-b2", "ef-garage-open"]
+    const occluders = ["ef-light", "ef-no-solar", "ef-no-b1", "ef-no-b2", "ef-garage-open", "ef-offgrid"]
       .filter((c) => svg.classList.contains(c)).join(" ");
     const key = `${occluders}|${fog}|${this.width}`;
     if (key === this.maskKey) return;
@@ -741,7 +741,7 @@ class PulseRenderer {
     const fog = this.svg.getAttribute("data-weather") === "fog";
     // what never covers a pipe: pipe bodies, pulses, weather particles, labels, reflections, frost, seasonal lights,
     // procedural grain overlays, and soft blurred shadows
-    const neverSel = ".ef-flow, .ef-pulse, .ef-lane, .ef-line .ef-pipe-shade, #ef-rain, #ef-snow, #ef-labels, .ef-lead, #ef-flash, "
+    const neverSel = ".ef-flow, .ef-pulse, .ef-lane, .ef-line .ef-pipe-shade, #ef-grid-switch, #ef-rain, #ef-snow, #ef-labels, .ef-lead, #ef-flash, "
       + ".ef-frost, .ef-xmas, .ef-reflection, .ef-garage-spill, .ef-pane-spill, #ef-window-spill, #ef-b1-spill, #ef-b2-spill, .ef-tap, "
       + '[fill="url(#ef-stucco-relief)"], [fill="url(#ef-render-grain)"], [fill="url(#ef-polished-grain)"], '
       + '[filter="url(#ef-wall-shadow)"], [filter="url(#ef-eave-penumbra)"], [filter="url(#ef-ao-blur)"], [filter="url(#ef-rim-shadow)"], '
