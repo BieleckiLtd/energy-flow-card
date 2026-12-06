@@ -47,7 +47,7 @@ console.log(`dist/energy-flow-card.js ${(out.length / 1024).toFixed(0)} KB`);
 const { createHash } = await import("node:crypto");
 const hash = (file) => createHash("sha256").update(readText(file)).digest("hex").slice(0, 10);
 let page = readFileSync("docs/index.html", "utf8");
-for (const file of ["energy-flow-card.js", "lab.js", "lab.css"]) {
+for (const file of ["energy-flow-card.js", "demo-hass.js", "lab.js", "lab.css"]) {
   const pattern = new RegExp('"' + file.replace(".", "\\.") + '(\\?v=[0-9a-f]+)?"', "g");
   page = page.replace(pattern, `"${file}?v=${hash(`docs/${file}`)}"`);
 }

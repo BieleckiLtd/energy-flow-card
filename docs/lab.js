@@ -111,8 +111,20 @@
   const names = () => ({ b1: state.config.battery1.name, b2: state.config.battery2.name, solar: state.config.solar.name,
     grid: state.config.grid.name, ev: state.config.ev.name });
 
+  // With pretend sensors (demo-hass.js), so a tap on a reading opens the details popover with its charts.
+  const withSensors = window.EnergyFlowDemoHass?.withSensors ?? ((c) => c);
   function cardConfig() {
-    return { preview: true, ...clone(state.config), effects: state.effects, theme: state.theme };
+    return withSensors({ preview: true, ...clone(state.config), effects: state.effects, theme: state.theme });
+  }
+  if (window.EnergyFlowDemoHass) {
+    card.hass = window.EnergyFlowDemoHass.create({
+      place: () => ({ latitude: state.latitude, longitude: state.longitude }),
+      live: () => {
+        const p = state.power, c = activeConfig(), w = (kw) => Math.round(kw * 1000), ev = evLive();
+        return { solar: w(p.solar), home: w(p.home), grid: w(p.grid), b1: w(p.b1), b2: c.battery2.show ? w(p.b2) : null,
+          soc1: p.b1soc, soc2: c.battery2.show ? p.b2soc : null, ev: ev ? w(p.ev) : null, evsoc: ev ? p.evsoc : null };
+      },
+    });
   }
 
   // The readings always add up, as in a real house: what comes in (solar, batteries giving out, the car giving out,
@@ -311,7 +323,7 @@
     show.index = i % SHOWCASE.length;
     const scene = SHOWCASE[show.index];
     show.config = clone(scene.config);
-    card.setConfig({ preview: true, ...clone(show.config) });
+    card.setConfig(withSensors({ preview: true, ...clone(show.config) }));
     state.date = scene.date;
     $("date").value = state.date;
     state.weather = scene.weather;
@@ -328,7 +340,7 @@
     show.saved = clone({ place, latitude, longitude, zone, date, minute, weather, temperature, derive, power });
     Object.assign(state, { place: "london", latitude: 51.5072, longitude: -0.1276, zone: "Europe/London" });
     showScene(0);
-    show.timer = setInterval(() => showScene(show.index + 1), SHOW_FOR);
+    show.timer = setInterval(() => { if (!card.popup?.shown) showScene(show.index + 1); }, SHOW_FOR);  // holds while the popover is open
     document.body.classList.add("showcase");
     showMode();
   }
