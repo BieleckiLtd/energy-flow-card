@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { dropAt, GlassWater, gustiness, rainGust, raindrops, RAIN_SPAN, RAIN_STRIDE, SKYLINE } from "../src/skies.js";
+import { dropAt, GLASS_CAP, GlassWater, gustiness, rainGust, raindrops, RAIN_SPAN, RAIN_STRIDE, SKYLINE } from "../src/skies.js";
 import { windPush } from "../src/gpu-layer.js";
 
 // one drop's attributes back out of the vertex array (the first of its four vertices)
@@ -60,25 +60,57 @@ test("the wind leans the rain: calm none, a gale fully, westerlies to the right"
   for (const d of drops("storm", 1, 5, [], -1)) assert.ok(Number.isInteger(d[4]) && Number.isInteger(d[5]), "still whole cycles");
 });
 
-test("drops on the glass run together when they touch, and the heavy ones slide down", () => {
+test("drops on the glass run together when they touch, and a runner takes only what lies ahead of it", () => {
   const water = new GlassWater("storm", 3);
-  const bead = (x, y, r) => ({ x, y, r, age: 1, life: 99, seed: 1, v: 0, run: 0, rest: 0 });
-  water.drops = [bead(100, 100, 8), bead(110, 100, 8), bead(600, 100, 4)];
+  water.drops = [water.bead(100, 100, 8, 1, 99), water.bead(110, 100, 8, 1, 99), water.bead(600, 100, 4, 1, 99)];
   water.gather(water.drops[0]);
+  water.sweep();
   assert.equal(water.drops.length, 2, "the two touching beads are one");
   assert.ok(Math.abs(water.drops[0].r - Math.hypot(8, 8)) < 1e-9 && Math.abs(water.drops[0].x - 105) < 1e-9, "the water kept");
-  water.due = -1e9;  // no new beads in this test
-  const heavy = water.drops[0], light = water.drops[1], y0 = heavy.y;
-  for (let i = 0; i < 60; i++) water.step(.05);
-  assert.ok(heavy.y > y0 + 20 && light.y === 100, "the heavy one slid, the small one clings");
-  assert.ok(water.drops.length > 2, "it left beads behind");
+  const runner = Object.assign(water.bead(300, 300, 10, 1, 99), { run: true, v: 80 });
+  const ahead = water.bead(300, 311, 3, 1, 99), behind = water.bead(300, 288, 3, 1, 99);
+  water.drops = [runner, ahead, behind];
+  water.gather(runner);
+  water.sweep();
+  assert.deepEqual(water.drops, [runner, behind], "the bead in its way is swept up, the one behind it left");
+  assert.ok(runner.x === 300 && runner.y === 300 && runner.v > 80, "it keeps its line and lurches on");
 });
 
-test("the glass starts wet, holds no more than its most, and is the same on every load", () => {
+test("a heavy drop runs down the glass, leaving a trail of fine beads, until it has shed too much to go on", () => {
+  const water = new GlassWater("heavy", 3);
+  water.due = -1e9;  // no new beads in this test
+  const heavy = water.bead(500, 100, 10.5, 1, 999), light = water.bead(900, 100, 4, 1, 999);
+  water.drops = [heavy, light];
+  let ran = 0, most = 0;
+  for (let i = 0; i < 1200 && heavy.run !== false || i < 5; i++) {
+    water.step(1 / 30);
+    if (heavy.run) ran++;
+    most = Math.max(most, heavy.v);
+  }
+  assert.ok(ran > 0 && heavy.y > 250, `it ran (to ${heavy.y.toFixed(0)})`);
+  assert.ok(most > 30 && most <= 200, `at a drop's pace (${most.toFixed(0)} units/s at most)`);
+  assert.equal(light.y, 100, "the small one clings");
+  const trail = water.drops.filter((d) => d.trail);
+  assert.ok(trail.length > 5, `a trail of ${trail.length} beads`);
+  assert.ok(trail.every((d) => d.r < 3 && d.y < heavy.y && Math.abs(d.x - 500) < 200), "fine, behind it, along its way");
+  if (heavy.y - heavy.r < 1408) assert.ok(!heavy.run && heavy.r < 6, "it clings again once it has shed enough");
+});
+
+test("the glass starts wet, keeps off the readings, holds no more than it can, and is the same on every load", () => {
   const a = new GlassWater("heavy", 9), b = new GlassWater("heavy", 9);
-  assert.ok(a.drops.length > 20);
-  for (let i = 0; i < 400; i++) { a.step(.1); b.step(.1); }
-  assert.ok(a.drops.length <= 2 * 120);
+  assert.ok(a.drops.length > 20 && a.drops.every((d) => !d.run), "wet, none running yet");
+  const avoid = new Float32Array([300, 300, 800, 700]);
+  a.avoid = b.avoid = avoid;
+  let ran = false;
+  for (let i = 0; i < 1800; i++) {
+    a.step(1 / 30);
+    b.step(1 / 30);
+    ran ||= a.moving;
+    assert.ok(a.drops.length <= GLASS_CAP);
+  }
+  assert.ok(ran, "some ran in a minute");
+  const landed = a.drops.filter((d) => !d.trail && d.age < 55 && !d.run);
+  assert.ok(landed.every((d) => !(d.x > 300 && d.x < 800 && d.y > 300 && d.y < 700)), "none landed on a reading");
   assert.deepEqual(a.vertices().slice(0, 240), b.vertices().slice(0, 240));
 });
 

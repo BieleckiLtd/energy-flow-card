@@ -344,24 +344,31 @@ export class RainFall extends GpuLayer {
 
 // ---- Drops on the glass
 
-// In heavy rain, on High only: water on the glass over the picture, as on a car's windscreen in a racing game, and no
-// more than a seasoning. Beads land, many small and a few large; drops that touch run together, and one grown heavy
-// enough slides down by fits and starts, gathering the beads in its way and leaving tiny ones behind, until it has
-// shed enough to stop or runs off the glass. Small beads dry up. Each drop is a lens: it shows the picture round it,
-// small and upside down, with a darker rim and a glint, so it reads as water without hiding what is under it; none
-// sits on a reading. The picture it refracts is a snapshot: the svg drawn into a small texture once, and again at most
-// once a minute while it changes. The drops are few, so they are worked out here, a frame at a time.
+// In heavy rain, on High only: water on the glass in front of the picture, a seasoning and never the dish. Most of it
+// is fine beads, hardly there but for a glint; now and then a heavy splat lands. A drop that has grown too heavy to
+// cling (each clings a little differently) sets off down the glass: slowly at first, wandering side to side, catching
+// on dry patches, sweeping up the beads in its way and drawing out a tail behind it. It leaves a line of tiny beads
+// where it went, and the water they take from it slows it, until it clings again or runs off the glass. Beads dry and
+// shrink away. Each drop is a lens: it shows the picture behind it small and upside down, a little brighter for the
+// light it gathers, with a thin edge, a little of the sky reflected round its rim and a soft glint, so it reads as
+// clear water and not as a bead of glass; none sits on a reading. The picture it refracts is a snapshot: the svg
+// drawn into a small texture once, and again at most once a minute while it changes. The drops are few, so they are
+// worked out here, a frame at a time.
 const GLASS_FADE = 2500;  // ms
 const GLASS_SHOT = 1024;  // px: the snapshot's side (a power of two, for its mip levels)
-// beads landing a second and the most on the glass at once, for each kind of rain
-const GLASS_KINDS = { heavy: { rate: 3.5, most: 120 }, storm: { rate: 5, most: 150 } };
-const GLASS_SLIDE = 10;  // units: a drop this big is too heavy to cling and slides
-const GLASS_STOP = 7.5;  // units: a sliding drop that has shed down to this clings again
+// for each kind of rain: beads landing a second, the most on the glass at once (trails left aside), the share of them
+// that are heavy splats (big enough, some, to run at once)
+const GLASS_KINDS = { heavy: { rate: 3.4, most: 80, big: .08 }, storm: { rate: 5, most: 105, big: .11 } };
+export const GLASS_CAP = 240;  // drops of every sort on the glass, at the very most
+const GLASS_PIN = 8;  // units: the least a drop clings at; each holds on until 8 to 10.5
+const GLASS_STOP = 5.5;  // units: a running drop shed down to this clings again
 export const GLASS_STRIDE = 12;  // floats per vertex
 // The readings the drops keep off, so the figures stay clear.
 const GLASS_LABELS = ["ef-solar-label", "ef-home-name", "ef-home", "ef-extras", "ef-ev-label", "ef-b1-label", "ef-b2-label", "ef-grid-name", "ef-grid"];
 
-// The water on the glass: drops as { x, y, r (units), age, life (s), seed, v (units/s down), run, rest (s) }.
+// The water on the glass: drops as { x, y, r (units), age, life (s), seed, pin (units: too heavy to cling from here),
+// run (it is running), v (units/s), snag (s held back), dx, dy (the way it runs), tail (units), next (units to its
+// next trail bead), wob (a merger's wobble, 1 to 0), trail (one left by a runner) }.
 export class GlassWater {
   constructor(kind = "heavy", seed = 9) {
     this.rnd = seeded(seed);
@@ -369,139 +376,252 @@ export class GlassWater {
     this.drops = [];
     this.due = 0;
     this.push = 0;
-    // not an empty glass when the rain is already on: most of what it holds, landed some time ago
-    for (let i = 0; i < GLASS_KINDS[this.kind].most * .65; i++) this.land(this.rnd() * 30);
+    this.avoid = null;  // the readings' boxes, [left, top, right, bottom] each (units)
+    this.moving = false;
+    // not a dry glass when the rain is already on: beads landed some time ago, none of them running yet
+    for (let i = 0; i < GLASS_KINDS[this.kind].most * .6; i++) this.land(this.rnd() * 20, false);
+    this.sweep();
   }
 
-  // A bead lands somewhere (many small, few large) and runs into any it touches.
-  land(age = 0) {
-    const rnd = this.rnd, r = 3 + 10.5 * rnd() ** 2;
-    const drop = { x: rnd() * 1170, y: rnd() * 1408, r, age, life: 25 + 70 * rnd() * (r < 5 ? 1 : 2), seed: rnd() * 100, v: 0, run: 0, rest: 0 };
+  bead(x, y, r, age, life) {
+    const rnd = this.rnd;
+    return { x, y, r, age, life, seed: rnd() * 100, pin: GLASS_PIN + 2.5 * rnd(), run: false, v: 0, snag: 0, dx: 0, dy: 1, tail: 0, next: 0, wob: 0, trail: false };
+  }
+
+  // Whether a drop this far round (x, y) would sit on a reading.
+  covers(x, y, margin) {
+    const b = this.avoid;
+    if (!b) return false;
+    for (let i = 0; i < b.length; i += 4) if (x > b[i] - margin && x < b[i + 2] + margin && y > b[i + 1] - margin && y < b[i + 3] + margin) return true;
+    return false;
+  }
+
+  // A bead lands somewhere off the readings (most of them fine, now and then a heavy splat, which throws a few specks
+  // round it) and runs into any it touches.
+  land(age = 0, splats = true) {
+    const rnd = this.rnd, big = splats && rnd() < GLASS_KINDS[this.kind].big;
+    const r = big ? 6.5 + 5 * rnd() : 1 + 5.5 * rnd() ** 2.3;
+    let x = 0, y = 0, free = false;
+    for (let k = 0; k < 4 && !free; k++) { x = rnd() * 1170; y = rnd() * 1408; free = !this.covers(x, y, r + 8); }
+    if (!free) return;
+    const drop = this.bead(x, y, r, age, big ? 30 + 30 * rnd() : 14 + 22 * rnd());
     this.drops.push(drop);
+    if (big && rnd() < .6) {
+      for (let n = 2 + Math.floor(rnd() * 4); n > 0; n--) {
+        const a = rnd() * 6.283, far = r * (1.6 + 2.2 * rnd());
+        if (this.drops.length < GLASS_CAP) this.drops.push(this.bead(x + Math.cos(a) * far, y + Math.sin(a) * far, .5 + .8 * rnd(), age, 5 + 12 * rnd()));
+      }
+    }
     this.gather(drop);
   }
 
-  // Every drop that touches this one runs into it: the water's area kept, its middle weighted by it.
+  // Every drop this one touches runs into it: the water's area kept, its middle weighted by it, and a wobble as the
+  // two settle into one. A running drop takes only what lies ahead of it (not the trail it leaves).
   gather(drop) {
-    for (let i = this.drops.length - 1; i >= 0; i--) {
-      const o = this.drops[i];
-      if (o === drop || Math.hypot(o.x - drop.x, o.y - drop.y) > (o.r + drop.r) * .85) continue;
+    for (const o of this.drops) {
+      if (o === drop || o.gone) continue;
+      const ox = o.x - drop.x, oy = o.y - drop.y;
+      if (Math.hypot(ox, oy) > (o.r + drop.r) * .9) continue;
+      if (drop.run && ox * drop.dx + oy * drop.dy < -drop.r * .2) continue;
       const a = drop.r * drop.r, b = o.r * o.r;
-      drop.x = (drop.x * a + o.x * b) / (a + b);
-      drop.y = (drop.y * a + o.y * b) / (a + b);
+      if (!drop.run) {
+        drop.x = (drop.x * a + o.x * b) / (a + b);
+        drop.y = (drop.y * a + o.y * b) / (a + b);
+      }
       drop.r = Math.sqrt(a + b);
-      drop.age = Math.max(drop.age, .3);
-      drop.life = Math.max(drop.life, o.life);
-      this.drops.splice(i, 1);
+      drop.wob = Math.min(1, drop.wob + 3 * b / (a + b));
+      drop.life = Math.max(drop.life, o.life, drop.age + 15);
+      if (drop.run) drop.v += 30 * b / (a + b);  // a lurch forward
+      else if (o.run) Object.assign(drop, { run: true, v: o.v, dx: o.dx, dy: o.dy, tail: o.tail, next: o.next, pin: Math.min(drop.pin, o.pin) });
+      drop.trail = false;
+      o.gone = true;
     }
   }
 
-  // dt seconds on: beads land, heavy drops slide (in fits and starts, aslant in the wind), the small dry up.
+  sweep() { this.drops = this.drops.filter((d) => !d.gone); }
+
+  // dt seconds on: beads land, heavy drops run down the glass, the rest dry up.
   step(dt) {
     dt = Math.min(dt, .1);
     const how = GLASS_KINDS[this.kind], rnd = this.rnd;
-    for (this.due += dt * how.rate; this.due >= 1; this.due--) if (this.drops.length < how.most) this.land();
-    const gale = this.push * Math.max(0, Math.abs(this.push) - .35);
-    for (let i = this.drops.length - 1; i >= 0; i--) {
-      const d = this.drops[i];
-      d.age += dt;
-      if (d.r >= GLASS_SLIDE || d.v > 0) {
-        // a surge, then held back a moment: heavier drops surge longer and faster
-        if (d.rest > 0) { d.rest -= dt; d.v = .001; }
-        else {
-          d.v = 45 + (d.r - GLASS_SLIDE) * 16;
-          d.run -= dt;
-          if (d.run <= 0) { d.run = .3 + rnd() * (d.r / 14); d.rest = .15 + rnd() * .6; }
-        }
-        const dy = d.v * dt;
-        d.y += dy;
-        d.x += dy * this.push * 1.1;
-        // shedding a tiny bead now and then, it grows lighter; light enough, it clings again
-        if (d.rest <= 0 && rnd() < dy / 26) {
-          const r = d.r * (.2 + .15 * rnd());
-          d.r = Math.sqrt(d.r * d.r - r * r);
-          this.drops.push({ x: d.x + (rnd() - .5) * d.r * .6, y: d.y - d.r * 1.3, r, age: .3, life: 10 + 25 * rnd(), seed: rnd() * 100, v: 0, run: 0, rest: 0 });
-        }
-        if (d.r < GLASS_STOP) d.v = 0;
-        this.gather(d);
-      } else if (gale) d.x += gale * 30 * dt;  // in a gale even the beads creep along the glass
-      if (d.age > d.life || d.y - d.r > 1408 || d.x < -40 || d.x > 1210) this.drops.splice(i, 1);
+    for (this.due += dt * how.rate; this.due >= 1; this.due--) {
+      if (this.drops.length < GLASS_CAP && this.drops.reduce((n, d) => n + (d.trail ? 0 : 1), 0) < how.most) this.land();
     }
+    const gale = this.push * Math.max(0, Math.abs(this.push) - .35);
+    let moving = false;
+    for (let i = 0, n = this.drops.length; i < n; i++) {
+      const d = this.drops[i];
+      if (d.gone) continue;
+      d.age += dt;
+      d.wob = Math.max(0, d.wob - dt * 2.5);
+      if (!d.run && d.r >= d.pin) Object.assign(d, { run: true, v: 0, snag: 0, dx: 0, dy: 1, next: 3 + 6 * rnd() });
+      if (d.run) {
+        moving = true;
+        // pulled down by its weight, held back by the glass: the heavier the faster, and caught now and then
+        const top = Math.min(200, 40 + 26 * (d.r - GLASS_STOP));
+        if (d.snag > 0) { d.snag -= dt; d.v += (top * .1 - d.v) * Math.min(1, dt * 12); }
+        else d.v += (top - d.v) * Math.min(1, dt * 1.8);
+        const dy = d.v * dt;
+        // it wanders side to side along the glass, and the wind leans it
+        const dx = dy * (.22 * Math.sin(d.seed + d.y / 53) + .1 * Math.sin(d.seed * 1.7 + d.y / 17) + this.push * .9);
+        d.x += dx;
+        d.y += dy;
+        const way = Math.hypot(dx, dy);
+        if (way > 1e-6) {
+          const k = Math.min(1, dt * 8);
+          d.dx += (dx / way - d.dx) * k;
+          d.dy += (dy / way - d.dy) * k;
+          const len = Math.hypot(d.dx, d.dy) || 1;
+          d.dx /= len;
+          d.dy /= len;
+        }
+        // a dry patch: the smaller it is, the likelier it snags
+        if (d.snag <= 0 && rnd() < dy / (90 + 24 * d.r)) d.snag = .06 + .28 * rnd();
+        // the trail: a fine bead left behind every so often, its water taken from the drop
+        d.next -= way;
+        if (d.next <= 0) {
+          const r = d.r * (.09 + .16 * rnd() ** 2), back = d.r * 1.05 + r + 1;
+          d.next = r * (4 + 7 * rnd());
+          const x = d.x - d.dx * back + (rnd() - .5) * d.r * .45, y = d.y - d.dy * back;
+          if (this.drops.length < GLASS_CAP && !this.covers(x, y, r + 4)) {
+            d.r = Math.sqrt(d.r * d.r - r * r);
+            const t = this.bead(x, y, r, 0, 10 + 22 * rnd());
+            t.trail = true;
+            this.drops.push(t);
+          }
+        }
+        this.gather(d);
+        if (d.r < GLASS_STOP) {  // too little left to run on: it clings again, and must grow a little more to go on
+          Object.assign(d, { run: false, v: 0, snag: 0, pin: d.r + 1.5 + 2 * rnd() });
+          d.life = Math.max(d.life, d.age + 15 + 20 * rnd());
+        }
+      } else if (gale) d.x += gale * 30 * dt;  // in a gale even the beads creep along the glass
+      // the tail draws out with speed and draws back in as the drop slows
+      const tail = d.run ? d.r * (.4 + Math.min(1.6, d.v / 80)) : 0;
+      d.tail += (tail - d.tail) * Math.min(1, dt * 6);
+      if (d.tail < .05) d.tail = 0;
+      if (d.age > d.life || d.y - d.r - d.tail > 1408 || d.x < -40 || d.x > 1210) d.gone = true;
+    }
+    this.moving = moving;
+    this.sweep();
   }
 
-  // The drops as quads for the shader: [x, y, rx, ry] and [alpha, seed, sliding, 0] each, and the quads' indices.
+  // The drops as quads for the shader: [x, y, rx, ry], [alpha, seed, tail, running] and [corner, the way it runs]
+  // each. A bead lands in a blink, wobbles a moment after a merger, and shrinks away in its last seconds as it dries.
   vertices(out) {
     const n = this.drops.length;
     if (!out || out.length < n * 4 * GLASS_STRIDE) out = new Float32Array(Math.max(n, 64) * 8 * GLASS_STRIDE);
     this.drops.forEach((d, i) => {
-      const grow = Math.min(1, d.age / .15), dry = Math.min(1, (d.life - d.age) / 3), moving = d.v > 1;
-      const stretch = moving ? 1 + Math.min(.3, d.v / 300) : 1;
-      const rx = d.r * grow * (moving ? .92 : 1), ry = d.r * grow * stretch;
-      [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([cx, cy], k) =>
-        out.set([d.x, d.y, rx, ry, Math.max(0, dry), d.seed, moving ? 1 : 0, 0, cx, cy, 0, 0], (i * 4 + k) * GLASS_STRIDE));
+      const dry = Math.max(0, Math.min(1, (d.life - d.age) / 4)), size = d.r * Math.min(1, d.age / .06) * (.5 + .5 * dry);
+      const wob = d.wob * .14 * Math.sin(d.age * 26), stretch = d.run ? Math.min(.15, d.v / 1500) : 0;
+      const rx = size * (1 + wob - stretch * .6), ry = size * (1 - wob + stretch);
+      for (let k = 0; k < 4; k++) {
+        let o = (i * 4 + k) * GLASS_STRIDE;
+        out[o++] = d.x; out[o++] = d.y; out[o++] = rx; out[o++] = ry;
+        out[o++] = dry; out[o++] = d.seed; out[o++] = d.tail; out[o++] = d.run ? 1 : 0;
+        out[o++] = k & 1 ? 1 : -1; out[o++] = k & 2 ? 1 : -1; out[o++] = d.dx; out[o] = d.dy;
+      }
     });
     return out;
   }
 }
 const GLASS_VERTEX = `
 attribute vec4 a_a;  // where (units), radii (units)
-attribute vec4 a_b;  // alpha, its shape's seed, sliding (1)
-attribute vec4 a_c;  // the quad's corner
+attribute vec4 a_b;  // alpha, its shape's seed, its tail's length (units), running (1)
+attribute vec4 a_c;  // the quad's corner, the way it runs
 uniform float u_unit;  // picture units per pixel
 uniform vec4 u_labels[${GLASS_LABELS.length}];  // the readings' boxes (units)
-varying vec2 v_q;  // across the drop, 1 at its edge
-varying vec2 v_c, v_r;  // its middle and radii in the snapshot (0 to 1)
-varying vec2 v_f;  // alpha, the edge's width in v_q
+varying vec2 v_p;  // where in the drop (units from its middle)
+varying vec2 v_c;  // its middle in the snapshot (0 to 1)
+varying vec2 v_dir;  // the way it runs
+varying vec4 v_d;  // its radii, its tail's length, alpha
 varying vec4 v_s1, v_s2;  // its outline's wobbles: [size, phase] for 2, 3 and 5 lobes, and how much fuller at the bottom
+varying float v_px;  // units per pixel
 const vec2 PIC = vec2(1170., 1408.);
 const float TAU = 6.2831853;
 float hash(float n) { return fract(sin(n) * 43758.5453); }
 void main() {
   vec2 at = a_a.xy, radii = max(a_a.zw, vec2(.001));
-  float r = radii.x, alpha = a_b.x, shape = a_b.y;
-  // none over a reading: a drop fades as it nears one (a sliding one passes by faintly)
+  float r = max(radii.x, radii.y), alpha = a_b.x, tail = a_b.z, shape = a_b.y;
+  // none over a reading: a drop fades as it nears one (a running one passes by faintly)
   for (int i = 0; i < ${GLASS_LABELS.length}; i++) {
     vec4 b = u_labels[i];
     vec2 o = max(b.xy - at, at - b.zw);
     float d = length(max(o, 0.)) + min(max(o.x, o.y), 0.);
-    alpha *= mix(a_b.z * .2, 1., smoothstep(r, r + 14., d));
+    alpha *= mix(a_b.w * .2, 1., smoothstep(r, r + 14., d));
   }
-  // no two alike: an outline wobbling by up to a fifth, fuller at the bottom (the water sags), less so when tiny
-  float wobble = smoothstep(2., 9., r);
-  v_s1 = vec4(.1 * hash(shape + .1) * wobble, TAU * hash(shape + .2), .08 * hash(shape + .3) * wobble, TAU * hash(shape + .4));
-  v_s2 = vec4(.05 * hash(shape + .5) * wobble, TAU * hash(shape + .6), .1 + .06 * hash(shape + .7), 0.);
-  float grow = 1.35 + u_unit / r;  // room for the wobbles and the edge's anti-aliasing
-  v_q = a_c.xy * grow;
+  // the finest beads, a pixel or two across, are only just there
+  alpha *= .45 + .55 * smoothstep(.8, 3., r / max(u_unit, .001));
+  // no two alike: an outline wobbling a little, fuller at the bottom (the water sags); round when tiny or running
+  float wobble = smoothstep(2., 8., r) * (1. - .6 * a_b.w);
+  v_s1 = vec4(.07 * hash(shape + .1) * wobble, TAU * hash(shape + .2), .06 * hash(shape + .3) * wobble, TAU * hash(shape + .4));
+  v_s2 = vec4(.035 * hash(shape + .5) * wobble, TAU * hash(shape + .6), .06 + .05 * hash(shape + .7), 0.);
+  vec2 dir = length(a_c.zw) > .01 ? normalize(a_c.zw) : vec2(0., 1.), side = vec2(-dir.y, dir.x);
+  // the quad: round the drop and back along its tail, with room for the wobbles and the edge's anti-aliasing
+  float pad = r * .3 + 1.5 * u_unit;
+  float along = a_c.y > 0. ? r + pad : -(r + tail + pad);
+  v_p = dir * along + side * a_c.x * (r + pad);
   v_c = at / PIC;
-  v_r = radii / PIC;
-  v_f = vec2(alpha, u_unit / r);
-  vec2 p = at + a_c.xy * grow * radii;
+  v_dir = dir;
+  v_d = vec4(radii, tail, alpha);
+  v_px = u_unit;
+  vec2 p = at + v_p;
   gl_Position = vec4(p.x / 585. - 1., 1. - p.y / 704., 0., 1.);
 }`;
 const GLASS_FRAGMENT = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
 precision mediump float;
-varying vec2 v_q, v_c, v_r, v_f;
-varying vec4 v_s1, v_s2;
+#endif
+varying vec2 v_p, v_c, v_dir;
+varying vec4 v_d, v_s1, v_s2;
+varying float v_px;
 uniform sampler2D u_pic;
-uniform vec4 u_look;  // glint, rim, fade, the lens's lift
+uniform vec4 u_look;  // glint, edge, fade, how far round it a drop sees (units)
+uniform vec3 u_sky;  // the light its rim reflects
+const vec2 PIC = vec2(1170., 1408.);
+// The drop's outline as a distance (units, below 0 inside), how wide the water is there (units) and how far down
+// its tail (0 in the head, 1 at the tail's end): a round head whose edge wobbles by w, run together with a narrow
+// film of water drawn out behind it.
+vec3 shape(vec2 p, float w) {
+  float rh = min(v_d.x, v_d.y), dh = (length(p / v_d.xy) / w - 1.) * rh, len = v_d.z;
+  if (len < .05) return vec3(dh, rh, 0.);
+  vec2 q = vec2(abs(dot(p, vec2(-v_dir.y, v_dir.x))), -dot(p, v_dir));  // across, and back along the tail
+  float r1 = rh * .48, r2 = rh * .26, b = (r1 - r2) / len, a = sqrt(max(0., 1. - b * b)), k = dot(q, vec2(-b, a)), dt;
+  if (k < 0.) dt = length(q) - r1;
+  else if (k > a * len) dt = length(q - vec2(0., len)) - r2;
+  else dt = dot(q, vec2(a, b)) - r1;
+  float s = rh * .45, h = clamp(.5 + .5 * (dt - dh) / s, 0., 1.), down = clamp(q.y / len, 0., 1.);
+  return vec3(mix(dt, dh, h) - s * h * (1. - h), mix(mix(r1, r2, down), rh, h), (1. - h) * down);
+}
 void main() {
-  float t = atan(v_q.y, v_q.x);
-  float edge = 1. + v_s1.x * sin(2. * t + v_s1.y) + v_s1.z * sin(3. * t + v_s1.w) + v_s2.x * sin(5. * t + v_s2.y)
+  float t = atan(v_p.y, v_p.x);
+  float w = 1. + v_s1.x * sin(2. * t + v_s1.y) + v_s1.z * sin(3. * t + v_s1.w) + v_s2.x * sin(5. * t + v_s2.y)
     + v_s2.z * sin(t);  // sin(t) is largest straight down
-  vec2 q = v_q / edge;  // inside the outline, 1 at its edge
-  float l = length(q);
-  float a = (1. - smoothstep(1. - v_f.y, 1., l)) * v_f.x * u_look.z * .85;
+  vec3 s = shape(v_p, w);
+  // the tail is a thin film, thinning out the further back it reaches
+  float a = clamp(.5 - s.x / v_px, 0., 1.) * v_d.w * u_look.z * (1. - .7 * s.z);
   if (a <= 0.) { gl_FragColor = vec4(0.); return; }
-  vec3 n = normalize(vec3(q, 1.1 * sqrt(max(0., 1. - l * l))));
-  // the picture round it, small, upside down and sharp, a little more contrasty: the lens gathers light
-  vec3 c = texture2D(u_pic, v_c - q * v_r * 2.6).rgb;
-  c = clamp((c - .5) * 1.15 + u_look.w, 0., 1.);
-  c *= 1. - u_look.y * smoothstep(.45, .95, l) * (.5 + .5 * q.y);  // darker towards the rim, most at the bottom
-  c *= 1. - .55 * smoothstep(.84, .98, l);  // a fine dark edge
-  // light through the drop gathers in a bright crescent at its bottom; a small glint at its top
-  c += .38 * u_look.x * smoothstep(.55, .85, l) * (1. - smoothstep(.86, .96, l)) * smoothstep(.15, .85, q.y);
-  float glint = pow(max(dot(n, normalize(vec3(-.42, -.6, .68))), 0.), 160.);  // light from above, to the left
-  c += vec3(min(1., glint * 2.2) * u_look.x);
+  // its slope: steep at the edge and flat on top, facing out across the outline
+  float e = max(v_px * .5, .2);
+  vec2 g = vec2(shape(v_p + vec2(e, 0.), w).x - shape(v_p - vec2(e, 0.), w).x, shape(v_p + vec2(0., e), w).x - shape(v_p - vec2(0., e), w).x);
+  g /= length(g) + 1e-5;
+  float top = clamp(-s.x / max(s.y, .001), 0., 1.);  // 0 at the edge, 1 on top
+  vec3 n = vec3(g * (1. - top) * .9 * (1. - .5 * s.z), 0.);
+  n.z = sqrt(1. - dot(n.xy, n.xy));
+  // through it, the picture round it: small and upside down, a little brighter for the light the lens gathers
+  vec3 c = texture2D(u_pic, v_c + (v_p - n.xy * u_look.w) / PIC, -1.).rgb * (1.05 + .1 * top);
+  // round the rim, a little of the sky behind the onlooker, most along the top
+  float rim = pow(1. - n.z, 3.);
+  c = mix(c, u_sky, clamp(rim * (.45 - .3 * g.y), 0., 1.));
+  // a thin darker edge, a little heavier at the bottom where the water meets the glass
+  float edge = 1. - clamp(-s.x / max(v_px * 1.2, s.y * .14), 0., 1.);
+  c *= 1. - u_look.y * edge * (.7 + .3 * max(0., g.y));
+  // light through it gathers low inside it; a soft glint up top, the light being above and to the left
+  c += .12 * u_look.x * u_sky * smoothstep(.08, .4, top) * (1. - smoothstep(.4, .75, top)) * max(0., g.y);
+  vec3 hv = normalize(vec3(-.35, -.75, .55) + vec3(0., 0., 1.));
+  c += vec3(u_look.x * pow(max(dot(n, hv), 0.), 26.));
   gl_FragColor = vec4(c * a, a);
 }`;
 // The drops' canvas over the picture, its rain and pulses (under the frost on the glass).
@@ -511,7 +631,7 @@ export class GlassDrops extends GpuLayer {
   }
 
   build(gl) {
-    const program = this.program(GLASS_VERTEX, GLASS_FRAGMENT, ["u_unit", "u_pic", "u_look", "u_labels"]);
+    const program = this.program(GLASS_VERTEX, GLASS_FRAGMENT, ["u_unit", "u_pic", "u_look", "u_sky", "u_labels"]);
     if (!program) return false;
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
@@ -520,9 +640,7 @@ export class GlassDrops extends GpuLayer {
       gl.enableVertexAttribArray(at);
       gl.vertexAttribPointer(at, 4, gl.FLOAT, false, GLASS_STRIDE * 4, i * 16);
     });
-    const most = Math.max(...Object.values(GLASS_KINDS).map((k) => k.most)) * 2;  // room for the beads trails leave
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, Uint16Array.from({ length: most * 6 }, (_, i) => Math.floor(i / 6) * 4 + [0, 1, 2, 1, 3, 2][i % 6]), gl.STATIC_DRAW);
-    this.most = most;
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, Uint16Array.from({ length: GLASS_CAP * 6 }, (_, i) => Math.floor(i / 6) * 4 + [0, 1, 2, 1, 3, 2][i % 6]), gl.STATIC_DRAW);
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -539,6 +657,7 @@ export class GlassDrops extends GpuLayer {
       const kind = GLASS_KINDS[weather] ? weather : "heavy";
       if (!this.water) this.water = new GlassWater(kind);
       this.water.kind = kind;
+      this.water.avoid = this.labels;
       this.water.push = windPush(wind);
     }
     this.light = this.svg.classList.contains("ef-light");
@@ -608,7 +727,7 @@ export class GlassDrops extends GpuLayer {
 
   attach() { this.view.overlay(this.canvas, 1.5); }
   fit() { return this.view.fit(this.canvas, Math.min(this.view.densityCap, 2), 2048); }
-  fps() { return 30; }  // the drops creep: 30 frames a second is plenty
+  fps() { return this.water?.moving ? Infinity : 30; }  // beads only land and dry: 30 frames a second, unless one runs
   look() { return `${this.light}|${this.shotAt}|${this.labels.join()}`; }  // held still, the water waits
   lost() { this.view.dropsLost(); }
   gone() { this.view.dropsGone(); }
@@ -619,11 +738,14 @@ export class GlassDrops extends GpuLayer {
     if (this.running() && this.at) water.step((now - this.at) / 1000);
     this.at = now;
     this.verts = water.vertices(this.verts);
-    const n = Math.min(water.drops.length, this.most);
+    const n = Math.min(water.drops.length, GLASS_CAP);
     gl.bufferData(gl.ARRAY_BUFFER, this.verts.subarray(0, n * 4 * GLASS_STRIDE), gl.DYNAMIC_DRAW);
     gl.uniform1f(u.u_unit, 1170 / this.width);
-    // on the light picture's pale sky a brighter lens would read as milky blobs: darker there, a smaller glint
-    gl.uniform4f(u.u_look, this.light ? .25 : .6, this.light ? .3 : .38, this.fade, this.light ? .44 : .52);
+    // on the light picture's pale sky a bright rim would read as a milky blob: there a smaller glint, and the rim
+    // reflects a sky only a little lighter than the one behind
+    gl.uniform4f(u.u_look, this.light ? .3 : .42, this.light ? .22 : .28, this.fade, 26);
+    if (this.light) gl.uniform3f(u.u_sky, .86, .9, .95);
+    else gl.uniform3f(u.u_sky, .36, .41, .5);
     gl.uniform4fv(u.u_labels, this.labels);
     gl.drawElements(gl.TRIANGLES, n * 6, gl.UNSIGNED_SHORT, 0);
   }

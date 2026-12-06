@@ -127,8 +127,8 @@ Rain, snow, fog and storms come from the entity's state. The sun and moon are wo
 location (or `latitude`/`longitude`), so they need nothing. Under a clear sky the sun glows with a soft halo and a
 faint lens flare, warming as it sinks; behind cloud only its disc shows. Dawn and dusk tint the sky and the clouds
 in pastels, overcast skies are a cool slate blue and nights a deep navy. Wind (the entity's wind speed and
-direction) slants the rain and drives the snow, and in heavy rain on `high` a few drops gather on the glass and run
-down. Snow leaves a little on the panels.
+direction) slants the rain and drives the snow, and in heavy rain on `high` fine drops bead on the glass, and now and
+then a heavy one runs down, leaving a trail. Snow leaves a little on the panels.
 
 The temperature changes the picture too: above 30 °C hot air shimmers over the sky and roofs, and below 3 °C
 frost grows over the roofs, panels, wall feet, ground and window corners, fully grown at −10 °C, and creeps in from
