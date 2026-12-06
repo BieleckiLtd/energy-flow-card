@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { flakeAt, frostGrain, gust, snowflakes, SNOW_STRIDE } from "../src/winter.js";
+import { cornerFrost, flakeAt, frostGrain, gust, snowflakes, SNOW_SPAN, SNOW_STRIDE } from "../src/winter.js";
 
 // one flake's attributes back out of the vertex array (the first of its four vertices)
 const flakes = (share) => {
@@ -40,4 +40,45 @@ test("frost on the glass stays in its corner, thickest there", () => {
   const far = grains.filter(([x, y]) => Math.hypot(x, y) > reach * 2 / 3).length;
   assert.ok(near > far * 2, `${near} near, ${far} far`);
   assert.deepEqual(frostGrain(reach, 3).grains.slice(0, 50), grains.slice(0, 50), "the same frost on every load");
+});
+
+test("frost on the glass grows up from the ground: the top corners only from −3 °C", () => {
+  const at = (c) => (3 - c) / 13;  // the card's frost share at c °C
+  assert.equal(cornerFrost(at(0), false), at(0));
+  assert.equal(cornerFrost(at(0), true), 0);
+  assert.equal(cornerFrost(at(-3), true), 0);
+  assert.ok(cornerFrost(at(-5), true) > 0 && cornerFrost(at(-5), true) < cornerFrost(at(-5), false));
+  assert.equal(cornerFrost(at(-10), true), 1);
+});
+
+test("no two snow crystals are alike, and each one's tumble repeats whole times in the period", () => {
+  const { vertices, count } = snowflakes(1);
+  const crystals = [];
+  for (let i = 0; i < count; i++) {
+    const o = i * 4 * SNOW_STRIDE;
+    if (vertices[o + 9] === 1) crystals.push([...vertices.slice(o + 16, o + 28)]);
+  }
+  assert.ok(crystals.length >= 12, `${crystals.length} crystals`);
+  for (let i = 0; i < crystals.length; i++) {
+    const [, turns, , flutter] = crystals[i].slice(8);
+    assert.ok(Number.isInteger(turns) && Number.isInteger(flutter) && flutter > 0, "whole cycles");
+    for (let j = 0; j < i; j++) {
+      assert.ok(crystals[i].slice(0, 8).some((v, k) => Math.abs(v - crystals[j][k]) > .01), `crystals ${i} and ${j} alike`);
+    }
+  }
+  assert.ok(crystals.some((c) => c[9] !== 0) && crystals.some((c) => c[9] === 0), "some turn right over, most only rock");
+});
+
+test("a wind carries the snow across, a gale nearly three times as fast as it falls, still wrapping unseen", () => {
+  const { vertices, count } = snowflakes(1, 7, 1);
+  let across = 0, down = 0;
+  for (let i = 0; i < count; i++) {
+    const o = i * 4 * SNOW_STRIDE, f = [...vertices.slice(o, o + 12), vertices[o + 14], vertices[o + 15]];
+    for (const k of [4, 12]) assert.ok(Number.isInteger(f[k]), "whole cycles in the period");
+    const [x0, y0] = flakeAt(f, 0, gust(0, 1)), [x1, y1] = flakeAt(f, 1, gust(1, 1));
+    assert.ok(Math.abs(x0 - x1) < 1e-6 && Math.abs(y0 - y1) < 1e-6);
+    across += f[12] * SNOW_SPAN[0];
+    down += f[4] * SNOW_SPAN[1];
+  }
+  assert.ok(across / down > 2.2 && across / down < 3.1, `carried ${across / down} across for each unit down`);
 });

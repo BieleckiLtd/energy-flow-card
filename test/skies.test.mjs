@@ -1,7 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { dropAt, raindrops, RAIN_STRIDE, SKYLINE } from "../src/skies.js";
+import { dropAt, GlassWater, gustiness, rainGust, raindrops, RAIN_SPAN, RAIN_STRIDE, SKYLINE } from "../src/skies.js";
+import { windPush } from "../src/gpu-layer.js";
 
 // one drop's attributes back out of the vertex array (the first of its four vertices)
 const drops = (...args) => {
@@ -46,4 +47,55 @@ test("the sky's skyline (the glare's edge) is the roofs' top edge in the picture
   const has = (shape, [x, y]) => shape.some(([a, b]) => Math.abs(a - x) < .01 && Math.abs(b - y) < .01);
   assert.ok(has(back, SKYLINE[0]) && has(back, SKYLINE[1]) && has(back, SKYLINE[2]), "the back roof's top and right edges");
   assert.ok(has(front, SKYLINE[3]) && has(front, SKYLINE[4]), "the front roof's right edge");
+});
+
+test("the wind leans the rain: calm none, a gale fully, westerlies to the right", () => {
+  assert.equal(windPush(null), 0);
+  assert.equal(windPush({ speed: 3, from: 270 }), 0);
+  assert.equal(windPush({ speed: 25, from: 270 }), 1);
+  assert.equal(windPush({ speed: 25, from: 90 }), -1);
+  assert.ok(windPush({ speed: 11, from: 250 }) > 0 && windPush({ speed: 11, from: 250 }) < 1);
+  const lean = (push) => drops("storm", 1, 5, [], push).filter((d) => d[7] >= 0).reduce((a, d) => a + d[5] / d[4], 0);
+  assert.ok(lean(1) > lean(0) * 2 && lean(-1) < 0, "a gale tilts the streaks, either way");
+  for (const d of drops("storm", 1, 5, [], -1)) assert.ok(Number.isInteger(d[4]) && Number.isInteger(d[5]), "still whole cycles");
+});
+
+test("drops on the glass run together when they touch, and the heavy ones slide down", () => {
+  const water = new GlassWater("storm", 3);
+  const bead = (x, y, r) => ({ x, y, r, age: 1, life: 99, seed: 1, v: 0, run: 0, rest: 0 });
+  water.drops = [bead(100, 100, 8), bead(110, 100, 8), bead(600, 100, 4)];
+  water.gather(water.drops[0]);
+  assert.equal(water.drops.length, 2, "the two touching beads are one");
+  assert.ok(Math.abs(water.drops[0].r - Math.hypot(8, 8)) < 1e-9 && Math.abs(water.drops[0].x - 105) < 1e-9, "the water kept");
+  water.due = -1e9;  // no new beads in this test
+  const heavy = water.drops[0], light = water.drops[1], y0 = heavy.y;
+  for (let i = 0; i < 60; i++) water.step(.05);
+  assert.ok(heavy.y > y0 + 20 && light.y === 100, "the heavy one slid, the small one clings");
+  assert.ok(water.drops.length > 2, "it left beads behind");
+});
+
+test("the glass starts wet, holds no more than its most, and is the same on every load", () => {
+  const a = new GlassWater("heavy", 9), b = new GlassWater("heavy", 9);
+  assert.ok(a.drops.length > 20);
+  for (let i = 0; i < 400; i++) { a.step(.1); b.step(.1); }
+  assert.ok(a.drops.length <= 2 * 120);
+  assert.deepEqual(a.vertices().slice(0, 240), b.vertices().slice(0, 240));
+});
+
+test("gusts swing and bend the rain a little and thin it in lulls, repeating whole times, none in drizzle", () => {
+  assert.equal(gustiness("drizzle"), 0);
+  assert.ok(gustiness("storm") === 1 && gustiness("rain") < gustiness("heavy") && gustiness("rain", 1) > gustiness("rain"));
+  for (const [x, y] of [[0, 0], [.3, .5], [.9, 1]]) {
+    const [a0, s0] = rainGust(x, y, 0, 1), [a1, s1] = rainGust(x, y, 1, 1);
+    assert.ok(Math.abs(a0 - a1) < 1e-9 && Math.abs(s0 - s1) < 1e-9, "the same when the clock wraps");
+  }
+  let most = 0, least = 1;
+  for (let t = 0; t < 1; t += .001) {
+    // the slant's change over the fall: never more than about 6 degrees
+    most = Math.max(most, Math.abs(rainGust(.5, .6, t, 1)[0] - rainGust(.5, .5, t, 1)[0]) / (.1 * RAIN_SPAN[1]));
+    least = Math.min(least, rainGust(.5, .5, t, 1)[1]);
+  }
+  assert.ok(most > .03 && most < .11, `slant swings by ${most}`);
+  assert.ok(least > .5 && least < .8, `a lull keeps ${least} of the drops`);
+  assert.deepEqual(rainGust(.5, .5, .3, 0), [0, 1], "no gusts: as laid out");
 });

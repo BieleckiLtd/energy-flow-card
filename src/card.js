@@ -413,8 +413,21 @@ export class EnergyFlowCard extends HTMLElement {
       weather: HA_WEATHER[weatherState] || (cfg.weather ? "cloudy" : "clear"),
       sky: this.skyAt(latitude, longitude, time),
       temperature: this.celsius(),
+      wind: this.wind(),
       time,
     };
+  }
+
+  // The weather entity's wind: its speed in m/s and the bearing it blows from (degrees), or null.
+  wind() {
+    const attrs = this.config.weather && this._hass.states[this.config.weather]?.attributes;
+    const speed = parseFloat(attrs?.wind_speed);
+    if (!Number.isFinite(speed)) return null;
+    const unit = String(attrs.wind_speed_unit || this._hass.config?.unit_system?.wind_speed || "km/h").toLowerCase();
+    const ms = unit.includes("m/s") ? speed : unit.includes("mph") ? speed * .44704 : unit.includes("kn") ? speed * .514444
+      : unit.includes("ft/s") ? speed * .3048 : speed / 3.6;
+    const from = parseFloat(attrs.wind_bearing);
+    return { speed: ms, from: Number.isFinite(from) ? from : 270 };
   }
 
   // A temperature sensor if one is set, else the weather entity's own temperature; °F is converted.

@@ -4,13 +4,13 @@
 // Snow. The svg's flakes are circles moved by CSS, and every frame of them made the browser paint the picture again
 // under each flake. Here a flake is a quad whose whole path (fall, sway, gusts, spin and a glint now and then) the
 // vertex shader works out from the clock, so a frame is one draw call and no script per flake. Flakes come at three
-// depths: many small far ones, the middle ones (some of them six-armed crystals that turn as they fall) and a few
-// large ones close to the eye, out of focus. Every path repeats exactly over SNOW_PERIOD, so the clock wraps unseen.
+// depths: many small far ones, the middle ones (some of them six-armed crystals, no two alike, that rock, flutter and
+// now and then tumble over as they fall, catching the light) and a few large ones close to the eye, out of focus. Every path repeats exactly over SNOW_PERIOD, so the clock wraps unseen.
 //
 // Frost on the glass. When it freezes, rime creeps in from the corners of the picture, as on a cold window, and
 // reaches further the colder it gets. It is drawn once (per size, reach and theme) onto four small canvases at the
 // corners, which the browser then keeps as still layers: nothing about them is drawn again while the picture moves.
-import { GpuLayer } from "./gpu-layer.js";
+import { GpuLayer, windPush } from "./gpu-layer.js";
 
 const TAU = Math.PI * 2;
 export const SNOW_PERIOD = 3600;  // s: every flake's path repeats in this time
@@ -18,7 +18,11 @@ const SNOW_FADE = 1400;  // ms for the snow to come or go
 const SNOW_MARGIN = 64;  // picture units round the picture where flakes leave and come back
 export const SNOW_SPAN = [1170 + 2 * SNOW_MARGIN, 1408 + 2 * SNOW_MARGIN];
 // Gusts: the whole fall leans one way and then the other, the near flakes most (parallax). Whole cycles per period.
+// In a wind they blow harder and quicker, and eddies lift and swirl the flakes.
 const GUSTS = [[56, 25, 0], [22, 97, 1.3]];  // [units, cycles, phase]
+const GALE_GUSTS = [[60, 311, .4], [26, 853, 2.1]];  // added in a wind, scaled by its strength
+// snow is light: in a gale (push 1) it is carried across nearly three times as fast as it falls
+const SNOW_CARRY = 2.6;
 
 // A small seeded generator, so the snow and the frost look the same on every device and every load.
 export function seeded(seed) {
@@ -34,15 +38,27 @@ export function seeded(seed) {
 // the share that are crystals and the share that glint now and then
 const SNOW_LAYERS = [
   { count: 140, size: [2.2, 3.4], alpha: [.35, .6], fall: [42, 68], sway: [3, 9], hz: [.12, .3], soft: .35, parallax: .45, crystal: 0, glint: .05 },
-  { count: 80, size: [4, 6.2], alpha: [.6, .9], fall: [72, 115], sway: [8, 22], hz: [.08, .22], soft: .2, parallax: .75, crystal: .2, glint: .12 },
+  { count: 80, size: [4, 6.2], alpha: [.6, .9], fall: [72, 115], sway: [8, 22], hz: [.08, .22], soft: .2, parallax: .75, crystal: .22, glint: .12 },
   { count: 10, size: [16, 28], alpha: [.09, .16], fall: [135, 190], sway: [18, 40], hz: [.05, .14], soft: 1, parallax: 1.25, crystal: 0, glint: 0 },
 ];
-export const SNOW_STRIDE = 16;  // floats per vertex
+export const SNOW_STRIDE = 28;  // floats per vertex
+
+// A crystal of its own: side branches [where on the arm, how long] twice, then [the middle plate, the arms' width,
+// their length, the plates at their tips], all as shares of its radius. Three habits, as snow grows them: ferny
+// dendrites (long thin arms, two pairs of branches), stellar plates (a small hexagon, broad arms ending in little
+// plates) and sectored plates (one wide hexagon ridged by its arms).
+export function crystalShape(rnd) {
+  const pick = (a, b) => a + (b - a) * rnd(), habit = rnd();
+  if (habit < .45) return [pick(.26, .42), pick(.2, .36), pick(.54, .7), pick(.12, .26), pick(.06, .13), pick(.04, .058), pick(.86, .96), 0];
+  if (habit < .75) return [pick(.34, .5), rnd() < .5 ? pick(.07, .16) : 0, .7, 0, pick(.13, .24), pick(.055, .08), pick(.7, .86), pick(.08, .14)];
+  return [pick(.3, .45), 0, .7, 0, pick(.4, .56), pick(.032, .048), pick(.74, .9), rnd() < .5 ? pick(.05, .09) : 0];
+}
 
 // The flakes as vertices (four per flake, far ones first so the near ones blend over them) and the quads' indices.
-// share: the part of each layer drawn (Medium draws fewer).
-export function snowflakes(share = 1, seed = 7) {
-  const rnd = seeded(seed), pick = ([a, b]) => a + (b - a) * rnd();
+// share: the part of each layer drawn (Medium draws fewer). push: the wind (see windPush), carrying them across.
+export function snowflakes(share = 1, seed = 7, push = 0) {
+  // the crystals' shapes and tumbles from a generator of their own, so the flakes' paths stay as they were
+  const rnd = seeded(seed), pick = ([a, b]) => a + (b - a) * rnd(), habit = seeded(seed * 31 + 5);
   const cycles = (perSecond) => Math.round(perSecond * SNOW_PERIOD);
   const flakes = [];
   for (const layer of SNOW_LAYERS) {
@@ -50,15 +66,20 @@ export function snowflakes(share = 1, seed = 7) {
     for (let i = 0; i < n; i++) {
       const crystal = rnd() < layer.crystal;
       const speed = pick(layer.fall) * (crystal ? .8 : 1);  // a crystal is light for its size
-      const slant = .07 + (rnd() - .5) * .06;  // across for each unit down
+      const slant = .07 + (rnd() - .5) * .06 + SNOW_CARRY * push * (.85 + .3 * habit());  // across for each unit down
       const fall = Math.max(1, cycles(speed / SNOW_SPAN[1]));
       const spin = crystal ? (rnd() < .5 ? -1 : 1) * Math.max(1, cycles(.03 + .09 * rnd())) : 0;
       const glint = rnd() < layer.glint ? Math.max(1, cycles(.05 + .07 * rnd())) : 0;
       flakes.push([
-        rnd(), rnd(), crystal ? 9 + 4 * rnd() : pick(layer.size), crystal ? .75 + .2 * rnd() : pick(layer.alpha),
+        rnd(), rnd(), crystal ? 10 + 7 * rnd() : pick(layer.size), crystal ? .75 + .2 * rnd() : pick(layer.alpha),
         fall, Math.max(1, cycles(pick(layer.hz))), pick(layer.sway), rnd() * TAU,
         crystal ? 0 : layer.soft, crystal ? 1 : 0, spin, layer.parallax,
         cycles(slant * speed / SNOW_SPAN[0]), glint,
+        ...(crystal ? crystalShape(habit) : [0, 0, .7, 0, 0, 0, 0, 0]),
+        // its tumble: it rocks with its sway (radians), turns right over whole times in the period (most never), the
+        // axis it tilts about (from upright) and a quick flutter (whole cycles)
+        ...(crystal ? [.45 + .8 * habit(), habit() < .3 ? (habit() < .5 ? -1 : 1) * Math.max(1, cycles(.08 + .17 * habit())) : 0,
+          (habit() - .5) * 1.6, Math.max(1, cycles(.5 + .5 * habit()))] : [0, 0, 0, 0]),
       ]);
     }
   }
@@ -68,6 +89,7 @@ export function snowflakes(share = 1, seed = 7) {
       const o = (i * 4 + k) * SNOW_STRIDE;
       vertices.set(f.slice(0, 12), o);
       vertices.set([cx, cy, f[12], f[13]], o + 12);
+      vertices.set(f.slice(14), o + 16);
     });
     indices.set([0, 1, 2, 1, 3, 2].map((k) => i * 4 + k), i * 6);
   });
@@ -82,8 +104,9 @@ export function flakeAt(f, t, wind = 0) {
     fract(f[1] + f[4] * t) * SNOW_SPAN[1] - SNOW_MARGIN];
 }
 
-export function gust(t) {
-  return GUSTS.reduce((sum, [units, n, phase]) => sum + units * Math.sin(TAU * n * t + phase), 0);
+export function gust(t, gale = 0) {
+  const sum = (list) => list.reduce((s, [units, n, phase]) => s + units * Math.sin(TAU * n * t + phase), 0);
+  return sum(GUSTS) * (1 + 1.5 * gale) + gale * sum(GALE_GUSTS);
 }
 
 const SNOW_VERTEX = `
@@ -91,25 +114,45 @@ attribute vec4 a_a;  // where it starts (0 to 1 across and down), half its quad'
 attribute vec4 a_b;  // falls and sways (whole cycles in the period), sway (units), phase
 attribute vec4 a_c;  // softness, crystal, turns in the period, parallax
 attribute vec4 a_d;  // the quad's corner, drift across (whole cycles), glints (whole cycles)
+attribute vec4 a_e;  // a crystal's side branches: where on the arm, how long, twice
+attribute vec4 a_f;  // its middle plate, arms' width, arms' length, tip plates
+attribute vec4 a_g;  // its tumble: rocking (radians), turns over (whole), tilt axis, flutter (whole cycles)
 uniform float u_t, u_wind, u_unit;  // through the period (0 to 1), the gust's shift now, picture units per pixel
+uniform float u_gale;  // the wind's strength (0 to 1): eddies, wilder sway and tumbling
 varying vec2 v_uv;
 varying vec4 v_f;  // softness, crystal, alpha, angle
 varying vec2 v_g;  // a pixel in the quad's units, glint
+varying vec4 v_s, v_k;  // a crystal's shape (a_e, a_f)
+varying vec3 v_t;  // how much of its face it shows, the tilt axis, the light off its face
 const float TAU = 6.2831853;
 const vec2 SPAN = vec2(${SNOW_SPAN[0]}., ${SNOW_SPAN[1]}.);
 void main() {
-  float y = fract(a_a.y + a_b.x * u_t) * SPAN.y - ${SNOW_MARGIN}.;
-  float sway = a_b.z * sin(TAU * a_b.y * u_t + a_b.w);
-  float x = fract(a_a.x + a_d.z * u_t + (sway + u_wind * a_c.w) / SPAN.x) * SPAN.x - ${SNOW_MARGIN}.;
+  float fy = fract(a_a.y + a_b.x * u_t), fx = fract(a_a.x + a_d.z * u_t);
+  // eddies in a wind: whole cycles in the period and round the span, so nothing jumps
+  float lift = u_gale * a_c.w * 34. * sin(TAU * (2. * fx + 157. * u_t) + a_b.w);
+  float swirl = u_gale * a_c.w * 26. * sin(TAU * (3. * fy - 211. * u_t) + a_b.w * 2.);
+  float y = fract(fy + lift / SPAN.y) * SPAN.y - ${SNOW_MARGIN}.;
+  float sway = a_b.z * (1. + 1.5 * u_gale) * sin(TAU * a_b.y * u_t + a_b.w);
+  float x = fract(fx + (sway + swirl + u_wind * a_c.w) / SPAN.x) * SPAN.x - ${SNOW_MARGIN}.;
   // never less than two pixels across: a smaller flake is drawn bigger and fainter instead of flickering
   float size = max(a_a.z, 2. * u_unit);
   float alpha = a_a.w * a_a.z * a_a.z / (size * size);
   float glint = a_d.w > 0. ? pow(max(0., sin(TAU * a_d.w * u_t + a_b.w * 3.)), 40.) : 0.;
   float reach = 1. + glint * 2.;  // the quad grows to hold the glint's rays
+  // carried fast by the wind, a flake blurs into a short streak along its path (a crystal keeps its shape)
+  vec2 vel = vec2(a_d.z * SPAN.x, a_b.x * SPAN.y) / ${SNOW_PERIOD}.;  // units a second
+  float streak = (1. - a_c.y) * u_gale * length(vel) / 28.;
+  vec2 along = streak > 0. ? normalize(vel) : vec2(0., 1.), across = vec2(along.y, -along.x);
+  alpha *= sqrt(size / (size + streak));  // the light spread along it, a little brighter than a true blur
   v_uv = a_d.xy * reach;
   v_f = vec4(a_c.x, a_c.y, alpha, TAU * a_c.z * u_t + a_b.w);
   v_g = vec2(u_unit / size, glint);
-  vec2 p = vec2(x, y) + a_d.xy * size * reach;
+  // tilted, a crystal shows its face foreshortened, edge on a thin sliver; turned to the light it flashes
+  float tilt = a_g.x * (1. + u_gale) * cos(TAU * a_b.y * u_t + a_b.w) + .22 * sin(TAU * a_g.w * u_t + a_b.w * 2.) + TAU * a_g.y * u_t;
+  v_s = a_e;
+  v_k = a_f;
+  v_t = vec3(max(abs(cos(tilt)), .08), a_g.z, a_c.y * pow(max(0., cos(tilt - .7)), 30.));
+  vec2 p = vec2(x, y) + across * a_d.x * size * reach + along * a_d.y * (size * reach + streak);
   gl_Position = vec4(p.x / 585. - 1., 1. - p.y / 704., 0., 1.);
 }`;
 const SNOW_FRAGMENT = `
@@ -117,23 +160,41 @@ precision mediump float;
 varying vec2 v_uv;
 varying vec4 v_f;
 varying vec2 v_g;
+varying vec4 v_s, v_k;
+varying vec3 v_t;
 uniform vec3 u_ink, u_rim;
 uniform float u_alpha;
+const vec2 BRANCH = vec2(.5, .866);  // side branches leave an arm at 60 degrees
 float line(float d, float w, float e) { return 1. - smoothstep(w - e, w + e, d); }
+// how far q is from a side branch that leaves the arm at x = at and runs len along BRANCH
+float branch(vec2 q, float at, float len) { vec2 b = q - vec2(at, 0.); return length(b - BRANCH * clamp(dot(b, BRANCH), 0., len)); }
 void main() {
   float r = length(v_uv), e = max(v_g.x, .02), a, rim = 0.;
   if (v_f.y > .5) {
-    // six arms, each with a pair of barbs, turning slowly
-    float th = atan(v_uv.y, v_uv.x) + v_f.w;
+    // undo the tilt: squashed across its axis, so stretch the pixel back out to find it on the flat crystal
+    float ca = cos(v_t.y), sa = sin(v_t.y);
+    vec2 p = vec2(ca * v_uv.x + sa * v_uv.y, (ca * v_uv.y - sa * v_uv.x) / v_t.x);
+    r = length(p);
+    e /= sqrt(v_t.x);
+    // six arms folded onto one: q.x along the arm, q.y off it
+    float th = atan(p.y, p.x) + v_f.w;
     float seg = mod(th + .5236, 1.0472) - .5236;
     vec2 q = r * vec2(cos(seg), abs(sin(seg)));
-    float w = .055;
-    float arm = line(q.y, w, e) * (1. - smoothstep(.8, .95, q.x));
-    vec2 b = q - vec2(.45, 0.), dir = vec2(.5, .866);
-    float barb = line(length(b - dir * clamp(dot(b, dir), 0., .3)), w * .8, e);
-    float core = line(r, .13, e);
-    a = max(max(arm, barb), core);
-    a = max(a, .22 * (1. - smoothstep(0., 1., r)));  // a faint halo
+    float w = v_k.y;
+    a = line(q.y, w, e) * (1. - smoothstep(v_k.z - .08, v_k.z, q.x));
+    if (v_s.y > 0.) a = max(a, line(branch(q, v_s.x, v_s.y), w * .8, e));
+    if (v_s.w > 0.) a = max(a, line(branch(q, v_s.z, v_s.w), w * .7, e));
+    // the middle plate, a hexagon with its corners on the arms: a faint face inside a brighter rim
+    float hex = dot(q, vec2(.866, .5));
+    a = max(a, max(.4 * line(hex, v_k.x, e), .8 * line(abs(hex - v_k.x), w * .45, e)));
+    if (v_k.x > .3) a = max(a, .5 * line(abs(hex - v_k.x * .6), w * .4, e));  // a broad plate grew in rings
+    a = max(a, line(r, .09, e));
+    if (v_k.w > 0.) {  // a little plate at each arm's tip
+      vec2 d = abs(q - vec2(v_k.z - v_k.w, 0.));
+      a = max(a, line(max(d.y, dot(d, vec2(.866, .5))), v_k.w, e));
+    }
+    a = max(a, .16 * (1. - smoothstep(0., 1., r)));  // a faint halo
+    a = min(1., a * (1. + 1.6 * v_t.z) + .5 * v_t.z * (1. - r));  // its face turned to the light
   } else {
     // a bright core that softens outwards; out of focus it is all soft, with a faint rim
     float c = mix(.5, 0., v_f.x);
@@ -160,13 +221,13 @@ export class WinterSnow extends GpuLayer {
   }
 
   build(gl) {
-    const program = this.program(SNOW_VERTEX, SNOW_FRAGMENT, ["u_t", "u_wind", "u_unit", "u_ink", "u_rim", "u_alpha"]);
+    const program = this.program(SNOW_VERTEX, SNOW_FRAGMENT, ["u_t", "u_wind", "u_gale", "u_unit", "u_ink", "u_rim", "u_alpha"]);
     if (!program) return false;
     this.buffer = gl.createBuffer();
     this.elements = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.elements);
-    ["a_a", "a_b", "a_c", "a_d"].forEach((name, i) => {
+    ["a_a", "a_b", "a_c", "a_d", "a_e", "a_f", "a_g"].forEach((name, i) => {
       const at = gl.getAttribLocation(program, name);
       gl.enableVertexAttribArray(at);
       gl.vertexAttribPointer(at, 4, gl.FLOAT, false, SNOW_STRIDE * 4, i * 16);
@@ -174,12 +235,14 @@ export class WinterSnow extends GpuLayer {
     return true;
   }
 
-  // Snowing or not; fewer flakes on Medium.
-  show(on, level) {
+  // Snowing or not, and in what wind; fewer flakes on Medium.
+  show(on, level, wind) {
     if (this.failed) return;
-    const share = level === "high" ? 1 : .6;
-    if (share !== this.share) {
-      const { vertices, indices, count } = snowflakes(share);
+    const share = level === "high" ? 1 : .6, push = on ? windPush(wind) : this.push ?? 0;
+    if (share !== this.share || push !== this.push) {
+      this.push = push;
+      // a wind drives more snow past: thicker in a gale
+      const { vertices, indices, count } = snowflakes(share * (1 + .8 * Math.abs(push)), 7, push);
       const gl = this.gl;
       gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
@@ -196,7 +259,7 @@ export class WinterSnow extends GpuLayer {
   attach() { this.view.overlay(this.canvas, 1); }
   // Soft flakes need no more than twice the CSS pixels, and Medium less.
   fit() { return this.view.fit(this.canvas, Math.min(this.view.densityCap, 2), this.level === "high" ? 2048 : 1280); }
-  look() { return `${this.share}|${this.dark}|${this.light}`; }
+  look() { return `${this.share}|${this.push}|${this.dark}|${this.light}`; }
   lost() { this.view.snowLost(); }
   gone() { this.view.snowGone(); }
 
@@ -204,7 +267,9 @@ export class WinterSnow extends GpuLayer {
     const gl = this.gl, u = this.u;
     const t = (now / 1000 % SNOW_PERIOD) / SNOW_PERIOD;
     gl.uniform1f(u.u_t, t);
-    gl.uniform1f(u.u_wind, gust(t));
+    const gale = Math.abs(this.push || 0);
+    gl.uniform1f(u.u_wind, gust(t, gale) * Math.sign(this.push || 1));
+    gl.uniform1f(u.u_gale, gale);
     gl.uniform1f(u.u_unit, 1170 / this.width);
     gl.uniform3f(u.u_ink, .96, .98, 1);
     // on a pale sky the flakes take a grey edge, as the svg's do
@@ -275,13 +340,17 @@ export function frostGrain(reach, seed) {
   return { lines, grains, sparkles };
 }
 
-// corner, the frost's reach at full frost (picture units; less at the bottom, where the labels are) and their seed
+// corner, the frost's reach at full frost (picture units; less at the bottom, where the labels are) and their seed.
+// It grows up from the ground first: the bottom corners from the first frost, the top ones only from FROST_TOP on.
 const FROST_CORNERS = [
   { x: 0, y: 0, reach: 300, seed: 3 },
   { x: 1170, y: 0, reach: 360, seed: 5 },
   { x: 0, y: 1408, reach: 200, seed: 8 },
   { x: 1170, y: 1408, reach: 230, seed: 13 },
 ];
+export const FROST_TOP = 6 / 13;  // the share of frost (0 at 3 °C, 1 at −10 °C) a top corner waits for: −3 °C
+// How grown a corner's frost is, for the frost overall (0 to 1).
+export const cornerFrost = (frost, top) => top ? Math.max(0, Math.min(1, (frost - FROST_TOP) / (1 - FROST_TOP))) : frost;
 const FROST_SHADES = 8;  // alpha steps the pieces are batched in: one stroke or fill per step (and width)
 
 export class GlassFrost {
@@ -337,11 +406,12 @@ export class GlassFrost {
     const g = canvas.getContext("2d");
     g.setTransform(1, 0, 0, 1, 0, 0);
     g.clearRect(0, 0, px, px);
-    if (this.level <= 0) return;
+    const grown = cornerFrost(this.level, !corner.y);
+    if (grown <= 0) return;
     // the corner at 0,0 and the picture towards +x, +y, in picture units
     const sx = corner.x ? -1 : 1, sy = corner.y ? -1 : 1;
     g.setTransform(sx * scale, 0, 0, sy * scale, corner.x ? px : 0, corner.y ? px : 0);
-    const front = reach * (.35 + .65 * this.level);  // how far the frost has grown
+    const front = reach * (.35 + .65 * grown);  // how far the frost has grown
     const fade = (v, from, to) => { const k = Math.min(1, Math.max(0, (v - from) / (to - from))); return 1 - k * k * (3 - 2 * k); };
     const shown = (at, x, y) => fade(at, front * .5, front) * fade(Math.hypot(x, y), reach * .6, reach * .98);
     // a frosted veil, thickest in the corner

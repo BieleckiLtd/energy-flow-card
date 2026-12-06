@@ -7,6 +7,14 @@
 // (attach), sizes it (fit), says what a still frame shows (look) and draws a frame (paint).
 import { compileProgram } from "./pulse-painter.js";
 
+// How hard the wind blows the rain, the drops and the snow sideways: 0 in a breeze, 1 (or −1, to the left) in a gale. wind:
+// { speed (m/s), from (degrees) }; a westerly blows to the right.
+export function windPush(wind) {
+  if (!wind || !Number.isFinite(wind.speed)) return 0;
+  const strength = Math.min(1, Math.max(0, (wind.speed - 4) / 14));
+  return Math.round((Math.sin((wind.from ?? 270) * Math.PI / 180) > 0 ? -1 : 1) * strength * 10) / 10;
+}
+
 export class GpuLayer {
   constructor(view, fade) {
     this.view = view;

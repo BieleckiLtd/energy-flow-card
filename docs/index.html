@@ -54,7 +54,11 @@
             <input id="temperature" type="range" min="-10" max="40" step="1" value="15" aria-label="Temperature">
             <output id="temperature-out" for="temperature">15 °C</output>
           </div>
-          <p class="hint">Above 30 °C the air shimmers; below 3 °C frost grows, fully at −10 °C.</p>
+          <div class="clock-row">
+            <input id="wind" type="range" min="0" max="90" step="5" value="0" aria-label="Wind from the west">
+            <output id="wind-out" for="wind">Calm</output>
+          </div>
+          <p class="hint">Above 30 °C the air shimmers; below 3 °C frost grows, fully at −10 °C. Wind slants the rain and drives the snow; from about 65 km/h it is a gale.</p>
         </div>
       </details>
 
@@ -91,7 +95,7 @@
           <ol class="steps">
             <li><b>With HACS</b>: HACS → ⋮ → <i>Custom repositories</i> → add
               <code>https://github.com/BieleckiLtd/energy-flow-card</code> as <i>Dashboard</i>, then download <i>Energy Flow Card</i>.</li>
-            <li><b>Or by hand</b>: <a href="energy-flow-card.js?v=8ad31b6c2b" download>download energy-flow-card.js</a>, put it in
+            <li><b>Or by hand</b>: <a href="energy-flow-card.js?v=8d117996f6" download>download energy-flow-card.js</a>, put it in
               <code>/config/www/</code> and add <code>/local/energy-flow-card.js</code> under
               Settings → Dashboards → ⋮ → Resources as a <i>JavaScript module</i>.</li>
             <li>Edit a dashboard → Add card → <i>Energy Flow Card</i>, or paste the YAML below into a Manual card.
@@ -114,8 +118,8 @@
     </div>
   </main>
 
-  <script src="energy-flow-card.js?v=8ad31b6c2b"></script>
-  <script src="demo-hass.js?v=16cc8c1737"></script>
-  <script src="lab.js?v=96c1878661"></script>
+  <script src="energy-flow-card.js?v=8d117996f6"></script>
+  <script src="demo-hass.js?v=e2ce60d8b0"></script>
+  <script src="lab.js?v=d37d7956df"></script>
 </body>
 </html>

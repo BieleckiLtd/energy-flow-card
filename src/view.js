@@ -1,7 +1,7 @@
 export { dashPattern } from "./pulse-painter.js";
 import { compileProgram, fadeLevel, PULSE_BOX, PULSE_FADE, PULSE_SPEED, PulsePainter } from "./pulse-painter.js";
 import { GlassFrost, WinterSnow } from "./winter.js";
-import { RainFall, SunGlare } from "./skies.js";
+import { GlassDrops, RainFall, SunGlare } from "./skies.js";
 // The picture of the house and what it does: readings in, moving pulses, labels, sky and weather out.
 // One view per card. It owns the inlined SVG and updates it in place, so its animations run on between updates.
 
@@ -1101,6 +1101,7 @@ export class EnergyFlowView {
     this.snow?.sync();
     this.rain?.sync();
     this.glare?.sync();
+    this.drops?.sync();
   }
 
   resume() {
@@ -1133,6 +1134,7 @@ export class EnergyFlowView {
     this.snow?.destroy();
     this.rain?.destroy();
     this.glare?.destroy();
+    this.drops?.destroy();
     this.glass?.destroy();
   }
 
@@ -1230,6 +1232,8 @@ export class EnergyFlowView {
     this.rain = null;
     this.glare?.destroy();
     this.glare = null;
+    this.drops?.destroy();
+    this.drops = null;
     this.svg.classList.remove("ef-gl-snow", "ef-gl-rain");
     this.glass?.destroy();
     this.glass = null;
@@ -1824,6 +1828,7 @@ export class EnergyFlowView {
       this.lastSky = state.sky;
       this.lastSkyWeather = weather;
     }
+    this.wind = state.wind || null;  // { speed (m/s), from (degrees) }: leans the rain, blows the drops on the glass
     this.temperature(state.temperature);
     // The pulses on the GPU where the browser can; otherwise the svg's own stay.
     // Made once the picture is on the page: Home Assistant sends the first readings before that, when the dashes have
@@ -1976,7 +1981,7 @@ export class EnergyFlowView {
       if (snow.failed) this.snowFailed = true;
       else this.snow = snow;
     }
-    this.snow?.show(snowing, this.level);
+    this.snow?.show(snowing, this.level, this.wind);
     // the svg's own flakes stop (and their animations with them) while the canvas draws the snow
     this.svg.classList.toggle("ef-gl-snow", !!this.snow && snowing);
     const frost = this.frostLevel || 0;
@@ -1998,8 +2003,8 @@ export class EnergyFlowView {
     this.svg.classList.remove("ef-gl-snow");
   }
 
-  // Rain and the sun's glare on the GPU (see skies.js): the rain on Medium and High (Low keeps the svg's still
-  // streaks), the glare at every level (drawn once, held still).
+  // Rain and the sun's glare on the GPU (see skies.js), on Medium and High only: Low keeps the svg's still streaks
+  // and its plain sun. The glare is drawn once and held still.
   skies() {
     if (!this.svg.isConnected) return;
     const weather = this.svg.getAttribute("data-weather"), gl = typeof WebGLRenderingContext === "function";
@@ -2010,15 +2015,25 @@ export class EnergyFlowView {
       if (rain.failed) this.rainFailed = true;
       else this.rain = rain;
     }
-    this.rain?.show(raining, this.level, weather);
+    this.rain?.show(raining, this.level, weather, this.wind);
     this.svg.classList.toggle("ef-gl-rain", !!this.rain && raining);
-    const sun = this.sunGlare;
+    // Low gets none of it: no canvas, no context, nothing held in memory
+    const sun = this.level === "low" ? null : this.sunGlare;
+    if (this.level === "low" && this.glare) this.glareGone();
     if (sun && !this.glare && !this.glareFailed && gl) {
       const glare = new SunGlare(this);
       if (glare.failed) this.glareFailed = true;
       else this.glare = glare;
     }
     this.glare?.show(!!sun, this.level, sun);
+    // drops on the glass in heavy rain, on High only
+    const drops = this.level === "high" && (weather === "heavy" || weather === "storm");
+    if (drops && !this.drops && !this.dropsFailed && gl) {
+      const layer = new GlassDrops(this);
+      if (layer.failed) this.dropsFailed = true;
+      else this.drops = layer;
+    }
+    this.drops?.show(drops, this.level, weather, this.wind);
   }
 
   // A GPU layer has faded away: its context goes with it. Or the GPU took it back: the svg's own weather, for good.
@@ -2026,12 +2041,14 @@ export class EnergyFlowView {
   rainLost() { this.rain = null; this.rainFailed = true; this.svg.classList.remove("ef-gl-rain"); }
   glareGone() { this.glare?.destroy(); this.glare = null; }
   glareLost() { this.glare = null; this.glareFailed = true; }
+  dropsGone() { this.drops?.destroy(); this.drops = null; }
+  dropsLost() { this.drops = null; this.dropsFailed = true; }
 
   // A layer over the picture lined up with its drawing area (see fitCanvas).
   fit(el, cap, maxWidth) { return fitCanvas(el, this.svg, cap, maxWidth); }
 
   // Layers over the picture, in order: the pulses' canvas, the sun's glare (depth .6), the snow and rain (depth 1),
-  // the frost on the glass (depth 2).
+  // the drops on the glass (1.5), the frost on the glass (depth 2).
   overlay(el, depth) {
     positioned(this.svg.parentNode);
     positioned(this.svg);
@@ -2050,6 +2067,7 @@ export class EnergyFlowView {
     this.snow?.sync();
     this.rain?.sync();
     this.glare?.sync();
+    this.drops?.sync();
     this.watchFrames();
     this.alignBeats();
     if (wasPaused && !this.paused) this.onVisible?.();

@@ -1,4 +1,5 @@
-// The sky's weather on the GPU: the sun's glare and the rain (see gpu-layer.js for why not in the svg).
+// The sky's weather on the GPU: the sun's glare, the rain and drops on the glass (see gpu-layer.js for why not in
+// the svg).
 //
 // The sun. Its glare as a camera sees it: a white-hot core and a wide bloom that brightens the sky round it (warmer
 // as it sinks), faint rays, a halo with a rainbow edge, and lens flare ghosts along the line from the sun through the
@@ -8,7 +9,7 @@
 // focus), leaning with the wind, each a quad whose fall the vertex shader works out from the clock; and the svg's
 // splashes on the roof, rings that spread and fade, drawn with them. On Medium and High; Low keeps the svg's still
 // streaks and no splashes.
-import { GpuLayer } from "./gpu-layer.js";
+import { GpuLayer, windPush } from "./gpu-layer.js";
 import { seeded } from "./winter.js";
 
 const fract = (v) => v - Math.floor(v);
@@ -149,18 +150,40 @@ const RAIN_KINDS = {
   storm: { share: 1.8, lean: .18, speed: 1.15, length: 1.2 },
 };
 export const RAIN_STRIDE = 12;  // floats per vertex
+// Gusts in heavy rain: the fall swings to a steeper and a shallower slant now and then, bends a little on its way
+// down, and comes in curtains, heavier and lighter as they sweep across. Never by much and never quickly; every
+// term repeats whole times in the period, so the clock still wraps unseen.
+const RAIN_LEAN = [[70, 3, 0], [30, 7, 1.7]];  // the slant's swing: [units more across by the bottom, cycles, phase]
+const RAIN_BEND = [[9, 1, 3, .6], [5, 2, 7, 2.9]];  // bends: [units across, waves down the picture, cycles, phase]
+const RAIN_SURGE = [[1, 4, 0], [-2, 9, 1.3]];  // curtains: [waves across the picture, cycles, phase]
+const RAIN_LULL = .45;  // the most of the drops a lull takes away
+// how gusty each kind of rain is (a strong wind makes any of it gustier)
+const RAIN_GUSTY = { drizzle: 0, rain: .35, heavy: .75, storm: 1 };
+export const gustiness = (kind, push = 0) => Math.min(1, (RAIN_GUSTY[kind] ?? .35) + .4 * Math.abs(push));
+
+// What the gusts do at a place in the fall (x, y: 0 to 1 across and down the span) and time t (0 to 1 through the
+// period), at a gustiness: units across, and the share of the drops that fall there. The vertex shader's sums.
+export function rainGust(x, y, t, gusty) {
+  const TAU = Math.PI * 2;
+  let across = 0, surge = 0;
+  for (const [units, n, phase] of RAIN_LEAN) across += units * y * Math.sin(TAU * n * t + phase);
+  for (const [units, m, n, phase] of RAIN_BEND) across += units * Math.sin(TAU * (m * y + n * t) + phase);
+  for (const [m, n, phase] of RAIN_SURGE) surge += Math.sin(TAU * (m * x + n * t) + phase) / RAIN_SURGE.length;
+  return gusty ? [gusty * across, 1 - gusty * RAIN_LULL * (.5 - .5 * surge)] : [0, 1];
+}
 
 // The drops as vertices (four per drop, far ones first, then the splashes) and the quads' indices. share: the part of
 // each layer drawn. splashes: the svg's, [x, y, rx, ry, seconds, delay] each (every other one on Medium and in drizzle,
-// as the svg's).
-export function raindrops(kind = "rain", share = 1, seed = 5, splashes = []) {
+// as the svg's). push: the wind (see windPush).
+export function raindrops(kind = "rain", share = 1, seed = 5, splashes = [], push = 0) {
   const rnd = seeded(seed), pick = ([a, b]) => a + (b - a) * rnd(), how = RAIN_KINDS[kind] || RAIN_KINDS.rain;
   const cycles = (perSecond) => Math.round(perSecond * RAIN_PERIOD);
   const drops = [];
   for (const layer of RAIN_LAYERS) {
     const n = Math.max(1, Math.round(layer.count * share * how.share));
     for (let i = 0; i < n; i++) {
-      const speed = pick(layer.fall) * how.speed, lean = how.lean * (.85 + .3 * rnd());
+      // leaning with the wind: push (−1 to 1, strong wind from the right or the left) tilts it up to about 30° more
+      const speed = pick(layer.fall) * how.speed, lean = how.lean * (.85 + .3 * rnd()) + .55 * push;
       drops.push([rnd(), rnd(), pick(layer.length) * how.length, pick(layer.width),
         Math.max(1, cycles(speed / RAIN_SPAN[1])), cycles(lean * speed / RAIN_SPAN[0]), pick(layer.alpha), layer.soft]);
     }
@@ -195,11 +218,12 @@ attribute vec4 a_a;  // where it starts (0 to 1 across and down), length, width 
 attribute vec4 a_b;  // falls and drifts across (whole cycles in the period), alpha, softness; a splash: splashes in
                      // the period, phase, alpha, -1
 attribute vec4 a_c;  // the quad's corner
-uniform float u_t, u_unit;  // through the period (0 to 1); picture units per pixel
+uniform float u_t, u_unit, u_gust;  // through the period (0 to 1); picture units per pixel; gustiness
 varying vec2 v_uv;
 varying vec3 v_f;  // alpha, softness, a pixel across in the quad's units
 varying vec3 v_r;  // a splash's radii now and its line's width (units); none for a drop
 const vec2 SPAN = vec2(${RAIN_SPAN[0]}., ${RAIN_SPAN[1]}.);
+const float TAU = 6.2831853;
 void main() {
   if (a_b.w < 0.) {
     // the svg's ripple: grows from .15 to full size over the first 55%, in by 8%, gone by 55%
@@ -215,12 +239,23 @@ void main() {
     return;
   }
   v_r = vec3(0.);
-  vec2 dir = normalize(vec2(a_b.y * SPAN.x, a_b.x * SPAN.y)), side = vec2(-dir.y, dir.x);
-  vec2 at = vec2(fract(a_a.x + a_b.y * u_t), fract(a_a.y + a_b.x * u_t)) * SPAN - ${RAIN_MARGIN}.;
+  vec2 f = vec2(fract(a_a.x + a_b.y * u_t), fract(a_a.y + a_b.x * u_t));
+  // the gusts (see rainGust): shifted across, and the streak turned along its path, d(across)/d(down) and /d(time)
+  float across = 0., slope = 0., drift = 0., surge = 0.;
+  if (u_gust > 0.) {
+${RAIN_LEAN.map(([u, n, ph]) => `    { float k = TAU * ${num(n)} * u_t + ${num(ph)}; across += ${num(u)} * f.y * sin(k); slope += ${num(u)} * sin(k); drift += ${num(u)} * f.y * TAU * ${num(n)} * cos(k); }`).join("\n")}
+${RAIN_BEND.map(([u, m, n, ph]) => `    { float k = TAU * (${num(m)} * f.y + ${num(n)} * u_t) + ${num(ph)}; across += ${num(u)} * sin(k); slope += ${num(u)} * TAU * ${num(m)} * cos(k); drift += ${num(u)} * TAU * ${num(n)} * cos(k); }`).join("\n")}
+${RAIN_SURGE.map(([m, n, ph]) => `    surge += sin(TAU * (${num(m)} * f.x + ${num(n)} * u_t) + ${num(ph)}) / ${num(RAIN_SURGE.length)};`).join("\n")}
+  }
+  vec2 dir = normalize(vec2(a_b.y * SPAN.x + u_gust * (slope * a_b.x + drift), a_b.x * SPAN.y)), side = vec2(-dir.y, dir.x);
+  vec2 at = f * SPAN - ${RAIN_MARGIN}. + vec2(u_gust * across, 0.);
   // never thinner than a pixel and a half: a finer streak is drawn wider and fainter instead of flickering
   float w = max(a_a.w, 1.5 * u_unit);
+  // in a lull some drops fade out, each at its own point (a hash of where it starts), so the rain thins and thickens
+  float share = 1. - u_gust * ${num(RAIN_LULL)} * (.5 - .5 * surge);
+  float mark = fract(sin(dot(a_a.xy, vec2(12.9898, 78.233))) * 43758.5453);
   v_uv = a_c.xy;
-  v_f = vec3(a_b.z * a_a.w / w, a_b.w, u_unit / w);
+  v_f = vec3(a_b.z * a_a.w / w * smoothstep(mark - .06, mark + .06, share), a_b.w, u_unit / w);
   vec2 p = at + dir * a_c.y * a_a.z * .5 + side * a_c.x * w;
   gl_Position = vec4(p.x / 585. - 1., 1. - p.y / 704., 0., 1.);
 }`;
@@ -254,7 +289,7 @@ export class RainFall extends GpuLayer {
   }
 
   build(gl) {
-    const program = this.program(RAIN_VERTEX, RAIN_FRAGMENT, ["u_t", "u_unit", "u_ink", "u_alpha"]);
+    const program = this.program(RAIN_VERTEX, RAIN_FRAGMENT, ["u_t", "u_unit", "u_gust", "u_ink", "u_alpha"]);
     if (!program) return false;
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
@@ -266,13 +301,15 @@ export class RainFall extends GpuLayer {
     return true;
   }
 
-  // Raining or not, and how hard; fewer drops on Medium.
-  show(on, level, weather) {
+  // Raining or not, how hard and in what wind; fewer drops on Medium.
+  show(on, level, weather, wind) {
     if (this.failed) return;
     const kind = on && RAIN_KINDS[weather] ? weather : this.kind || "rain", share = level === "high" ? 1 : .6;
-    if (kind !== this.kind || share !== this.share) {
+    const push = on ? windPush(wind) : this.push ?? 0;
+    if (kind !== this.kind || share !== this.share || push !== this.push) {
       this.splashes ??= splashesIn(this.svg);
-      const { vertices, indices, count } = raindrops(kind, share, 5, this.splashes);
+      const { vertices, indices, count } = raindrops(kind, share, 5, this.splashes, push);
+      this.push = push;
       const gl = this.gl;
       gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
@@ -296,9 +333,298 @@ export class RainFall extends GpuLayer {
     const gl = this.gl, u = this.u;
     gl.uniform1f(u.u_t, (now / 1000 % RAIN_PERIOD) / RAIN_PERIOD);
     gl.uniform1f(u.u_unit, 1170 / this.width);
+    // held still, no gusts: the streaks stand as they were laid out
+    gl.uniform1f(u.u_gust, this.running() ? gustiness(this.kind, this.push) : 0);
     // pale streaks on the dark picture, grey-blue ones on the light picture's pale sky
     if (this.light) gl.uniform3f(u.u_ink, .3, .36, .45); else gl.uniform3f(u.u_ink, .82, .88, .96);
     gl.uniform1f(u.u_alpha, this.fade * (this.light ? 1.1 : 1) * (1 - .2 * this.dark));
     gl.drawElements(gl.TRIANGLES, this.count * 6, gl.UNSIGNED_SHORT, 0);
+  }
+}
+
+// ---- Drops on the glass
+
+// In heavy rain, on High only: water on the glass over the picture, as on a car's windscreen in a racing game, and no
+// more than a seasoning. Beads land, many small and a few large; drops that touch run together, and one grown heavy
+// enough slides down by fits and starts, gathering the beads in its way and leaving tiny ones behind, until it has
+// shed enough to stop or runs off the glass. Small beads dry up. Each drop is a lens: it shows the picture round it,
+// small and upside down, with a darker rim and a glint, so it reads as water without hiding what is under it; none
+// sits on a reading. The picture it refracts is a snapshot: the svg drawn into a small texture once, and again at most
+// once a minute while it changes. The drops are few, so they are worked out here, a frame at a time.
+const GLASS_FADE = 2500;  // ms
+const GLASS_SHOT = 1024;  // px: the snapshot's side (a power of two, for its mip levels)
+// beads landing a second and the most on the glass at once, for each kind of rain
+const GLASS_KINDS = { heavy: { rate: 3.5, most: 120 }, storm: { rate: 5, most: 150 } };
+const GLASS_SLIDE = 10;  // units: a drop this big is too heavy to cling and slides
+const GLASS_STOP = 7.5;  // units: a sliding drop that has shed down to this clings again
+export const GLASS_STRIDE = 12;  // floats per vertex
+// The readings the drops keep off, so the figures stay clear.
+const GLASS_LABELS = ["ef-solar-label", "ef-home-name", "ef-home", "ef-extras", "ef-ev-label", "ef-b1-label", "ef-b2-label", "ef-grid-name", "ef-grid"];
+
+// The water on the glass: drops as { x, y, r (units), age, life (s), seed, v (units/s down), run, rest (s) }.
+export class GlassWater {
+  constructor(kind = "heavy", seed = 9) {
+    this.rnd = seeded(seed);
+    this.kind = GLASS_KINDS[kind] ? kind : "heavy";
+    this.drops = [];
+    this.due = 0;
+    this.push = 0;
+    // not an empty glass when the rain is already on: most of what it holds, landed some time ago
+    for (let i = 0; i < GLASS_KINDS[this.kind].most * .65; i++) this.land(this.rnd() * 30);
+  }
+
+  // A bead lands somewhere (many small, few large) and runs into any it touches.
+  land(age = 0) {
+    const rnd = this.rnd, r = 3 + 10.5 * rnd() ** 2;
+    const drop = { x: rnd() * 1170, y: rnd() * 1408, r, age, life: 25 + 70 * rnd() * (r < 5 ? 1 : 2), seed: rnd() * 100, v: 0, run: 0, rest: 0 };
+    this.drops.push(drop);
+    this.gather(drop);
+  }
+
+  // Every drop that touches this one runs into it: the water's area kept, its middle weighted by it.
+  gather(drop) {
+    for (let i = this.drops.length - 1; i >= 0; i--) {
+      const o = this.drops[i];
+      if (o === drop || Math.hypot(o.x - drop.x, o.y - drop.y) > (o.r + drop.r) * .85) continue;
+      const a = drop.r * drop.r, b = o.r * o.r;
+      drop.x = (drop.x * a + o.x * b) / (a + b);
+      drop.y = (drop.y * a + o.y * b) / (a + b);
+      drop.r = Math.sqrt(a + b);
+      drop.age = Math.max(drop.age, .3);
+      drop.life = Math.max(drop.life, o.life);
+      this.drops.splice(i, 1);
+    }
+  }
+
+  // dt seconds on: beads land, heavy drops slide (in fits and starts, aslant in the wind), the small dry up.
+  step(dt) {
+    dt = Math.min(dt, .1);
+    const how = GLASS_KINDS[this.kind], rnd = this.rnd;
+    for (this.due += dt * how.rate; this.due >= 1; this.due--) if (this.drops.length < how.most) this.land();
+    const gale = this.push * Math.max(0, Math.abs(this.push) - .35);
+    for (let i = this.drops.length - 1; i >= 0; i--) {
+      const d = this.drops[i];
+      d.age += dt;
+      if (d.r >= GLASS_SLIDE || d.v > 0) {
+        // a surge, then held back a moment: heavier drops surge longer and faster
+        if (d.rest > 0) { d.rest -= dt; d.v = .001; }
+        else {
+          d.v = 45 + (d.r - GLASS_SLIDE) * 16;
+          d.run -= dt;
+          if (d.run <= 0) { d.run = .3 + rnd() * (d.r / 14); d.rest = .15 + rnd() * .6; }
+        }
+        const dy = d.v * dt;
+        d.y += dy;
+        d.x += dy * this.push * 1.1;
+        // shedding a tiny bead now and then, it grows lighter; light enough, it clings again
+        if (d.rest <= 0 && rnd() < dy / 26) {
+          const r = d.r * (.2 + .15 * rnd());
+          d.r = Math.sqrt(d.r * d.r - r * r);
+          this.drops.push({ x: d.x + (rnd() - .5) * d.r * .6, y: d.y - d.r * 1.3, r, age: .3, life: 10 + 25 * rnd(), seed: rnd() * 100, v: 0, run: 0, rest: 0 });
+        }
+        if (d.r < GLASS_STOP) d.v = 0;
+        this.gather(d);
+      } else if (gale) d.x += gale * 30 * dt;  // in a gale even the beads creep along the glass
+      if (d.age > d.life || d.y - d.r > 1408 || d.x < -40 || d.x > 1210) this.drops.splice(i, 1);
+    }
+  }
+
+  // The drops as quads for the shader: [x, y, rx, ry] and [alpha, seed, sliding, 0] each, and the quads' indices.
+  vertices(out) {
+    const n = this.drops.length;
+    if (!out || out.length < n * 4 * GLASS_STRIDE) out = new Float32Array(Math.max(n, 64) * 8 * GLASS_STRIDE);
+    this.drops.forEach((d, i) => {
+      const grow = Math.min(1, d.age / .15), dry = Math.min(1, (d.life - d.age) / 3), moving = d.v > 1;
+      const stretch = moving ? 1 + Math.min(.3, d.v / 300) : 1;
+      const rx = d.r * grow * (moving ? .92 : 1), ry = d.r * grow * stretch;
+      [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([cx, cy], k) =>
+        out.set([d.x, d.y, rx, ry, Math.max(0, dry), d.seed, moving ? 1 : 0, 0, cx, cy, 0, 0], (i * 4 + k) * GLASS_STRIDE));
+    });
+    return out;
+  }
+}
+const GLASS_VERTEX = `
+attribute vec4 a_a;  // where (units), radii (units)
+attribute vec4 a_b;  // alpha, its shape's seed, sliding (1)
+attribute vec4 a_c;  // the quad's corner
+uniform float u_unit;  // picture units per pixel
+uniform vec4 u_labels[${GLASS_LABELS.length}];  // the readings' boxes (units)
+varying vec2 v_q;  // across the drop, 1 at its edge
+varying vec2 v_c, v_r;  // its middle and radii in the snapshot (0 to 1)
+varying vec2 v_f;  // alpha, the edge's width in v_q
+varying vec4 v_s1, v_s2;  // its outline's wobbles: [size, phase] for 2, 3 and 5 lobes, and how much fuller at the bottom
+const vec2 PIC = vec2(1170., 1408.);
+const float TAU = 6.2831853;
+float hash(float n) { return fract(sin(n) * 43758.5453); }
+void main() {
+  vec2 at = a_a.xy, radii = max(a_a.zw, vec2(.001));
+  float r = radii.x, alpha = a_b.x, shape = a_b.y;
+  // none over a reading: a drop fades as it nears one (a sliding one passes by faintly)
+  for (int i = 0; i < ${GLASS_LABELS.length}; i++) {
+    vec4 b = u_labels[i];
+    vec2 o = max(b.xy - at, at - b.zw);
+    float d = length(max(o, 0.)) + min(max(o.x, o.y), 0.);
+    alpha *= mix(a_b.z * .2, 1., smoothstep(r, r + 14., d));
+  }
+  // no two alike: an outline wobbling by up to a fifth, fuller at the bottom (the water sags), less so when tiny
+  float wobble = smoothstep(2., 9., r);
+  v_s1 = vec4(.1 * hash(shape + .1) * wobble, TAU * hash(shape + .2), .08 * hash(shape + .3) * wobble, TAU * hash(shape + .4));
+  v_s2 = vec4(.05 * hash(shape + .5) * wobble, TAU * hash(shape + .6), .1 + .06 * hash(shape + .7), 0.);
+  float grow = 1.35 + u_unit / r;  // room for the wobbles and the edge's anti-aliasing
+  v_q = a_c.xy * grow;
+  v_c = at / PIC;
+  v_r = radii / PIC;
+  v_f = vec2(alpha, u_unit / r);
+  vec2 p = at + a_c.xy * grow * radii;
+  gl_Position = vec4(p.x / 585. - 1., 1. - p.y / 704., 0., 1.);
+}`;
+const GLASS_FRAGMENT = `
+precision mediump float;
+varying vec2 v_q, v_c, v_r, v_f;
+varying vec4 v_s1, v_s2;
+uniform sampler2D u_pic;
+uniform vec4 u_look;  // glint, rim, fade, the lens's lift
+void main() {
+  float t = atan(v_q.y, v_q.x);
+  float edge = 1. + v_s1.x * sin(2. * t + v_s1.y) + v_s1.z * sin(3. * t + v_s1.w) + v_s2.x * sin(5. * t + v_s2.y)
+    + v_s2.z * sin(t);  // sin(t) is largest straight down
+  vec2 q = v_q / edge;  // inside the outline, 1 at its edge
+  float l = length(q);
+  float a = (1. - smoothstep(1. - v_f.y, 1., l)) * v_f.x * u_look.z * .85;
+  if (a <= 0.) { gl_FragColor = vec4(0.); return; }
+  vec3 n = normalize(vec3(q, 1.1 * sqrt(max(0., 1. - l * l))));
+  // the picture round it, small, upside down and sharp, a little more contrasty: the lens gathers light
+  vec3 c = texture2D(u_pic, v_c - q * v_r * 2.6).rgb;
+  c = clamp((c - .5) * 1.15 + u_look.w, 0., 1.);
+  c *= 1. - u_look.y * smoothstep(.45, .95, l) * (.5 + .5 * q.y);  // darker towards the rim, most at the bottom
+  c *= 1. - .55 * smoothstep(.84, .98, l);  // a fine dark edge
+  // light through the drop gathers in a bright crescent at its bottom; a small glint at its top
+  c += .38 * u_look.x * smoothstep(.55, .85, l) * (1. - smoothstep(.86, .96, l)) * smoothstep(.15, .85, q.y);
+  float glint = pow(max(dot(n, normalize(vec3(-.42, -.6, .68))), 0.), 160.);  // light from above, to the left
+  c += vec3(min(1., glint * 2.2) * u_look.x);
+  gl_FragColor = vec4(c * a, a);
+}`;
+// The drops' canvas over the picture, its rain and pulses (under the frost on the glass).
+export class GlassDrops extends GpuLayer {
+  constructor(view) {
+    super(view, GLASS_FADE);
+  }
+
+  build(gl) {
+    const program = this.program(GLASS_VERTEX, GLASS_FRAGMENT, ["u_unit", "u_pic", "u_look", "u_labels"]);
+    if (!program) return false;
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
+    ["a_a", "a_b", "a_c"].forEach((name, i) => {
+      const at = gl.getAttribLocation(program, name);
+      gl.enableVertexAttribArray(at);
+      gl.vertexAttribPointer(at, 4, gl.FLOAT, false, GLASS_STRIDE * 4, i * 16);
+    });
+    const most = Math.max(...Object.values(GLASS_KINDS).map((k) => k.most)) * 2;  // room for the beads trails leave
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, Uint16Array.from({ length: most * 6 }, (_, i) => Math.floor(i / 6) * 4 + [0, 1, 2, 1, 3, 2][i % 6]), gl.STATIC_DRAW);
+    this.most = most;
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.uniform1i(this.u.u_pic, 0);
+    this.labels = new Float32Array(GLASS_LABELS.length * 4).fill(-1000);  // none yet
+    return true;
+  }
+
+  show(on, level, weather, wind) {
+    if (this.failed) return;
+    if (on) {
+      const kind = GLASS_KINDS[weather] ? weather : "heavy";
+      if (!this.water) this.water = new GlassWater(kind);
+      this.water.kind = kind;
+      this.water.push = windPush(wind);
+    }
+    this.light = this.svg.classList.contains("ef-light");
+    this.wanted = on;
+    if (on) { this.snapshot(); this.measure(); }
+    super.show(on && !!this.shot, level);
+  }
+  // Where the readings are, in picture units: measured again only when one could have moved or changed size.
+  measure() {
+    const svg = this.svg, els = GLASS_LABELS.map((id) => svg.querySelector(`#${id}`));
+    const key = [...svg.classList].join(" ") + "|" + els.map((el) => el ? `${el.textContent.length}:${el.getAttribute("display")}` : "").join();
+    if (key === this.labelKey) return;
+    const box = svg.getBoundingClientRect();
+    if (!box.width || !box.height) return;
+    this.labelKey = key;
+    let { left, top, width, height } = box;
+    if (width / height > 1170 / 1408) { left += (width - height * 1170 / 1408) / 2; width = height * 1170 / 1408; }
+    else top += (height - width * 1408 / 1170) / 2;
+    const k = 1170 / width;
+    this.labels.fill(-1000);
+    els.forEach((el, i) => {
+      const r = el?.getBoundingClientRect();
+      if (r?.width && r.height) this.labels.set([(r.left - left) * k, (r.top - top) * k, (r.right - left) * k, (r.bottom - top) * k], i * 4);
+    });
+    this.drawn = null;
+  }
+
+  // The picture under the glass, drawn small into the texture the drops refract: first at once, then again at most
+  // once a minute, when it has changed (the sky, the lights, the theme). Without it (a browser that will not draw the
+  // svg into a texture) there are no drops.
+  snapshot() {
+    const svg = this.svg, key = [svg.getAttribute("class"), svg.getAttribute("style"), svg.getAttribute("data-weather"), svg.getAttribute("data-time")].join("|");
+    if (this.taking || key === this.shotKey || (this.shot && performance.now() - this.shotAt < 60000)) return;
+    this.taking = true;
+    const clone = svg.cloneNode(true);
+    clone.querySelectorAll("foreignObject").forEach((el) => el.remove());  // HTML in it would taint the snapshot
+    clone.setAttribute("width", GLASS_SHOT);
+    clone.setAttribute("height", GLASS_SHOT);
+    clone.setAttribute("preserveAspectRatio", "none");
+    const url = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(clone)], { type: "image/svg+xml" }));
+    const img = new Image(GLASS_SHOT, GLASS_SHOT);
+    const done = (ok) => {
+      URL.revokeObjectURL(url);
+      this.taking = false;
+      if (this.dead) return;
+      if (!ok) { this.shotFailed = true; return; }
+      this.shot = true;
+      this.shotKey = key;
+      this.shotAt = performance.now();
+      this.drawn = null;
+      if (this.wanted) super.show(true, this.level);
+    };
+    img.onload = () => {
+      try {
+        const canvas = document.createElement("canvas");
+        canvas.width = canvas.height = GLASS_SHOT;
+        canvas.getContext("2d").drawImage(img, 0, 0, GLASS_SHOT, GLASS_SHOT);
+        const gl = this.gl;
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        done(true);
+      } catch { done(false); }
+    };
+    img.onerror = () => done(false);
+    img.src = url;
+  }
+
+  attach() { this.view.overlay(this.canvas, 1.5); }
+  fit() { return this.view.fit(this.canvas, Math.min(this.view.densityCap, 2), 2048); }
+  fps() { return 30; }  // the drops creep: 30 frames a second is plenty
+  look() { return `${this.light}|${this.shotAt}|${this.labels.join()}`; }  // held still, the water waits
+  lost() { this.view.dropsLost(); }
+  gone() { this.view.dropsGone(); }
+
+  paint(now) {
+    const gl = this.gl, u = this.u, water = this.water;
+    if (!water) return;
+    if (this.running() && this.at) water.step((now - this.at) / 1000);
+    this.at = now;
+    this.verts = water.vertices(this.verts);
+    const n = Math.min(water.drops.length, this.most);
+    gl.bufferData(gl.ARRAY_BUFFER, this.verts.subarray(0, n * 4 * GLASS_STRIDE), gl.DYNAMIC_DRAW);
+    gl.uniform1f(u.u_unit, 1170 / this.width);
+    // on the light picture's pale sky a brighter lens would read as milky blobs: darker there, a smaller glint
+    gl.uniform4f(u.u_look, this.light ? .25 : .6, this.light ? .3 : .38, this.fade, this.light ? .44 : .52);
+    gl.uniform4fv(u.u_labels, this.labels);
+    gl.drawElements(gl.TRIANGLES, n * 6, gl.UNSIGNED_SHORT, 0);
   }
 }

@@ -1,4 +1,4 @@
-// Custom details popups for <energy-flow-card>: Tesla/Netzero-inspired layout with dual synchronized charts
+// Custom details popups for <energy-flow-card>: an energy-app layout with dual synchronized charts
 // (Power + Charge Level / Voltage), kWh KPIs, collapsible Energy Flow breakdown, Weather + PVWatts Solar
 // forecast day pages, and a floating bottom navigation pill to switch parts seamlessly.
 import { themed } from "./view.js";
@@ -239,7 +239,7 @@ function smoothPath(p) {
   return path;
 }
 
-// Clean round grid ticks (e.g. 3 kW, 0, 3, 6 or 500 W, 0, 500) matching the Tesla chart aesthetic.
+// Clean round grid ticks (e.g. 3 kW, 0, 3, 6 or 500 W, 0, 500) for a clean chart.
 export function nicePowerScale(values, signed) {
   let maxPos = 0, maxNeg = 0;
   for (const v of values) {
@@ -394,7 +394,7 @@ dialog.ef-dialog.closing .ef-sheet {
 .ef-sheet-body.scrubbing { overflow-y: hidden; touch-action: none; }
 .ef-sheet-body::-webkit-scrollbar { display: none; }
 
-/* Period bar + KPI row (Tesla style) */
+/* Period bar + KPI row */
 .ef-period-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .ef-date-nav { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .ef-date-nav button {
@@ -527,7 +527,7 @@ button.ef-flow-tile.active { border-color: var(--c, var(--accent)); }
 .sd-stats small { display: block; font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sd-stats b { display: block; font-weight: 650; font-variant-numeric: tabular-nums; font-size: 14px; margin-top: 1px; }
 
-/* Floating bottom nav pill (Tesla style) */
+/* Floating bottom nav pill */
 .ef-nav-dock {
   position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: center;
   padding: 28px 16px 14px; background: var(--dock-fade);
@@ -1780,7 +1780,7 @@ export class EnergyFlowPopup {
     }
   }
 
-  // ---------- Chart SVG Renderer (Tesla style) ----------
+  // ---------- Chart SVG Renderer ----------
   renderChart(tab, entry, { isPrimary, chartId, dayOverride } = {}) {
     if (!tab) return "";
     const fallbackW = Math.min(this.active?.part === "weather" ? 620 : 470, (window.innerWidth || 440) - 16);
@@ -1918,7 +1918,7 @@ export class EnergyFlowPopup {
         <text class="c-corner" x="8" y="${BOTTOM - 5}">${popEsc(tab.bottomCorner)}</text>`;
     }
 
-    // Scrub cursor or live Tesla-style halo dot.
+    // Scrub cursor or live halo dot.
     let marker = "";
     if (!isAdj && this.scrub !== null) {
       const ts = this.scrub / 1000;

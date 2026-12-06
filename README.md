@@ -13,6 +13,20 @@ built-in cases, rename parts, change colours, hide a battery, then copy the YAML
 
 If you enjoy Energy Flow Card, buying me a coffee helps support its development. The button opens **Stripe** checkout.
 
+## It looks like outside
+
+<img src="https://raw.githubusercontent.com/BieleckiLtd/energy-flow-card/main/assets/weather.webp" width="800" alt="The card in eight kinds of weather: sunny noon, summer sunset, cloudy sunrise, partly cloudy, heavy rain, frosty morning, snowy night with a crescent moon, starry night">
+
+It is not a weather app. The sky, sun, moon, rain, snow and frost just show what it is like outside right now, at
+your location.
+
+## Graphs and forecasts
+
+<img src="https://raw.githubusercontent.com/BieleckiLtd/energy-flow-card/main/assets/popups.webp" width="800" alt="Details popups: solar today against the forecast, home use, battery charge, and the weather with expected solar">
+
+Tap a label for its power graph (day, week, month or year). Tap the sky for the weather and how much solar to
+expect.
+
 ## Install
 
 **HACS**: HACS → ⋮ → *Custom repositories* → add `https://github.com/BieleckiLtd/energy-flow-card` with type
@@ -112,7 +126,9 @@ your home location. Any other weather integration (OpenWeatherMap, Pirate Weathe
 Rain, snow, fog and storms come from the entity's state. The sun and moon are worked out from Home Assistant's
 location (or `latitude`/`longitude`), so they need nothing. Under a clear sky the sun glows with a soft halo and a
 faint lens flare, warming as it sinks; behind cloud only its disc shows. Dawn and dusk tint the sky and the clouds
-in pastels, overcast skies are a cool slate blue and nights a deep navy.
+in pastels, overcast skies are a cool slate blue and nights a deep navy. Wind (the entity's wind speed and
+direction) slants the rain and drives the snow, and in heavy rain on `high` a few drops gather on the glass and run
+down. Snow leaves a little on the panels.
 
 The temperature changes the picture too: above 30 °C hot air shimmers over the sky and roofs, and below 3 °C
 frost grows over the roofs, panels, wall feet, ground and window corners, fully grown at −10 °C, and creeps in from

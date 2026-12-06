@@ -66,7 +66,8 @@
     const dayOf = (sec) => {
       const { latitude, longitude } = place();
       const car = Number.isFinite(live().ev);  // the car charges only when it is in the picture
-      const key = `${latitude},${longitude},${car}`;
+      const two = Number.isFinite(live().b2);  // and battery 2 takes and gives only when it is there
+      const key = `${latitude},${longitude},${car},${two}`;
       if (key !== placeKey) { days.clear(); placeKey = key; }
       const d = new Date(sec * 1000); d.setHours(0, 0, 0, 0);
       const start = Math.floor(d.getTime() / 1000);
@@ -88,7 +89,7 @@
           if (net < 0 && soc > 12) { const p = Math.min(-net, BATTERY_MAX); net += p; return p; }
           return 0;
         };
-        const b1 = take(soc1), b2 = take(soc2);
+        const b1 = take(soc1), b2 = two ? take(soc2) : 0;
         rows.push({ t, solar, home, ev, grid: Math.round(-net), b1: Math.round(b1), b2: Math.round(b2),
           soc1: Math.round(soc1), soc2: Math.round(soc2), evsoc: Math.round(evsoc) });
         soc1 = Math.min(100, Math.max(0, soc1 - (b1 * STEP / 3600 / CAPACITY) * 100));

@@ -38,14 +38,14 @@
 
   const state = {
     place: "london", latitude: 51.5072, longitude: -0.1276, zone: "Europe/London",
-    date: today(), minute: 720, weather: "clear", temperature: 15, effects: "auto", theme: "auto",
+    date: today(), minute: 720, weather: "clear", temperature: 15, wind: 0, effects: "auto", theme: "auto",
     power: { solar: 2.2, b1: 0, b2: 0, grid: 0, home: 2.2, b1soc: 64, b2soc: 48, ev: 1.5, evsoc: 62 }, derive: "grid",
     config: clone(DEFAULT_CONFIG),
   };
   try {
     const saved = JSON.parse(localStorage.getItem(STORE) || "null");
     if (saved) {
-      for (const k of ["place", "latitude", "longitude", "zone", "weather", "temperature", "derive", "effects", "theme"]) if (k in saved) state[k] = saved[k];
+      for (const k of ["place", "latitude", "longitude", "zone", "weather", "temperature", "wind", "derive", "effects", "theme"]) if (k in saved) state[k] = saved[k];
       if (state.derive !== "home") state.derive = "grid";
       Object.assign(state.power, saved.power || {});
       const fit = (k, lo, hi) => { state.power[k] = Math.min(hi, Math.max(lo, +state.power[k] || 0)); };
@@ -59,8 +59,8 @@
   } catch { /* a private window: start fresh */ }
   const save = () => {
     try {
-      const { place, latitude, longitude, zone, weather, temperature, derive, power, config, effects, theme } = state;
-      localStorage.setItem(STORE, JSON.stringify({ place, latitude, longitude, zone, weather, temperature, derive, power, config, effects, theme }));
+      const { place, latitude, longitude, zone, weather, temperature, wind, derive, power, config, effects, theme } = state;
+      localStorage.setItem(STORE, JSON.stringify({ place, latitude, longitude, zone, weather, temperature, wind, derive, power, config, effects, theme }));
     } catch { /* not kept, still works */ }
   };
 
@@ -168,6 +168,7 @@
       solar: w(p.solar), home: w(p.home), grid: w(p.grid),
       battery1: { power: w(p.b1), soc: p.b1soc }, battery2: { power: w(p.b2), soc: p.b2soc },
       weather: state.weather, temperature: state.temperature, sky, time: instant,
+      wind: state.wind ? { speed: state.wind / 3.6, from: 270 } : null,
       ev: evLive() ? w(p.ev) : null, evSoc: evLive() ? p.evsoc : null,
       extras: (show.config ? SHOWCASE[show.index].extras || [] : EXTRAS)
         .map(([name, share]) => ({ name, power: w(Math.round(p.home * share * 10) / 10) })),
@@ -177,6 +178,8 @@
     for (const b of $("theme").children) b.setAttribute("aria-pressed", b.dataset.key === state.theme);
     $("temperature").value = state.temperature;
     $("temperature-out").textContent = `${state.temperature} °C`;
+    $("wind").value = state.wind || 0;
+    $("wind-out").textContent = state.wind ? `${state.wind} km/h` : "Calm";
     syncPower();
     $("yaml").textContent = yaml();
     if (!show.timer) save();
@@ -263,6 +266,7 @@
     $("theme").append(b);
   }
   $("temperature").addEventListener("input", () => { state.temperature = +$("temperature").value; render(); });
+  $("wind").addEventListener("input", () => { state.wind = +$("wind").value; render(); });
 
   $("date").value = state.date;
   $("date").addEventListener("change", () => {
@@ -287,7 +291,7 @@
   const SHOWCASE = [
     {
       title: "Out of the box", note: "summer afternoon, solar charging both batteries and exporting",
-      config: DEFAULT_CONFIG, date: "2026-06-21", clock: [14, 0], weather: "clear", temperature: 24,
+      config: DEFAULT_CONFIG, date: "2026-06-21", clock: [14, 0], weather: "clear", temperature: 24, wind: 0,
       power: { solar: 4.8, b1: -1.4, b2: -1.0, grid: -0.2, home: 2.2, b1soc: 72, b2soc: 85 },
       extras: EXTRAS,  // pool 0.8 and A/C 1.1 of home's 2.2 kW
     },
@@ -299,7 +303,7 @@
         battery1: { show: true, name: "Battery 1", color: "#3fa796", face: "#3a3d42" },
         battery2: { show: true, name: "Battery 2", color: "#5b8def", face: "#c9ccd1" },
       },
-      date: "2026-01-23", clock: [17, 30], weather: "snow", temperature: -3,
+      date: "2026-01-23", clock: [17, 30], weather: "snow", temperature: -3, wind: 35,
       power: { solar: 0, b1: 1.6, b2: 0.6, grid: 0.4, home: 2.6, b1soc: 58, b2soc: 41 },
     },
     {
@@ -311,7 +315,7 @@
         ev: { ...DEFAULT_CONFIG.ev, show: true },
         garage: "open",
       },
-      date: "2026-10-24", clock: [2, 30], weather: "rain", temperature: 9,
+      date: "2026-10-24", clock: [2, 30], weather: "rain", temperature: 9, wind: 20,
       power: { solar: 0, b1: -3.0, b2: 0, grid: 7.1, home: 0.4, b1soc: 34, b2soc: 0, ev: 3.7, evsoc: 48 },  // grid: battery 3.0 + home 0.4 + car 3.7
     },
   ];
@@ -328,6 +332,7 @@
     $("date").value = state.date;
     state.weather = scene.weather;
     state.temperature = scene.temperature;
+    state.wind = scene.wind;
     Object.assign(state.power, scene.power);
     state.derive = null;
     setClock(...scene.clock);
@@ -336,8 +341,8 @@
 
   function startShowcase() {
     if (show.timer) return;
-    const { place, latitude, longitude, zone, date, minute, weather, temperature, derive, power } = state;
-    show.saved = clone({ place, latitude, longitude, zone, date, minute, weather, temperature, derive, power });
+    const { place, latitude, longitude, zone, date, minute, weather, temperature, wind, derive, power } = state;
+    show.saved = clone({ place, latitude, longitude, zone, date, minute, weather, temperature, wind, derive, power });
     Object.assign(state, { place: "london", latitude: 51.5072, longitude: -0.1276, zone: "Europe/London" });
     showScene(0);
     show.timer = setInterval(() => { if (!card.popup?.shown) showScene(show.index + 1); }, SHOW_FOR);  // holds while the popover is open
