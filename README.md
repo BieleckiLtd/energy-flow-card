@@ -113,8 +113,8 @@ Rain, snow, fog and storms come from the entity's state. The sun and moon are wo
 location (or `latitude`/`longitude`), so they need nothing.
 
 The temperature changes the picture too: above 30 °C hot air shimmers over the sky and roofs, and below 3 °C
-frost grows over the roofs, panels, wall feet, ground and window corners, fully grown at −10 °C; on `high` and
-`medium` detail it also creeps in from the corners of the picture, as on a cold window, further the colder it gets.
+frost grows over the roofs, panels, wall feet, ground and window corners, fully grown at −10 °C, and creeps in from
+the corners of the picture, as on a cold window, further the colder it gets (on `low`, only from the corners).
 It comes from the weather entity, or from a `temperature` sensor if you set one (°F works too).
 
 Snow falls on the GPU on `high` and `medium`: far, middle and near flakes, some of them crystals that turn as they

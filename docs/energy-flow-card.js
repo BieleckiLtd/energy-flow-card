@@ -863,8 +863,8 @@ async function buildHaWeatherFallback(hass, weatherEntity) {
   };
 }
 
-// Winter, drawn on the GPU and on small canvases instead of in the svg. Medium and High only: Low keeps the svg's
-// own flakes, held still, and no frost on the glass.
+// Winter, drawn on the GPU and on small canvases instead of in the svg. The snow on Medium and High (Low keeps the
+// svg's own flakes, held still); the frost on the glass at every level.
 //
 // Snow. The svg's flakes are circles moved by CSS, and every frame of them made the browser paint the picture again
 // under each flake. Here a flake is a quad whose whole path (fall, sway, gusts, spin and a glint now and then) the
@@ -3277,7 +3277,8 @@ class EnergyFlowView {
     this.winter();
   }
 
-  // Snow on the GPU and frost on the glass, on Medium and High (see winter.js). Low keeps the svg's still flakes.
+  // Snow on the GPU on Medium and High (Low keeps the svg's still flakes), and frost on the glass at every level: it
+  // is drawn once and costs nothing while the picture moves (see winter.js).
   winter() {
     if (!this.svg.isConnected) return;
     const fancy = this.level !== "low";
@@ -3291,7 +3292,7 @@ class EnergyFlowView {
     this.snow?.show(snowing, this.level);
     // the svg's own flakes stop (and their animations with them) while the canvas draws the snow
     this.svg.classList.toggle("ef-gl-snow", !!this.snow && snowing);
-    const frost = fancy ? this.frostLevel || 0 : 0;
+    const frost = this.frostLevel || 0;
     if (frost > 0 && !this.glass) this.glass = new GlassFrost(this);
     this.glass?.show(frost);
   }

@@ -1896,7 +1896,8 @@ export class EnergyFlowView {
     this.winter();
   }
 
-  // Snow on the GPU and frost on the glass, on Medium and High (see winter.js). Low keeps the svg's still flakes.
+  // Snow on the GPU on Medium and High (Low keeps the svg's still flakes), and frost on the glass at every level: it
+  // is drawn once and costs nothing while the picture moves (see winter.js).
   winter() {
     if (!this.svg.isConnected) return;
     const fancy = this.level !== "low";
@@ -1910,7 +1911,7 @@ export class EnergyFlowView {
     this.snow?.show(snowing, this.level);
     // the svg's own flakes stop (and their animations with them) while the canvas draws the snow
     this.svg.classList.toggle("ef-gl-snow", !!this.snow && snowing);
-    const frost = fancy ? this.frostLevel || 0 : 0;
+    const frost = this.frostLevel || 0;
     if (frost > 0 && !this.glass) this.glass = new GlassFrost(this);
     this.glass?.show(frost);
   }

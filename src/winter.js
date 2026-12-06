@@ -1,5 +1,5 @@
-// Winter, drawn on the GPU and on small canvases instead of in the svg. Medium and High only: Low keeps the svg's
-// own flakes, held still, and no frost on the glass.
+// Winter, drawn on the GPU and on small canvases instead of in the svg. The snow on Medium and High (Low keeps the
+// svg's own flakes, held still); the frost on the glass at every level.
 //
 // Snow. The svg's flakes are circles moved by CSS, and every frame of them made the browser paint the picture again
 // under each flake. Here a flake is a quad whose whole path (fall, sway, gusts, spin and a glint now and then) the
