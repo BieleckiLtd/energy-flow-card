@@ -1621,7 +1621,7 @@ export class EnergyFlowView {
     const sunlight = sun ? visibility * smoothstep(HORIZON, 4, altitude) : 0;
     const sunHeight = Math.sin(Math.max(0, altitude) * Math.PI / 180);
     this.light("sun", sun, sunlight);
-    // its glare (see skies.js): warmer as it sinks; the halo and the lens's ghosts only under a clear sky
+    // its glare (see skies.js): warmer as it sinks; the rays, the halo and the lens's ghosts only under a clear sky
     this.sunGlare = sun && sunlight > .02 ? { x: skyX(sun.progress), y: 125 - sunHeight * 89, light: sunlight,
       warm: 1 - smoothstep(2, 24, altitude), clear: smoothstep(.5, 1, visibility) } : null;
 

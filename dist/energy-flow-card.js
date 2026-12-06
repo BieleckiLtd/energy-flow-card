@@ -1457,7 +1457,7 @@ class GlassFrost {
 //
 // The sun. Its glare as a camera sees it: a white-hot core and a wide bloom that brightens the sky round it (warmer
 // as it sinks), faint rays, a halo with a rainbow edge, and lens flare ghosts along the line from the sun through the
-// middle of the picture. Drawn once, and again only as the sun moves: it costs nothing while the picture moves.
+// middle of the picture; behind cloud only the soft glow. Drawn once, and again only as the sun moves: it costs nothing while the picture moves.
 //
 // Rain. Streaks at three depths (many fine far ones, the middle ones and a few large ones close to the eye, out of
 // focus), leaning with the wind, each a quad whose fall the vertex shader works out from the clock; and the svg's
@@ -1517,8 +1517,8 @@ void main() {
   float core = exp(-r * r / 1100.);
   float bloom = exp(-r / 110.) * .5 + exp(-r / 290.) * .2;
   float veil = exp(-r / 620.) * .09;
-  float a = atan(d.y, d.x);  // and the faintest rays
-  float rays = (pow(abs(cos(a * 6. + .7)), 24.) + .6 * pow(abs(cos(a * 9. + 2.1)), 30.)) * exp(-r / 120.) * smoothstep(18., 40., r);
+  float a = atan(d.y, d.x);  // and the faintest rays, only under a clear sky: behind cloud the sun is a soft glow
+  float rays = (pow(abs(cos(a * 6. + .7)), 24.) + .6 * pow(abs(cos(a * 9. + 2.1)), 30.)) * exp(-r / 120.) * smoothstep(18., 40., r) * clear;
   vec3 c = sun * ((core + bloom + rays * .1) * open + veil);
   // a halo round the sun, its edge split into colours, red inside and blue outside
   float x = (r - 300.) / 9.;
@@ -3374,7 +3374,7 @@ class EnergyFlowView {
     const sunlight = sun ? visibility * smoothstep(HORIZON, 4, altitude) : 0;
     const sunHeight = Math.sin(Math.max(0, altitude) * Math.PI / 180);
     this.light("sun", sun, sunlight);
-    // its glare (see skies.js): warmer as it sinks; the halo and the lens's ghosts only under a clear sky
+    // its glare (see skies.js): warmer as it sinks; the rays, the halo and the lens's ghosts only under a clear sky
     this.sunGlare = sun && sunlight > .02 ? { x: skyX(sun.progress), y: 125 - sunHeight * 89, light: sunlight,
       warm: 1 - smoothstep(2, 24, altitude), clear: smoothstep(.5, 1, visibility) } : null;
 
