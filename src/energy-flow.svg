@@ -138,8 +138,8 @@
 .ef-p51{--ef-length:22;opacity:0.2831}
 #ef-rain,#ef-heavy,#ef-snow,#ef-flash{display:none}
 #ef-clouds,#ef-fog{opacity:0;transition:opacity 2s}
-#ef-night,#ef-clear,#ef-twilight,#ef-stars,.ef-celestial{opacity:0;transition:opacity .65s ease-out}
-.ef-still #ef-night,.ef-still #ef-clear,.ef-still #ef-twilight,.ef-still #ef-stars,.ef-still .ef-celestial{transition:none}
+#ef-night,#ef-clear,#ef-twilight,#ef-dusk,#ef-stars,.ef-celestial{opacity:0;transition:opacity .65s ease-out}
+.ef-still #ef-night,.ef-still #ef-clear,.ef-still #ef-twilight,.ef-still #ef-dusk,.ef-still #ef-stars,.ef-still .ef-celestial{transition:none}
 .ef:not([data-time=night]) #ef-moon,.ef[data-time=night] #ef-sun{visibility:hidden}
 #ef-glow{opacity:calc(.74 - .39 * var(--ef-darkness,0));transition:opacity .65s ease-out}
 .ef[data-weather=cloudy] #ef-clouds,.ef[data-weather=drizzle] #ef-clouds,.ef[data-weather=heavy] #ef-clouds,.ef[data-weather=fog] #ef-clouds,.ef[data-weather=rain] #ef-clouds,.ef[data-weather=snow] #ef-clouds,.ef[data-weather=storm] #ef-clouds{opacity:1}
@@ -148,6 +148,10 @@
 .ef[data-weather=clear] #ef-glow{opacity:0}
 #ef-night{opacity:var(--ef-darkness,0)}
 #ef-twilight{opacity:var(--ef-twilight,0)}
+/* a clear day: deep blue overhead, paler towards the horizon (the light picture keeps its own) */
+.ef:not(.ef-light) #ef-clear{fill:url(#ef-clear-deep)}
+/* dawn and dusk: the sky lavender above, pink and peach low down, all round */
+#ef-dusk{opacity:calc(var(--ef-twilight,0) * .9)}
 .ef[data-weather=clear] #ef-stars{opacity:var(--ef-starlight,0)}
 .ef[data-weather=rain] #ef-rain,.ef[data-weather=drizzle] #ef-rain,.ef[data-weather=heavy] #ef-rain,.ef[data-weather=heavy] #ef-heavy,.ef[data-weather=storm] #ef-rain,.ef[data-weather=storm] #ef-heavy,.ef[data-weather=storm] #ef-flash{display:inline}
 .ef[data-weather=snow]:not(.ef-gl-snow) #ef-snow{display:inline}
@@ -171,7 +175,7 @@
 .ef.ef-lite #ef-rain .ef-streaks path:nth-child(2n),.ef.ef-lite #ef-ripples ellipse:nth-child(2n),.ef.ef-lite #ef-snow circle:nth-child(2n){display:none;animation:none}
 .ef.ef-low #ef-rain .ef-streaks path:nth-child(4n+3),.ef.ef-low #ef-snow circle:nth-child(4n+3){display:none;animation:none}
 /* In low mode a new time sets the daylight in one paint. Fading sky-sized SVG layers repaints the scene throughout twilight. */
-.ef.ef-low :is(#ef-night,#ef-clear,#ef-twilight,#ef-stars,#ef-glow,#ef-moon,#ef-sun,.ef-garage-lamp,.ef-snowcap){transition:none}
+.ef.ef-low :is(#ef-night,#ef-clear,#ef-twilight,#ef-dusk,#ef-stars,#ef-glow,#ef-moon,#ef-sun,.ef-garage-lamp,.ef-snowcap){transition:none}
 .ef.ef-low #ef-ripples{display:none}
 .ef[data-weather=drizzle] #ef-rain .ef-streaks path:nth-child(2n),.ef[data-weather=drizzle] #ef-ripples ellipse:nth-child(2n){display:none;animation:none}
 @keyframes ef-flow-beat{from{--ef-beat:0}to{--ef-beat:var(--ef-cycle-distance)}}
@@ -690,6 +694,8 @@
 <stop offset="1" stop-color="#161719"/>
 </linearGradient>
 <linearGradient id="ef-clear-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6f93bd" stop-opacity=".62"/><stop offset=".55" stop-color="#5b7594" stop-opacity=".22"/><stop offset="1" stop-color="#5b7594" stop-opacity="0"/></linearGradient>
+<linearGradient id="ef-clear-deep" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3f73c0" stop-opacity=".8"/><stop offset=".3" stop-color="#5f8ccc" stop-opacity=".56"/><stop offset=".6" stop-color="#7d9fcc" stop-opacity=".26"/><stop offset="1" stop-color="#7d9fcc" stop-opacity="0"/></linearGradient>
+<linearGradient id="ef-dusk-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#4b4f9a" stop-opacity=".1"/><stop offset=".22" stop-color="#6a64b0" stop-opacity=".3"/><stop offset=".48" stop-color="#b487b8" stop-opacity=".38"/><stop offset=".7" stop-color="#ee9f92" stop-opacity=".42"/><stop offset="1" stop-color="#f3b48c" stop-opacity="0"/></linearGradient>
 <linearGradient id="ef-flash-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#dbe6ff"/><stop offset=".6" stop-color="#dbe6ff" stop-opacity=".55"/><stop offset="1" stop-color="#dbe6ff" stop-opacity="0"/></linearGradient>
 <linearGradient id="ef-night-g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#04060c" stop-opacity=".82"/><stop offset=".7" stop-color="#04060c" stop-opacity=".45"/><stop offset="1" stop-color="#04060c" stop-opacity="0"/></linearGradient>
 <radialGradient id="ef-twilight-g"><stop offset="0" stop-color="#e49968" stop-opacity=".43"/><stop offset=".38" stop-color="#c47b6b" stop-opacity=".26"/><stop offset=".72" stop-color="#956780" stop-opacity=".12"/><stop offset="1" stop-color="#956780" stop-opacity="0"/></radialGradient>
@@ -1331,6 +1337,7 @@
 <rect width="1170" height="1408" fill="url(#ef-sky)"/>
 <rect id="ef-clear" width="1170" height="900" fill="url(#ef-clear-g)"/>
 <rect id="ef-night" width="1170" height="1000" fill="url(#ef-night-g)"/>
+<rect id="ef-dusk" width="1170" height="820" fill="url(#ef-dusk-g)"/>
 <ellipse id="ef-twilight" cx="0" cy="187" rx="510" ry="240" fill="url(#ef-twilight-g)"/>
 </g>
 <g id="ef-stars" fill="#fff"><!-- Cassiopeia, the Plough, the Pleiades and Orion --><circle cx="260.0" cy="92.9" r="1.3" style="animation-duration:4.1s;animation-delay:-0.6s"/><circle cx="202.1" cy="140.5" r="1.3" style="animation-duration:5.3s;animation-delay:-0.4s"/><circle cx="167.5" cy="78.3" r="1.3" style="animation-duration:4.9s;animation-delay:-1.8s"/><circle cx="112.7" cy="83.2" r="1.2" style="animation-duration:3.2s;animation-delay:-1.6s"/><circle cx="70.0" cy="23.5" r="1.0" style="animation-duration:3.1s;animation-delay:-1.4s"/><circle cx="688.2" cy="41.2" r="1.4" style="animation-duration:3.2s;animation-delay:-0.3s"/><circle cx="690.0" cy="102.3" r="1.3" style="animation-duration:4.5s;animation-delay:-3.7s"/><circle cx="602.7" cy="122.8" r="1.3" style="animation-duration:3.4s;animation-delay:-0.8s"/><circle cx="578.4" cy="78.3" r="1.0" style="animation-duration:5.2s;animation-delay:-4.9s"/><circle cx="518.5" cy="68.9" r="1.4" style="animation-duration:5.0s;animation-delay:-2.0s"/><circle cx="470.5" cy="57.3" r="1.3" style="animation-duration:6.4s;animation-delay:-0.3s"/><circle cx="400.0" cy="88.8" r="1.4" style="animation-duration:6.0s;animation-delay:-1.7s"/><circle cx="806.3" cy="63.4" r="1.2" style="animation-duration:3.5s;animation-delay:-0.4s"/><circle cx="786.0" cy="66.1" r="1.0" style="animation-duration:4.1s;animation-delay:-3.3s"/><circle cx="838.2" cy="63.0" r="0.9" style="animation-duration:3.6s;animation-delay:-2.1s"/><circle cx="826.6" cy="49.5" r="0.9" style="animation-duration:5.2s;animation-delay:-1.9s"/><circle cx="820.1" cy="71.7" r="0.8" style="animation-duration:4.9s;animation-delay:-0.3s"/><circle cx="833.8" cy="44.3" r="0.8" style="animation-duration:3.2s;animation-delay:-0.7s"/><circle cx="844.0" cy="53.7" r="0.7" style="animation-duration:5.4s;animation-delay:-2.3s"/><circle cx="975.9" cy="124.8" r="1.8" style="animation-duration:4.1s;animation-delay:-2.4s"/><circle cx="1063.2" cy="137.5" r="1.5" style="animation-duration:4.6s;animation-delay:-1.4s"/><circle cx="1034.3" cy="95.0" r="1.0" style="animation-duration:5.8s;animation-delay:-4.0s"/><circle cx="1017.9" cy="234.2" r="1.4" style="animation-duration:3.9s;animation-delay:-2.2s"/><circle cx="1030.9" cy="225.6" r="1.5" style="animation-duration:4.8s;animation-delay:-4.2s"/><circle cx="1043.3" cy="215.1" r="1.3" style="animation-duration:5.6s;animation-delay:-1.6s"/><circle cx="1033.4" cy="280.4" r="1.2" style="animation-duration:6.4s;animation-delay:-0.8s"/><circle cx="997.5" cy="325.0" r="1.4" style="animation-duration:4.5s;animation-delay:-3.4s"/><circle cx="1094.1" cy="307.8" r="1.9" style="animation-duration:3.5s;animation-delay:-1.7s"/></g>

@@ -93,7 +93,7 @@ Tap a label to open its details popup (or Home Assistant's entity dialog when `p
 
 ## Older devices
 
-The pulses, the clouds, the rain, the snow and the heat shimmer are drawn on the GPU, and the picture is detailed. On an old tablet or phone, set
+The pulses, the clouds, the sun's glare, the rain, the snow and the heat shimmer are drawn on the GPU, and the picture is detailed. On an old tablet or phone, set
 `effects: low` (or `medium`): the card then draws at a lower resolution and leaves the shimmer out, which takes much
 less memory, and draws the pulses 20 (or 30) times a second instead of at the screen's rate; on `low` the clouds stand
 still. That spares the battery too. `auto` only steps down by itself once it has seen the animation run choppy for a while. If a dashboard
@@ -110,7 +110,8 @@ No weather entity yet? Settings → Devices & services → Add integration → *
 your home location. Any other weather integration (OpenWeatherMap, Pirate Weather, AccuWeather, …) works the same way.
 
 Rain, snow, fog and storms come from the entity's state. The sun and moon are worked out from Home Assistant's
-location (or `latitude`/`longitude`), so they need nothing.
+location (or `latitude`/`longitude`), so they need nothing. Under a clear sky the sun glows with a soft halo and a
+faint lens flare, warming as it sinks, and dawn and dusk tint the sky.
 
 The temperature changes the picture too: above 30 °C hot air shimmers over the sky and roofs, and below 3 °C
 frost grows over the roofs, panels, wall feet, ground and window corners, fully grown at −10 °C, and creeps in from

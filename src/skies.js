@@ -7,6 +7,10 @@
 // canvas lies over the picture, so the clouds are drawn only above the roofs' skyline, and thin out round the labels
 // over the sky; on Low they are drawn once and held still, like the svg's.
 //
+// The sun. Its glare as a camera sees it: a white-hot core and a wide bloom that brightens the sky round it (warmer
+// as it sinks), faint rays, a halo with a rainbow edge, and lens flare ghosts along the line from the sun through the
+// middle of the picture. Drawn once, and again only as the sun moves: it costs nothing while the picture moves.
+//
 // Rain. Streaks at three depths (many fine far ones, the middle ones and a few large ones close to the eye, out of
 // focus), leaning with the wind, each a quad whose fall the vertex shader works out from the clock; and the svg's
 // splashes on the roof, rings that spread and fade, drawn with them. On Medium and High; Low keeps the svg's still
@@ -32,14 +36,14 @@ const CLOUD_WARP = [3, 2, -4, 3];
 // cover: the noise level where cloud starts (lower is more cloud); soft: how gradually; core: how dark the thickest
 // parts grow; reach: how far down (picture units) before they thin out; alpha: how opaque at most
 const CLOUD_LOOKS = {
-  partly: { cover: .53, soft: .14, core: 0, reach: 520, alpha: .82 },
-  cloudy: { cover: .46, soft: .18, core: .12, reach: 640, alpha: .9 },
-  fog: { cover: .42, soft: .32, core: .05, reach: 700, alpha: .72 },
-  drizzle: { cover: .44, soft: .2, core: .3, reach: 660, alpha: .92 },
-  rain: { cover: .42, soft: .2, core: .45, reach: 700, alpha: .95 },
-  heavy: { cover: .39, soft: .2, core: .6, reach: 720, alpha: 1 },
-  storm: { cover: .37, soft: .2, core: .7, reach: 720, alpha: 1 },
-  snow: { cover: .49, soft: .2, core: .08, reach: 640, alpha: .86 },
+  partly: { cover: .55, soft: .2, core: 0, reach: 500, alpha: .55 },
+  cloudy: { cover: .47, soft: .24, core: .08, reach: 620, alpha: .62 },
+  fog: { cover: .42, soft: .36, core: .04, reach: 700, alpha: .55 },
+  drizzle: { cover: .45, soft: .26, core: .2, reach: 640, alpha: .68 },
+  rain: { cover: .43, soft: .26, core: .3, reach: 680, alpha: .74 },
+  heavy: { cover: .4, soft: .26, core: .42, reach: 700, alpha: .82 },
+  storm: { cover: .38, soft: .26, core: .5, reach: 720, alpha: .86 },
+  snow: { cover: .5, soft: .26, core: .06, reach: 620, alpha: .6 },
 };
 // Lit and shaded cloud by day and by night, for the dark and the light picture: [lit, shade] each.
 const CLOUD_INKS = {
@@ -83,6 +87,30 @@ let noise = null;
 const CLOUD_VERTEX = `attribute vec2 a;varying vec2 v_p;
 void main(){v_p=vec2((a.x*.5+.5)*1170.,(.5-a.y*.5)*${CLOUD_BAND}.);gl_Position=vec4(a,0.,1.);}`;
 const seg = (i) => `vec2(${SKYLINE[i][0]}.,${SKYLINE[i][1]})`;
+// For a layer over the picture's sky: where the sky is (above the roofs) and how far from the labels over it.
+const SKY_GLSL = `
+uniform vec4 u_holes[${CLOUD_HOLES}];
+float edge(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0., 1.)); }
+// 1 above the roofs, 0 on them, the edge soft over feather units
+float sky(vec2 p, float feather) {
+  vec2 s0 = ${seg(0)}, s1 = ${seg(1)}, s2 = ${seg(2)}, s3 = ${seg(3)}, s4 = ${seg(4)};
+  float d = min(min(edge(p, s0, s1), edge(p, s1, s2)), min(edge(p, s2, s3), edge(p, s3, s4)));
+  float line = p.x < s1.x ? mix(s0.y, s1.y, p.x / s1.x) : p.x < s2.x ? mix(s1.y, s2.y, (p.x - s1.x) / (s2.x - s1.x))
+    : p.x < s3.x ? mix(s2.y, s3.y, (p.x - s2.x) / (s3.x - s2.x)) : mix(s3.y, s4.y, (p.x - s3.x) / (s4.x - s3.x));
+  bool roof = p.x < s4.x && p.y > line;
+  return clamp((roof ? -d : d) / feather + .5, 0., 1.);
+}
+// least by the labels' text, rising to 1 over reach units away from it, so the text stays crisp
+float labels(vec2 p, float least, float reach) {
+  float keep = 1.;
+  for (int i = 0; i < ${CLOUD_HOLES}; i++) {
+    vec4 h = u_holes[i];
+    vec2 o = max(h.xy - p, p - h.zw);
+    float d = length(max(o, 0.)) + min(max(o.x, o.y), 0.);  // from the label's box, rounded at its corners
+    keep = min(keep, mix(least, 1., smoothstep(-6., reach, d)));
+  }
+  return keep;
+}`;
 const CLOUD_FRAGMENT = `
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
@@ -95,7 +123,7 @@ uniform vec4 u_drift, u_warp;  // where each layer's noise and its warp have dri
 uniform vec4 u_look;  // cover, core, reach, soft
 uniform vec3 u_lit, u_shade;
 uniform float u_alpha, u_unit;  // fade times opacity; picture units per pixel
-uniform vec4 u_holes[${CLOUD_HOLES}];
+${SKY_GLSL}
 const float HORIZON = 760.;
 float fbm(vec2 uv) { return dot(texture2D(u_noise, uv), vec4(.56, .25, .12, .07)); }
 // a cloud deck overhead in perspective: across and into the distance
@@ -108,41 +136,47 @@ vec2 layer(vec2 q, vec2 drift, vec2 warp, float scale) {
   float d = smoothstep(u_look.x, u_look.x + u_look.w, n);
   // facing the light above (denser here than just above) it is pale; under a denser part it is in shade; the
   // thickest parts darken in rain
-  float lit = clamp(.58 + (n - up) * 4.5, 0., 1.) * (1. - u_look.y * smoothstep(u_look.x + .05, u_look.x + .3, n));
+  float lit = clamp(.66 + (n - up) * 3., 0., 1.) * (1. - u_look.y * smoothstep(u_look.x + .05, u_look.x + .3, n));
   return vec2(d, lit);
-}
-float edge(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0., 1.)); }
-// 1 above the roofs, 0 on them, the edge anti-aliased over a pixel
-float sky(vec2 p) {
-  vec2 s0 = ${seg(0)}, s1 = ${seg(1)}, s2 = ${seg(2)}, s3 = ${seg(3)}, s4 = ${seg(4)};
-  float d = min(min(edge(p, s0, s1), edge(p, s1, s2)), min(edge(p, s2, s3), edge(p, s3, s4)));
-  float line = p.x < s1.x ? mix(s0.y, s1.y, p.x / s1.x) : p.x < s2.x ? mix(s1.y, s2.y, (p.x - s1.x) / (s2.x - s1.x))
-    : p.x < s3.x ? mix(s2.y, s3.y, (p.x - s2.x) / (s3.x - s2.x)) : mix(s3.y, s4.y, (p.x - s3.x) / (s4.x - s3.x));
-  bool roof = p.x < s4.x && p.y > line;
-  return clamp((roof ? -d : d) / u_unit + .5, 0., 1.);
 }
 void main() {
   vec2 p = v_p;
-  float open = sky(p);
+  float open = sky(p, u_unit);  // the edge anti-aliased over a pixel
   if (open <= 0.) { gl_FragColor = vec4(0.); return; }
   vec2 q = plane(p);
   vec2 far = layer(q, u_drift.xy, u_warp.xy, .9), near = layer(q, u_drift.zw, u_warp.zw, .45);
   float reach = 1. - smoothstep(u_look.z * .45, u_look.z, p.y);  // thinning out towards the horizon
-  float af = far.x * .72 * reach, an = near.x * reach;
+  float af = far.x * .55 * reach, an = near.x * reach;
   vec3 cf = mix(u_shade, u_lit, far.y), cn = mix(u_shade, u_lit, near.y);
   vec3 c = cn * an + cf * af * (1. - an);  // the near layer over the far one, premultiplied
   float a = an + af * (1. - an);
-  float keep = 1.;  // thin round the labels, so their text stays crisp
-  for (int i = 0; i < ${CLOUD_HOLES}; i++) {
-    vec4 h = u_holes[i];
-    vec2 o = max(h.xy - p, p - h.zw);
-    float d = length(max(o, 0.)) + min(max(o.x, o.y), 0.);  // from the label's box, rounded at its corners
-    keep = min(keep, mix(.2, 1., smoothstep(-6., 56., d)));
-  }
-  float k = u_alpha * open * keep;
+  float k = u_alpha * open * labels(p, .2, 56.);
   float grain = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5) / 255.;  // no banding
   gl_FragColor = vec4((c + grain * a) * k, a * k);
 }`;
+
+// Where the labels and leaders over the sky are, in picture units. Measured again only when one could have moved
+// or changed size (a measure waits for the layout).
+function measureLabels(layer) {
+  const svg = layer.svg, parts = ["ef-solar-label", "ef-home-name", "ef-home", "ef-home-lead", "ef-extras", "ef-ev-label"];
+  const els = parts.map((id) => svg.querySelector(`#${id}`));
+  const key = [...svg.classList].join(" ") + "|" + els.map((el) => el ? `${el.textContent.length}:${el.getAttribute("height")}:${el.getAttribute("display")}` : "").join();
+  if (key === layer.labelKey) return;
+  layer.labelKey = key;
+  const box = svg.getBoundingClientRect();
+  if (!box.width || !box.height) { layer.labelKey = null; return; }
+  let { left, top, width, height } = box;
+  if (width / height > 1170 / 1408) { left += (width - height * 1170 / 1408) / 2; width = height * 1170 / 1408; }
+  else top += (height - width * 1408 / 1170) / 2;
+  const k = 1170 / width, pad = 8;
+  layer.holes.fill(-1000);
+  els.forEach((el, i) => {
+    const r = el?.getBoundingClientRect();
+    if (!r || !r.width || !r.height) return;
+    layer.holes.set([(r.left - left) * k - pad, (r.top - top) * k - pad, (r.right - left) * k + pad, (r.bottom - top) * k + pad], i * 4);
+  });
+  layer.sync();
+}
 
 // The clouds' canvas over the top of the picture.
 export class CloudSky extends GpuLayer {
@@ -195,28 +229,7 @@ export class CloudSky extends GpuLayer {
   lost() { this.view.cloudsLost(); }
   gone() { this.view.cloudsGone(); }
 
-  // Where the labels and leaders over the sky are, in picture units. Measured again only when one could have moved
-  // or changed size (a measure waits for the layout).
-  measure() {
-    const svg = this.svg, parts = ["ef-solar-label", "ef-home-name", "ef-home", "ef-home-lead", "ef-extras", "ef-ev-label"];
-    const els = parts.map((id) => svg.querySelector(`#${id}`));
-    const key = [...svg.classList].join(" ") + "|" + els.map((el) => el ? `${el.textContent.length}:${el.getAttribute("height")}:${el.getAttribute("display")}` : "").join();
-    if (key === this.labelKey) return;
-    this.labelKey = key;
-    const box = svg.getBoundingClientRect();
-    if (!box.width || !box.height) { this.labelKey = null; return; }
-    let { left, top, width, height } = box;
-    if (width / height > 1170 / 1408) { left += (width - height * 1170 / 1408) / 2; width = height * 1170 / 1408; }
-    else top += (height - width * 1408 / 1170) / 2;
-    const k = 1170 / width, pad = 8;
-    this.holes.fill(-1000);
-    els.forEach((el, i) => {
-      const r = el?.getBoundingClientRect();
-      if (!r || !r.width || !r.height) return;
-      this.holes.set([(r.left - left) * k - pad, (r.top - top) * k - pad, (r.right - left) * k + pad, (r.bottom - top) * k + pad], i * 4);
-    });
-    this.sync();
-  }
+  measure() { measureLabels(this); }
 
   paint(now) {
     const gl = this.gl, u = this.u, look = CLOUD_LOOKS[this.weather] || CLOUD_LOOKS.cloudy;
@@ -231,6 +244,107 @@ export class CloudSky extends GpuLayer {
     gl.uniform3fv(u.u_shade, mix(shade, inks.night[1]));
     gl.uniform1f(u.u_alpha, this.fade * look.alpha * (1 - .2 * this.dark));
     gl.uniform1f(u.u_unit, 1170 / this.width);
+    gl.uniform4fv(u.u_holes, this.holes);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+}
+
+// ---- The sun
+
+const GLARE_FADE = 1500;  // ms
+// Lens flare ghosts along the line from the sun through the middle of the picture: how far along (1: the middle),
+// radius (units), strength and tint.
+const GHOSTS = [
+  [.36, 15, .16, [.8, .88, 1]], [.6, 46, .07, [.55, .78, 1]], [.88, 24, .11, [.6, 1, .78]],
+  [1.16, 72, .06, [1, .84, .58]], [1.4, 34, .09, [.82, .68, 1]], [1.62, 112, .04, [.62, .8, 1]],
+];
+const num = (v) => (Number.isInteger(v) ? `${v}.` : `${v}`);
+const GLARE_VERTEX = `attribute vec2 a;varying vec2 v_p;
+void main(){v_p=vec2((a.x*.5+.5)*1170.,(.5-a.y*.5)*1408.);gl_Position=vec4(a,0.,1.);}`;
+const GLARE_FRAGMENT = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 v_p;  // picture units
+uniform vec2 u_sun;  // where the disc is
+uniform vec4 u_glare;  // sunlight, how low (warmer), how clear the sky (the ring and the ghosts), fade
+${SKY_GLSL}
+const vec2 MIDDLE = vec2(585., 640.);
+void main() {
+  vec2 p = v_p, d = p - u_sun;
+  float r = length(d), warm = u_glare.y, clear = u_glare.z;
+  float open = sky(p, 12.);  // the glow is in the sky: the house stands in front of it
+  float keep = labels(p, .55, 170.);  // gently: a sharper hole would show as a box in the glow
+  vec3 sun = mix(vec3(1., .97, .92), vec3(1., .8, .52), warm);
+  // a white-hot core, a wide soft bloom, and a faint veil over the whole picture: light scattered in the lens
+  float core = exp(-r * r / 1100.);
+  float bloom = exp(-r / 110.) * .5 + exp(-r / 290.) * .2;
+  float veil = exp(-r / 620.) * .09;
+  float a = atan(d.y, d.x);  // and the faintest rays
+  float rays = (pow(abs(cos(a * 6. + .7)), 24.) + .6 * pow(abs(cos(a * 9. + 2.1)), 30.)) * exp(-r / 120.) * smoothstep(18., 40., r);
+  vec3 c = sun * ((core + bloom + rays * .1) * open * keep + veil);
+  // a halo round the sun, its edge split into colours, red inside and blue outside
+  float x = (r - 300.) / 9.;
+  vec3 ring = vec3(exp(-(x + 1.7) * (x + 1.7)), exp(-x * x), exp(-(x - 1.7) * (x - 1.7))) * .6 + .4 * exp(-x * x / 16.);
+  c += ring * .055 * clear * open * keep;
+  // lens flare ghosts: soft discs along the line through the middle, a little brighter at their rims
+  vec2 axis = MIDDLE - u_sun;
+  float q;
+${GHOSTS.map(([k, r, s, t]) => `  q = length(p - u_sun - axis * ${num(k)}) / ${num(r)};
+  c += vec3(${t.map(num).join(", ")}) * ${num(s)} * clear * (1. - smoothstep(.8, 1., q)) * (.3 + .7 * smoothstep(.5, .97, q));`).join("\n")}
+  c *= u_glare.x * u_glare.w;
+  float lum = max(c.r, max(c.g, c.b));
+  float grain = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5) / 255.;
+  gl_FragColor = vec4(c + grain * lum, lum * .25);  // mostly added light: what is under it brightens
+}`;
+
+// The sun's glare over the whole picture: drawn once, and again only as the sun moves.
+export class SunGlare extends GpuLayer {
+  constructor(view) {
+    super(view, GLARE_FADE);
+  }
+
+  build(gl) {
+    const program = this.program(GLARE_VERTEX, GLARE_FRAGMENT, ["u_sun", "u_glare", "u_holes"]);
+    if (!program) return false;
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const at = gl.getAttribLocation(program, "a");
+    gl.enableVertexAttribArray(at);
+    gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+    this.holes = new Float32Array(CLOUD_HOLES * 4).fill(-1000);
+    return true;
+  }
+
+  // sun: { x, y } where the disc is, light (0 to 1), warm (0 high, 1 low on the horizon), clear (the sky's clarity)
+  show(on, level, sun) {
+    if (this.failed) return;
+    if (on) this.sun = sun;
+    super.show(on, level);
+    if (on) this.measure();
+  }
+
+  attach() { this.view.overlay(this.canvas, .6); }
+  fit() {
+    const width = { high: 900, medium: 700, low: 500 }[this.level] || 500;
+    return this.view.fit(this.canvas, Math.min(this.view.densityCap, 1), width);
+  }
+  fps() { return 20; }
+  running() { return super.running() && this.fadeAt > 0; }  // frames only to fade: otherwise it is still
+  look() {
+    const s = this.sun || {};
+    return [Math.round(s.x), Math.round(s.y), s.light?.toFixed(2), s.warm?.toFixed(2), s.clear?.toFixed(2), this.holes.join()].join("|");
+  }
+  measure() { measureLabels(this); }
+  lost() { this.view.glareLost(); }
+  gone() { this.view.glareGone(); }
+
+  paint() {
+    const gl = this.gl, u = this.u, s = this.sun;
+    gl.uniform2f(u.u_sun, s.x, s.y);
+    gl.uniform4f(u.u_glare, s.light, s.warm, s.clear, this.fade);
     gl.uniform4fv(u.u_holes, this.holes);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }

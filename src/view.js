@@ -1,7 +1,7 @@
 export { dashPattern } from "./pulse-painter.js";
 import { compileProgram, fadeLevel, PULSE_BOX, PULSE_FADE, PULSE_SPEED, PulsePainter } from "./pulse-painter.js";
 import { GlassFrost, WinterSnow } from "./winter.js";
-import { CloudSky, RainFall } from "./skies.js";
+import { CloudSky, RainFall, SunGlare } from "./skies.js";
 // The picture of the house and what it does: readings in, moving pulses, labels, sky and weather out.
 // One view per card. It owns the inlined SVG and updates it in place, so its animations run on between updates.
 
@@ -1103,6 +1103,7 @@ export class EnergyFlowView {
     this.snow?.sync();
     this.clouds?.sync();
     this.rain?.sync();
+    this.glare?.sync();
   }
 
   resume() {
@@ -1135,6 +1136,7 @@ export class EnergyFlowView {
     this.snow?.destroy();
     this.clouds?.destroy();
     this.rain?.destroy();
+    this.glare?.destroy();
     this.glass?.destroy();
   }
 
@@ -1232,6 +1234,8 @@ export class EnergyFlowView {
     this.clouds = null;
     this.rain?.destroy();
     this.rain = null;
+    this.glare?.destroy();
+    this.glare = null;
     this.svg.classList.remove("ef-gl-snow", "ef-gl-clouds", "ef-gl-rain");
     this.glass?.destroy();
     this.glass = null;
@@ -1623,6 +1627,9 @@ export class EnergyFlowView {
     const sunlight = sun ? visibility * smoothstep(HORIZON, 4, altitude) : 0;
     const sunHeight = Math.sin(Math.max(0, altitude) * Math.PI / 180);
     this.light("sun", sun, sunlight);
+    // its glare (see skies.js): warmer as it sinks; the halo and the lens's ghosts only under a clear sky
+    this.sunGlare = sun && sunlight > .02 ? { x: skyX(sun.progress), y: 125 - sunHeight * 89, light: sunlight,
+      warm: 1 - smoothstep(2, 24, altitude), clear: smoothstep(.5, 1, visibility) } : null;
 
     const fraction = moon?.illuminated ?? 0;
     const moonlightKey = () => moon ? `${Math.round(skyX(moon.progress) / 8)},${Math.round(moon.altitude / 2)}` : "";
@@ -2012,6 +2019,13 @@ export class EnergyFlowView {
     }
     this.rain?.show(raining, this.level, weather);
     this.svg.classList.toggle("ef-gl-rain", !!this.rain && raining);
+    const sun = this.sunGlare;
+    if (sun && !this.glare && !this.glareFailed && gl) {
+      const glare = new SunGlare(this);
+      if (glare.failed) this.glareFailed = true;
+      else this.glare = glare;
+    }
+    this.glare?.show(!!sun, this.level, sun);
   }
 
   // A GPU layer has faded away: its context goes with it. Or the GPU took it back: the svg's own weather, for good.
@@ -2019,12 +2033,14 @@ export class EnergyFlowView {
   cloudsLost() { this.clouds = null; this.cloudsFailed = true; this.svg.classList.remove("ef-gl-clouds"); }
   rainGone() { this.rain?.destroy(); this.rain = null; this.svg.classList.remove("ef-gl-rain"); }
   rainLost() { this.rain = null; this.rainFailed = true; this.svg.classList.remove("ef-gl-rain"); }
+  glareGone() { this.glare?.destroy(); this.glare = null; }
+  glareLost() { this.glare = null; this.glareFailed = true; }
 
   // A layer over the picture lined up with its drawing area (see fitCanvas).
   fit(el, cap, maxWidth, part) { return fitCanvas(el, this.svg, cap, maxWidth, part); }
 
-  // Layers over the picture, in order: the pulses' canvas, the clouds (depth .5), the snow and rain (depth 1), the
-  // frost on the glass (depth 2).
+  // Layers over the picture, in order: the pulses' canvas, the clouds (depth .5), the sun's glare (.6), the snow and
+  // rain (depth 1), the frost on the glass (depth 2).
   overlay(el, depth) {
     positioned(this.svg.parentNode);
     positioned(this.svg);
@@ -2043,6 +2059,7 @@ export class EnergyFlowView {
     this.snow?.sync();
     this.clouds?.sync();
     this.rain?.sync();
+    this.glare?.sync();
     this.watchFrames();
     this.alignBeats();
     if (wasPaused && !this.paused) this.onVisible?.();
