@@ -64,6 +64,15 @@ export function dashPattern(lengths, opacities, lead, period, aa, size) {
   return out;
 }
 export const PULSE_BOX = [0, 640, 1000, 520];  // x, y, width, height: where pulses can be, in the picture's units
+// A wire whose flow turns round, stops, starts or changes colour cross-fades rather than cutting to the new pulses:
+// the old ones run on at full speed the way they went while they fade, the new ones fade in.
+export const PULSE_FADE = 900;  // ms
+// fade: [start (ms, on performance.timeOrigin's clock), duration, out (1) or in (0), level the fade-out starts at]
+export function fadeLevel(fade, time) {
+  if (!fade) return 1;
+  const k = Math.min(1, Math.max(0, (time - fade[0]) / fade[1])), s = k * k * (3 - 2 * k);
+  return fade[2] ? fade[3] * (1 - s) : s;
+}
 // The GPU receives the same route geometry, masks and scene on either thread.
 export class PulsePainter {
   constructor(canvas, profile) {
@@ -130,13 +139,23 @@ export class PulsePainter {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
   }
 
-  // Binds the piece's dash pattern, worked out again when its dashes, beat or the pixel size changed.
+  // Binds the piece's dash pattern, worked out again when its dashes, beat or the pixel size changed. A route keeps
+  // its last few, so a wire drawn twice while it cross-fades (old way out, new way in) does not work one out per frame.
   pattern(piece, resource, aa) {
-    const gl = this.gl, key = `${piece.lead}|${piece.period}|${aa}`;
-    resource.patternTexture ??= this.texture();
-    gl.bindTexture(gl.TEXTURE_2D, resource.patternTexture);
-    if (resource.patternKey === key) return;
-    resource.patternKey = key;
+    const gl = this.gl, key = `${piece.lead}|${piece.period}|${aa}`, patterns = resource.patterns ??= new Map();
+    let t = patterns.get(key);
+    if (t) {
+      patterns.delete(key);  // most recently used last
+      patterns.set(key, t);
+      gl.bindTexture(gl.TEXTURE_2D, t);
+      return;
+    }
+    if (patterns.size >= 3) {
+      const [oldest, texture] = patterns.entries().next().value;
+      gl.deleteTexture(texture);
+      patterns.delete(oldest);
+    }
+    patterns.set(key, t = this.texture());
     // two texels to a pixel at least; a power of two, so the texture can repeat
     let size = 64;
     while (size < piece.period / aa * 2 && size < this.maxPattern) size *= 2;
@@ -145,18 +164,22 @@ export class PulsePainter {
       dashPattern(this.profile.lengths, this.profile.opacities, piece.lead, piece.period, aa, size));
   }
 
-  paint(pieces, beat) {
+  // time: ms on performance.timeOrigin's clock, for the fades. A piece's skew puts it on the beat it had when it was
+  // drawn on (a fading old flow keeps its place when the beat is retimed).
+  paint(pieces, beat, time) {
     const gl = this.gl, u = this.u, aa = 1170 / this.canvas.width;
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform1f(u.u_aa, aa);
     gl.uniform4f(u.u_box, ...PULSE_BOX);
     for (const piece of pieces) {
+      const alpha = piece.alpha * fadeLevel(piece.fade, time);
+      if (alpha <= 0) continue;
       const resource = this.routes[piece.id];
       gl.uniformMatrix3fv(u.u_m, false, piece.matrix);
-      gl.uniform1f(u.u_shift, piece.direction * (beat % piece.period) + piece.fixed);
+      gl.uniform1f(u.u_shift, piece.direction * ((beat + (piece.skew || 0)) % piece.period) + piece.fixed);
       gl.uniform1f(u.u_period, piece.period);
-      gl.uniform1f(u.u_alpha, piece.alpha);
+      gl.uniform1f(u.u_alpha, alpha);
       gl.uniform3fv(u.u_color, piece.color);
       gl.uniform1f(u.u_clipOn, piece.clip ? 1 : 0);
       if (piece.clip) gl.uniform2fv(u.u_clip, piece.clip);

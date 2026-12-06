@@ -1,5 +1,5 @@
 export { dashPattern } from "./pulse-painter.js";
-import { compileProgram, PULSE_BOX, PULSE_SPEED, PulsePainter } from "./pulse-painter.js";
+import { compileProgram, fadeLevel, PULSE_BOX, PULSE_FADE, PULSE_SPEED, PulsePainter } from "./pulse-painter.js";
 import { GlassFrost, WinterSnow } from "./winter.js";
 import { CloudSky, RainFall } from "./skies.js";
 // The picture of the house and what it does: readings in, moving pulses, labels, sky and weather out.
@@ -501,9 +501,10 @@ class PulseRenderer {
       this.raf = 0;
       const start = performance.now();
       this.draw(now);
-      if (!this.worker && this.view.pulsesRun() && this.hasShown) this.next(start);
+      if (!this.worker && this.view.pulsesRun() && this.moving()) this.next(start);
     };
     this.routeCache = new Map();
+    this.ghosts = [];  // flows on their way out, fading (see crossFade)
     this.pieces = this.findPieces();
     this.pieces.forEach((piece, id) => { piece.id = id; });
     this.levels.forEach((level, id) => { level.id = id; });
@@ -633,12 +634,16 @@ class PulseRenderer {
     const shared = [cd, [...svg.classList].filter((c) => !TRANSIENT.has(c)).join(" "),
       view.colorKeys.map((k) => svg.style.getPropertyValue(k)).join()].join("|");
     let changed = !this.canvas.isConnected;
+    const faded = [];  // [piece, its state before]
     for (const piece of this.pieces) {
       const flow = piece.flow, way = flow.dataset.flow;
       const key = [shared, way, flow.getAttribute("style"), piece.line?.getAttribute("class"), piece.line?.getAttribute("style")].join("|");
       if (key === piece.key) continue;
       piece.key = key;
       changed = true;
+      const before = piece.shown ? { lead: piece.lead, direction: piece.direction, period: piece.period, fixed: piece.fixed,
+        color: piece.color, origin: piece.origin } : null;
+      faded.push([piece, before]);
       let shown = way !== "off" && !!cd;
       for (let el = piece.group; shown && el && el !== this.svg; el = el.parentNode) if (getComputedStyle(el).display === "none") shown = false;
       piece.shown = shown;
@@ -648,6 +653,7 @@ class PulseRenderer {
       piece.lead = way === "in" ? 0 : 1;
       piece.direction = way === "in" ? 1 : -1;
       piece.period = cd * turns;
+      piece.origin = view.beatStart;
       // Read --ef-junction and stroke from piece.group (never display:none), not piece.dashes[0] (hidden by .ef-gl).
       const gs = getComputedStyle(piece.group);
       piece.fixed = -(parseFloat(gs.getPropertyValue("--ef-junction")) || 0)
@@ -658,6 +664,7 @@ class PulseRenderer {
       // taken where the lane is now, which may be the start of its slide: drawn frames take it again (below)
       piece.moving = true;
     }
+    for (const [piece, before] of faded) this.crossFade(piece, before);
     if (!this.canvas.isConnected) {
       const host = this.svg.parentNode;
       positioned(host);
@@ -672,6 +679,28 @@ class PulseRenderer {
     this.scheduleMasks();
     this.sync();
   }
+
+  // A piece whose pulses changed (turned round, stopped, started, changed colour or spacing) cross-fades: its old
+  // pulses run on as they were, fading out, while the new ones fade in, all at the one speed. Readings around zero
+  // flip a flow every poll or two; cut over in one frame, that read as a new clip starting. Nothing fades before the
+  // layer is first shown or while the pulses stand still.
+  crossFade(piece, before) {
+    if (!this.ready || !this.view.pulsesRun()) { piece.fadeIn = 0; return; }
+    const after = piece.shown;
+    if (before && after && before.lead === piece.lead && before.direction === piece.direction && before.period === piece.period
+      && before.fixed === piece.fixed && before.color.join() === piece.color.join()) return;
+    if (!before && !after) return;
+    const now = performance.timeOrigin + performance.now();
+    // what was still fading in leaves from where it had got to
+    if (before) this.ghosts.push({ piece, ...before, start: now, from: piece.fadeIn ? fadeLevel([piece.fadeIn, PULSE_FADE, 0], now) : 1 });
+    piece.fadeIn = after ? now : 0;
+    // and once all is faded, the layer stops drawing frames if nothing else moves
+    clearTimeout(this.fadeTimer);
+    this.fadeTimer = setTimeout(() => { this.fadeTimer = 0; this.sync(); }, PULSE_FADE + 50);
+  }
+
+  // Whether anything on the layer moves: a running flow or one fading out.
+  moving() { return this.hasShown || this.ghosts.length > 0; }
 
   rgb(color) {
     this.ink ??= document.createElement("canvas").getContext("2d", { willReadFrequently: true });
@@ -844,7 +873,7 @@ class PulseRenderer {
   sync() {
     if (!this.ready) return;
     if (this.worker) { this.draw(performance.now()); return; }
-    if (this.view.pulsesRun() && this.hasShown) this.next();
+    if (this.view.pulsesRun() && this.moving()) this.next();
     else { this.stopFrames(); this.draw(performance.now()); }
   }
 
@@ -853,6 +882,7 @@ class PulseRenderer {
     this.dead = true;
     this.stopFrames();
     clearTimeout(this.maskTimer);
+    clearTimeout(this.fadeTimer);
     this.failed = true;
     this.worker?.terminate();
     this.painter?.gl?.getExtension("WEBGL_lose_context")?.loseContext();
@@ -868,13 +898,20 @@ class PulseRenderer {
 
   draw(now) {
     if (!this.ready || this.failed) return;
-    const view = this.view, pieces = [];
+    const view = this.view, pieces = [], time = performance.timeOrigin + now;
     let sliding = false;
+    // the flows fading out, by piece
+    const ghosts = new Map();
+    this.ghosts = this.ghosts.filter((g) => time - g.start < PULSE_FADE);
+    for (const g of this.ghosts) {
+      if (!ghosts.has(g.piece)) ghosts.set(g.piece, []);
+      ghosts.get(g.piece).push(g);
+    }
     // Each lane's [moving, opacity], read once after a reading and then only while it slides: a style read every
     // frame made the browser bring the picture's styles up to date every frame.
     const lines = this.lineStates ??= new Map();
     for (const piece of this.pieces) {
-      if (!piece.shown) continue;
+      if (!piece.shown && !ghosts.has(piece)) continue;
       let alpha = 1;
       if (piece.line) {
         // a lane that comes or goes fades and slides (CSS transitions): follow it while it moves, and once more
@@ -891,16 +928,26 @@ class PulseRenderer {
         if (!alpha) continue;
       }
       const m = piece.matrix;
-      pieces.push({ id: piece.id, level: piece.level.id, matrix: [m.a, m.b, 0, m.c, m.d, 0, m.e, m.f, 1],
-        alpha, color: piece.color, lead: piece.lead, direction: piece.direction, period: piece.period, fixed: piece.fixed, clip: piece.clip });
+      if (!m) continue;
+      const matrix = [m.a, m.b, 0, m.c, m.d, 0, m.e, m.f, 1];
+      // the old pulses under the new, each on the beat it ran on
+      for (const g of ghosts.get(piece) || []) {
+        pieces.push({ id: piece.id, level: piece.level.id, matrix, alpha, color: g.color, lead: g.lead, direction: g.direction,
+          period: g.period, fixed: g.fixed, clip: piece.clip, fade: [g.start, PULSE_FADE, 1, g.from],
+          skew: (view.beatStart - g.origin) * PULSE_SPEED / 1000 });
+      }
+      if (!piece.shown) continue;
+      pieces.push({ id: piece.id, level: piece.level.id, matrix, alpha, color: piece.color, lead: piece.lead,
+        direction: piece.direction, period: piece.period, fixed: piece.fixed, clip: piece.clip,
+        fade: piece.fadeIn && time - piece.fadeIn < PULSE_FADE ? [piece.fadeIn, PULSE_FADE, 0, 1] : null });
     }
     if (this.worker) {
-      const run = view.pulsesRun() && this.hasShown;
+      const run = view.pulsesRun() && this.moving();
       this.worker.postMessage({ type: "scene", pieces, origin: performance.timeOrigin + view.beatStart,
         fps: run ? LEVELS[view.level].fps : 0 });
       // Only a sliding SVG lane needs fresh DOM measurements between readings.
       if (sliding && run && !this.raf) this.raf = requestAnimationFrame(this.frame);
-    } else this.painter.paint(pieces, (now - view.beatStart) * PULSE_SPEED / 1000);
+    } else this.painter.paint(pieces, (now - view.beatStart) * PULSE_SPEED / 1000, time);
   }
 }
 

@@ -4,7 +4,7 @@ import { PulsePainter, PULSE_SPEED } from "./pulse-painter.js";
 let painter, scene, raf = 0, nextFrame = 0;
 function paint(now) {
   const beat = (performance.timeOrigin + now - scene.origin) * PULSE_SPEED / 1000;
-  painter.paint(scene.pieces, beat);
+  painter.paint(scene.pieces, beat, performance.timeOrigin + now);
 }
 function frame(now) {
   raf = 0;
