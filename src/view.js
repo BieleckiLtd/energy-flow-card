@@ -985,6 +985,78 @@ function remember(patch) {
   dispatchEvent(new Event(EFFECTS_KEY));  // every card on the page follows
 }
 
+// Per-device display preferences (quality, theme, weather, seasonal decorations). Stored in localStorage and mirrored
+// in a long-lived first-party cookie so choices survive browser, PWA/WebView and device restarts.
+export const DEVICE_PREFS_KEY = "energy-flow-card.prefs";
+const DEVICE_PREFS_COOKIE = "energy_flow_card_prefs";
+const DEVICE_THEMES = ["auto", "light", "dark"];
+
+function readPrefsCookie() {
+  try {
+    const cookie = typeof document === "object" ? document.cookie || "" : "";
+    const prefix = `${DEVICE_PREFS_COOKIE}=`;
+    for (const part of cookie.split(";")) {
+      const s = part.trim();
+      if (s.startsWith(prefix)) return decodeURIComponent(s.slice(prefix.length));
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
+function writePrefsCookie(serialized) {
+  try {
+    if (typeof document !== "object") return;
+    const secure = typeof location === "object" && location.protocol === "https:" ? "; Secure" : "";
+    document.cookie = `${DEVICE_PREFS_COOKIE}=${encodeURIComponent(serialized)}; max-age=31536000; path=/; SameSite=Lax${secure}`;
+  } catch { /* ignore */ }
+}
+
+export function parseDevicePrefs(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object") return out;
+  if (EFFECTS.includes(raw.effects)) out.effects = raw.effects;
+  if (DEVICE_THEMES.includes(raw.theme)) out.theme = raw.theme;
+  if (typeof raw.weather === "boolean") out.weather = raw.weather;
+  if (typeof raw.festive === "boolean") out.festive = raw.festive;
+  return out;
+}
+
+export function readDevicePrefs() {
+  let text = null;
+  try { text = typeof localStorage === "object" ? localStorage.getItem(DEVICE_PREFS_KEY) : null; } catch { /* private mode */ }
+  if (!text) {
+    text = readPrefsCookie();
+    if (text) {
+      try { if (typeof localStorage === "object") localStorage.setItem(DEVICE_PREFS_KEY, text); } catch { /* private mode */ }
+    }
+  }
+  try { return parseDevicePrefs(text ? JSON.parse(text) : null); } catch { return {}; }
+}
+
+export function clearRememberedEffects() {
+  try {
+    if (typeof localStorage !== "object") return;
+    const kept = JSON.parse(localStorage.getItem(EFFECTS_KEY)) || {};
+    if (!("level" in kept) && !("choice" in kept) && !("density" in kept)) return;
+    delete kept.level;
+    delete kept.choice;
+    delete kept.density;
+    if (Object.keys(kept).length) localStorage.setItem(EFFECTS_KEY, JSON.stringify(kept));
+    else localStorage.removeItem(EFFECTS_KEY);
+    if (typeof dispatchEvent === "function" && typeof Event === "function") dispatchEvent(new Event(EFFECTS_KEY));
+  } catch { /* private mode */ }
+}
+
+export function writeDevicePrefs(patch) {
+  const next = parseDevicePrefs({ ...readDevicePrefs(), ...patch });
+  const serialized = JSON.stringify(next);
+  try { if (typeof localStorage === "object") localStorage.setItem(DEVICE_PREFS_KEY, serialized); } catch { /* private mode */ }
+  writePrefsCookie(serialized);
+  if (patch.effects === "auto") clearRememberedEffects();
+  if (typeof dispatchEvent === "function" && typeof Event === "function") dispatchEvent(new Event(DEVICE_PREFS_KEY));
+  return next;
+}
+
 // Whether frame times show a struggling page. The screen's own frame time is taken from the quickest frames, so a
 // browser that caps the page at 30 fps (iPhone Low Power Mode) reads as smooth while it is even; what counts is
 // time lost to frames that came late.

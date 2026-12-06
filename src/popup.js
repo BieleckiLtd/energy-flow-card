@@ -563,17 +563,23 @@ button.ef-flow-tile.active { border-color: var(--c, var(--accent)); }
 .wx-ic .wx-drop { stroke: var(--accent); }
 .wx-ic .wx-snow { stroke: var(--accent); stroke-width: 2.6; }
 .wx-ic .wx-bolt { stroke: var(--sun); }
-.wx-now { display: flex; align-items: center; gap: 12px; }
+.wx-now { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; }
 .wx-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .wx-big .wx-ic { width: 48px; height: 48px; flex: none; stroke-width: 1.6; color: var(--text); }
 .zone-temp { font-size: 40px; font-weight: 650; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
 .zone-temp small { font-size: 18px; font-weight: 500; margin-left: 2px; color: var(--muted); }
-.wx-text { font-size: 14px; }
-.wx-day { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 2px; border-radius: 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.wx-text { font-size: 14px; color: var(--muted); margin-top: 2px; }
+.wx-facts { display: grid; grid-template-columns: repeat(2, minmax(0, auto)); gap: 4px 18px; margin: 0; font-size: 12.5px; }
+.wx-facts div { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.wx-facts dt { color: var(--muted); }
+.wx-facts dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 500; }
+.wx-day { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 2px; border-radius: 10px; font-size: 13px; font-variant-numeric: tabular-nums; transition: background .15s ease; }
+.wx-day.active { background: var(--surface-2); }
 .wx-day .wx-ic { width: 26px; height: 26px; flex: none; stroke-width: 1.8; }
 .wx-when { color: var(--muted); font-size: 12px; line-height: 1.25; white-space: nowrap; }
+.wx-day.active .wx-when { color: var(--text); font-weight: 600; }
 .wx-rain { color: var(--accent); font-size: 11px; line-height: 1.25; font-weight: 600; height: 14px; }
-.wx-days { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: start; gap: 4px; padding-top: 12px; border-top: 1px solid var(--border); }
+.wx-days { display: grid; grid-template-columns: repeat(var(--wx-days, 6), minmax(0, 1fr)); align-items: start; gap: 4px; padding-top: 12px; border-top: 1px solid var(--border); }
 .wx-day[data-wx-jump] { cursor: pointer; }
 @media (hover: hover) { .wx-day[data-wx-jump]:hover { background: var(--surface-2); } }
 .wx-range { display: flex; gap: 5px; line-height: 1.25; }
@@ -2231,22 +2237,34 @@ export class EnergyFlowPopup {
     const pages = w?.dayPages;
     if (!pages?.length) return "";
     const h12 = this.hour12();
+    const stripDates = new Set((w.days || []).map((d) => d.date));
     const arrow = (step, off, d, label) => `<button type="button" class="wx-dv-go" data-wx-go="${step}" aria-label="${label}" ${off ? "disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg></button>`;
     const html = pages.map((p, i) => {
       const rain = p.offset < 0 ? (p.precip >= 0.1 ? `<span class="wx-rain">${p.precip} mm</span>` : "") : p.rain >= 10 ? `<span class="wx-rain">${p.rain}%</span>` : "";
       const sunStr = p.sunrise && p.sunset ? `${fmtPopupHm(p.sunrise, h12)}–${fmtPopupHm(p.sunset, h12)}` : "";
+      // Today's condition, range, rain and daylight are already in the hero and days strip above.
+      // Future days in the strip only add their condition text and daylight; past days show the full summary.
+      let sumHtml = "";
+      if (p.offset > 0 && stripDates.has(p.date)) {
+        sumHtml = `<div class="wx-dv-sum" title="${popEsc(p.text)}">
+          <span>${popEsc(p.text)}</span>
+          ${sunStr ? `<span class="muted">Sun ${popEsc(sunStr)}</span>` : ""}
+        </div>`;
+      } else if (p.offset < 0 || !stripDates.has(p.date)) {
+        sumHtml = `<div class="wx-dv-sum" title="${popEsc(p.text)}">
+          ${wxIconSvg(p.icon)}<span>${popEsc(p.text)}</span>
+          <span class="wx-range"><b>${this.fmtTemp(p.high, 0)}</b><span class="muted">${this.fmtTemp(p.low, 0)}</span></span>
+          ${rain}
+          ${sunStr ? `<span class="muted">Sun ${popEsc(sunStr)}</span>` : ""}
+        </div>`;
+      }
       return `<section class="wx-dv-page${p.offset === 0 ? " today" : ""}" data-wx-date="${popEsc(p.date)}" aria-label="${popEsc(p.label)}">
         <div class="wx-dv-head">
           ${arrow(-1, i === 0, "m14.5 6-6 6 6 6", "Day before")}
           <div class="wx-dv-title"><b>${popEsc(p.label)}</b><span class="muted">${popEsc(p.long)}</span></div>
           ${arrow(1, i === pages.length - 1, "m9.5 6 6 6-6 6", "Day after")}
         </div>
-        <div class="wx-dv-sum" title="${popEsc(p.text)}">
-          ${wxIconSvg(p.icon)}<span>${popEsc(p.text)}</span>
-          <span class="wx-range"><b>${this.fmtTemp(p.high, 0)}</b><span class="muted">${this.fmtTemp(p.low, 0)}</span></span>
-          ${rain}
-          ${sunStr ? `<span class="muted">Sun ${popEsc(sunStr)}</span>` : ""}
-        </div>
+        ${sumHtml}
         ${this.renderPvChart(w, p, state, "Solar")}
       </section>`;
     }).join("");
@@ -2256,9 +2274,10 @@ export class EnergyFlowPopup {
   renderDaysStrip(w) {
     if (!w?.days?.length) return "";
     const pageDates = new Set((w.dayPages || []).map((p) => p.date));
-    const rain = (p) => `<small class="wx-rain">${p >= 10 ? `${p}%` : "&nbsp;"}</small>`;
-    return `<div class="wx-days" aria-label="Next days">${w.days.map((d) => `
-      <div class="wx-day" title="${popEsc(d.text)}"${pageDates.has(d.date) ? ` data-wx-jump="${popEsc(d.date)}"` : ""}>
+    const showRain = w.days.some((d) => d.rain >= 10);
+    const rain = (p) => (showRain ? `<small class="wx-rain">${p >= 10 ? `${p}%` : "&nbsp;"}</small>` : "");
+    return `<div class="wx-days" style="--wx-days:${w.days.length}" aria-label="Next days">${w.days.map((d) => `
+      <div class="wx-day" data-wx-strip="${popEsc(d.date)}" title="${popEsc(d.text)}"${pageDates.has(d.date) ? ` data-wx-jump="${popEsc(d.date)}"` : ""}>
         <span class="wx-when">${popEsc(d.label)}</span>
         ${wxIconSvg(d.icon)}
         <span class="wx-range"><b>${this.fmtTemp(d.high, 0)}</b><span class="muted">${this.fmtTemp(d.low, 0)}</span></span>
@@ -2282,21 +2301,38 @@ export class EnergyFlowPopup {
       }
       return `<div class="wx-loading">${popEsc(this.weatherError || "No forecast available")}</div>`;
     }
-    const c = w.current, today = w.days?.[0];
+    const c = w.current, today = w.days?.[0], h12 = this.hour12();
     const shownTemp = state.temperature ?? c.temperature;
+    const hasStrip = Boolean(w.days?.length);
+    const wind = c.wind !== null && c.wind !== undefined
+      ? `${c.wind} ${popEsc(w.windUnit || "km/h")}${c.windFrom ? ` ${popEsc(c.windFrom)}` : ""}` : "";
+    const sunStr = today?.sunrise && today?.sunset ? `${fmtPopupHm(today.sunrise, h12)}–${fmtPopupHm(today.sunset, h12)}` : "";
+    const facts = [
+      c.feelsLike !== null && c.feelsLike !== undefined ? ["Feels like", this.fmtTemp(c.feelsLike, 0)] : null,
+      wind ? ["Wind", wind] : null,
+      c.humidity !== null && c.humidity !== undefined ? ["Humidity", `${c.humidity}%`] : null,
+      sunStr ? ["Sun", popEsc(sunStr)] : null,
+    ].filter(Boolean);
     return `<div class="wx-block">
       <div class="wx-now">
         <div class="wx-main">
           <span class="wx-big">${wxIconSvg(c.icon, c.day)}</span>
           <div>
             <div class="zone-temp">${this.fmtTemp(shownTemp, 1)}<small>${this.tempUnit()}</small></div>
-            <div class="wx-text">${popEsc(c.text)}${today ? ` · <span class="muted">H ${this.fmtTemp(today.high, 0)} L ${this.fmtTemp(today.low, 0)}</span>` : ""}</div>
+            <div class="wx-text">${popEsc(c.text)}${!hasStrip && today ? ` · <span class="muted">H ${this.fmtTemp(today.high, 0)} L ${this.fmtTemp(today.low, 0)}</span>` : ""}</div>
           </div>
         </div>
+        ${facts.length ? `<dl class="wx-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>` : ""}
       </div>
       ${this.renderDaysStrip(w)}
       ${this.renderDayPages(w, state)}
     </div>`;
+  }
+
+  syncActiveStripDay(date) {
+    for (const el of this.body.querySelectorAll(".wx-day[data-wx-strip]")) {
+      el.classList.toggle("active", el.dataset.wxStrip === date);
+    }
   }
 
   placeDayPages() {
@@ -2306,9 +2342,13 @@ export class EnergyFlowPopup {
     let i = pages.findIndex((p) => p.dataset.wxDate === this.wxDayDate);
     if (i < 0) i = pages.findIndex((p) => p.classList.contains("today"));
     el.scrollLeft = Math.max(0, i) * el.clientWidth;
+    if (pages[Math.max(0, i)]) this.syncActiveStripDay(pages[Math.max(0, i)].dataset.wxDate);
     el.onscroll = () => {
       const page = el.children[Math.round(el.scrollLeft / el.clientWidth)];
-      if (page) this.wxDayDate = page.classList.contains("today") ? null : page.dataset.wxDate;
+      if (page) {
+        this.wxDayDate = page.classList.contains("today") ? null : page.dataset.wxDate;
+        this.syncActiveStripDay(page.dataset.wxDate);
+      }
     };
   }
 

@@ -3144,6 +3144,78 @@ function remember(patch) {
   dispatchEvent(new Event(EFFECTS_KEY));  // every card on the page follows
 }
 
+// Per-device display preferences (quality, theme, weather, seasonal decorations). Stored in localStorage and mirrored
+// in a long-lived first-party cookie so choices survive browser, PWA/WebView and device restarts.
+const DEVICE_PREFS_KEY = "energy-flow-card.prefs";
+const DEVICE_PREFS_COOKIE = "energy_flow_card_prefs";
+const DEVICE_THEMES = ["auto", "light", "dark"];
+
+function readPrefsCookie() {
+  try {
+    const cookie = typeof document === "object" ? document.cookie || "" : "";
+    const prefix = `${DEVICE_PREFS_COOKIE}=`;
+    for (const part of cookie.split(";")) {
+      const s = part.trim();
+      if (s.startsWith(prefix)) return decodeURIComponent(s.slice(prefix.length));
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
+function writePrefsCookie(serialized) {
+  try {
+    if (typeof document !== "object") return;
+    const secure = typeof location === "object" && location.protocol === "https:" ? "; Secure" : "";
+    document.cookie = `${DEVICE_PREFS_COOKIE}=${encodeURIComponent(serialized)}; max-age=31536000; path=/; SameSite=Lax${secure}`;
+  } catch { /* ignore */ }
+}
+
+function parseDevicePrefs(raw) {
+  const out = {};
+  if (!raw || typeof raw !== "object") return out;
+  if (EFFECTS.includes(raw.effects)) out.effects = raw.effects;
+  if (DEVICE_THEMES.includes(raw.theme)) out.theme = raw.theme;
+  if (typeof raw.weather === "boolean") out.weather = raw.weather;
+  if (typeof raw.festive === "boolean") out.festive = raw.festive;
+  return out;
+}
+
+function readDevicePrefs() {
+  let text = null;
+  try { text = typeof localStorage === "object" ? localStorage.getItem(DEVICE_PREFS_KEY) : null; } catch { /* private mode */ }
+  if (!text) {
+    text = readPrefsCookie();
+    if (text) {
+      try { if (typeof localStorage === "object") localStorage.setItem(DEVICE_PREFS_KEY, text); } catch { /* private mode */ }
+    }
+  }
+  try { return parseDevicePrefs(text ? JSON.parse(text) : null); } catch { return {}; }
+}
+
+function clearRememberedEffects() {
+  try {
+    if (typeof localStorage !== "object") return;
+    const kept = JSON.parse(localStorage.getItem(EFFECTS_KEY)) || {};
+    if (!("level" in kept) && !("choice" in kept) && !("density" in kept)) return;
+    delete kept.level;
+    delete kept.choice;
+    delete kept.density;
+    if (Object.keys(kept).length) localStorage.setItem(EFFECTS_KEY, JSON.stringify(kept));
+    else localStorage.removeItem(EFFECTS_KEY);
+    if (typeof dispatchEvent === "function" && typeof Event === "function") dispatchEvent(new Event(EFFECTS_KEY));
+  } catch { /* private mode */ }
+}
+
+function writeDevicePrefs(patch) {
+  const next = parseDevicePrefs({ ...readDevicePrefs(), ...patch });
+  const serialized = JSON.stringify(next);
+  try { if (typeof localStorage === "object") localStorage.setItem(DEVICE_PREFS_KEY, serialized); } catch { /* private mode */ }
+  writePrefsCookie(serialized);
+  if (patch.effects === "auto") clearRememberedEffects();
+  if (typeof dispatchEvent === "function" && typeof Event === "function") dispatchEvent(new Event(DEVICE_PREFS_KEY));
+  return next;
+}
+
 // Whether frame times show a struggling page. The screen's own frame time is taken from the quickest frames, so a
 // browser that caps the page at 30 fps (iPhone Low Power Mode) reads as smooth while it is even; what counts is
 // time lost to frames that came late.
@@ -4803,17 +4875,23 @@ button.ef-flow-tile.active { border-color: var(--c, var(--accent)); }
 .wx-ic .wx-drop { stroke: var(--accent); }
 .wx-ic .wx-snow { stroke: var(--accent); stroke-width: 2.6; }
 .wx-ic .wx-bolt { stroke: var(--sun); }
-.wx-now { display: flex; align-items: center; gap: 12px; }
+.wx-now { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; }
 .wx-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .wx-big .wx-ic { width: 48px; height: 48px; flex: none; stroke-width: 1.6; color: var(--text); }
 .zone-temp { font-size: 40px; font-weight: 650; line-height: 1; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
 .zone-temp small { font-size: 18px; font-weight: 500; margin-left: 2px; color: var(--muted); }
-.wx-text { font-size: 14px; }
-.wx-day { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 2px; border-radius: 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.wx-text { font-size: 14px; color: var(--muted); margin-top: 2px; }
+.wx-facts { display: grid; grid-template-columns: repeat(2, minmax(0, auto)); gap: 4px 18px; margin: 0; font-size: 12.5px; }
+.wx-facts div { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.wx-facts dt { color: var(--muted); }
+.wx-facts dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 500; }
+.wx-day { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px 2px; border-radius: 10px; font-size: 13px; font-variant-numeric: tabular-nums; transition: background .15s ease; }
+.wx-day.active { background: var(--surface-2); }
 .wx-day .wx-ic { width: 26px; height: 26px; flex: none; stroke-width: 1.8; }
 .wx-when { color: var(--muted); font-size: 12px; line-height: 1.25; white-space: nowrap; }
+.wx-day.active .wx-when { color: var(--text); font-weight: 600; }
 .wx-rain { color: var(--accent); font-size: 11px; line-height: 1.25; font-weight: 600; height: 14px; }
-.wx-days { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); align-items: start; gap: 4px; padding-top: 12px; border-top: 1px solid var(--border); }
+.wx-days { display: grid; grid-template-columns: repeat(var(--wx-days, 6), minmax(0, 1fr)); align-items: start; gap: 4px; padding-top: 12px; border-top: 1px solid var(--border); }
 .wx-day[data-wx-jump] { cursor: pointer; }
 @media (hover: hover) { .wx-day[data-wx-jump]:hover { background: var(--surface-2); } }
 .wx-range { display: flex; gap: 5px; line-height: 1.25; }
@@ -6471,22 +6549,34 @@ class EnergyFlowPopup {
     const pages = w?.dayPages;
     if (!pages?.length) return "";
     const h12 = this.hour12();
+    const stripDates = new Set((w.days || []).map((d) => d.date));
     const arrow = (step, off, d, label) => `<button type="button" class="wx-dv-go" data-wx-go="${step}" aria-label="${label}" ${off ? "disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg></button>`;
     const html = pages.map((p, i) => {
       const rain = p.offset < 0 ? (p.precip >= 0.1 ? `<span class="wx-rain">${p.precip} mm</span>` : "") : p.rain >= 10 ? `<span class="wx-rain">${p.rain}%</span>` : "";
       const sunStr = p.sunrise && p.sunset ? `${fmtPopupHm(p.sunrise, h12)}–${fmtPopupHm(p.sunset, h12)}` : "";
+      // Today's condition, range, rain and daylight are already in the hero and days strip above.
+      // Future days in the strip only add their condition text and daylight; past days show the full summary.
+      let sumHtml = "";
+      if (p.offset > 0 && stripDates.has(p.date)) {
+        sumHtml = `<div class="wx-dv-sum" title="${popEsc(p.text)}">
+          <span>${popEsc(p.text)}</span>
+          ${sunStr ? `<span class="muted">Sun ${popEsc(sunStr)}</span>` : ""}
+        </div>`;
+      } else if (p.offset < 0 || !stripDates.has(p.date)) {
+        sumHtml = `<div class="wx-dv-sum" title="${popEsc(p.text)}">
+          ${wxIconSvg(p.icon)}<span>${popEsc(p.text)}</span>
+          <span class="wx-range"><b>${this.fmtTemp(p.high, 0)}</b><span class="muted">${this.fmtTemp(p.low, 0)}</span></span>
+          ${rain}
+          ${sunStr ? `<span class="muted">Sun ${popEsc(sunStr)}</span>` : ""}
+        </div>`;
+      }
       return `<section class="wx-dv-page${p.offset === 0 ? " today" : ""}" data-wx-date="${popEsc(p.date)}" aria-label="${popEsc(p.label)}">
         <div class="wx-dv-head">
           ${arrow(-1, i === 0, "m14.5 6-6 6 6 6", "Day before")}
           <div class="wx-dv-title"><b>${popEsc(p.label)}</b><span class="muted">${popEsc(p.long)}</span></div>
           ${arrow(1, i === pages.length - 1, "m9.5 6 6 6-6 6", "Day after")}
         </div>
-        <div class="wx-dv-sum" title="${popEsc(p.text)}">
-          ${wxIconSvg(p.icon)}<span>${popEsc(p.text)}</span>
-          <span class="wx-range"><b>${this.fmtTemp(p.high, 0)}</b><span class="muted">${this.fmtTemp(p.low, 0)}</span></span>
-          ${rain}
-          ${sunStr ? `<span class="muted">Sun ${popEsc(sunStr)}</span>` : ""}
-        </div>
+        ${sumHtml}
         ${this.renderPvChart(w, p, state, "Solar")}
       </section>`;
     }).join("");
@@ -6496,9 +6586,10 @@ class EnergyFlowPopup {
   renderDaysStrip(w) {
     if (!w?.days?.length) return "";
     const pageDates = new Set((w.dayPages || []).map((p) => p.date));
-    const rain = (p) => `<small class="wx-rain">${p >= 10 ? `${p}%` : "&nbsp;"}</small>`;
-    return `<div class="wx-days" aria-label="Next days">${w.days.map((d) => `
-      <div class="wx-day" title="${popEsc(d.text)}"${pageDates.has(d.date) ? ` data-wx-jump="${popEsc(d.date)}"` : ""}>
+    const showRain = w.days.some((d) => d.rain >= 10);
+    const rain = (p) => (showRain ? `<small class="wx-rain">${p >= 10 ? `${p}%` : "&nbsp;"}</small>` : "");
+    return `<div class="wx-days" style="--wx-days:${w.days.length}" aria-label="Next days">${w.days.map((d) => `
+      <div class="wx-day" data-wx-strip="${popEsc(d.date)}" title="${popEsc(d.text)}"${pageDates.has(d.date) ? ` data-wx-jump="${popEsc(d.date)}"` : ""}>
         <span class="wx-when">${popEsc(d.label)}</span>
         ${wxIconSvg(d.icon)}
         <span class="wx-range"><b>${this.fmtTemp(d.high, 0)}</b><span class="muted">${this.fmtTemp(d.low, 0)}</span></span>
@@ -6522,21 +6613,38 @@ class EnergyFlowPopup {
       }
       return `<div class="wx-loading">${popEsc(this.weatherError || "No forecast available")}</div>`;
     }
-    const c = w.current, today = w.days?.[0];
+    const c = w.current, today = w.days?.[0], h12 = this.hour12();
     const shownTemp = state.temperature ?? c.temperature;
+    const hasStrip = Boolean(w.days?.length);
+    const wind = c.wind !== null && c.wind !== undefined
+      ? `${c.wind} ${popEsc(w.windUnit || "km/h")}${c.windFrom ? ` ${popEsc(c.windFrom)}` : ""}` : "";
+    const sunStr = today?.sunrise && today?.sunset ? `${fmtPopupHm(today.sunrise, h12)}–${fmtPopupHm(today.sunset, h12)}` : "";
+    const facts = [
+      c.feelsLike !== null && c.feelsLike !== undefined ? ["Feels like", this.fmtTemp(c.feelsLike, 0)] : null,
+      wind ? ["Wind", wind] : null,
+      c.humidity !== null && c.humidity !== undefined ? ["Humidity", `${c.humidity}%`] : null,
+      sunStr ? ["Sun", popEsc(sunStr)] : null,
+    ].filter(Boolean);
     return `<div class="wx-block">
       <div class="wx-now">
         <div class="wx-main">
           <span class="wx-big">${wxIconSvg(c.icon, c.day)}</span>
           <div>
             <div class="zone-temp">${this.fmtTemp(shownTemp, 1)}<small>${this.tempUnit()}</small></div>
-            <div class="wx-text">${popEsc(c.text)}${today ? ` · <span class="muted">H ${this.fmtTemp(today.high, 0)} L ${this.fmtTemp(today.low, 0)}</span>` : ""}</div>
+            <div class="wx-text">${popEsc(c.text)}${!hasStrip && today ? ` · <span class="muted">H ${this.fmtTemp(today.high, 0)} L ${this.fmtTemp(today.low, 0)}</span>` : ""}</div>
           </div>
         </div>
+        ${facts.length ? `<dl class="wx-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>` : ""}
       </div>
       ${this.renderDaysStrip(w)}
       ${this.renderDayPages(w, state)}
     </div>`;
+  }
+
+  syncActiveStripDay(date) {
+    for (const el of this.body.querySelectorAll(".wx-day[data-wx-strip]")) {
+      el.classList.toggle("active", el.dataset.wxStrip === date);
+    }
   }
 
   placeDayPages() {
@@ -6546,9 +6654,13 @@ class EnergyFlowPopup {
     let i = pages.findIndex((p) => p.dataset.wxDate === this.wxDayDate);
     if (i < 0) i = pages.findIndex((p) => p.classList.contains("today"));
     el.scrollLeft = Math.max(0, i) * el.clientWidth;
+    if (pages[Math.max(0, i)]) this.syncActiveStripDay(pages[Math.max(0, i)].dataset.wxDate);
     el.onscroll = () => {
       const page = el.children[Math.round(el.scrollLeft / el.clientWidth)];
-      if (page) this.wxDayDate = page.classList.contains("today") ? null : page.dataset.wxDate;
+      if (page) {
+        this.wxDayDate = page.classList.contains("today") ? null : page.dataset.wxDate;
+        this.syncActiveStripDay(page.dataset.wxDate);
+      }
     };
   }
 
@@ -6856,6 +6968,9 @@ function normalizeConfig(config = {}) {
 
 const UNIT = { w: 1, kw: 1000, mw: 1e6 };
 const RELEASE_AFTER = 10000;  // ms off the page before a card counts as thrown away
+const CARD_EFFECTS_STORAGE_KEY = "energy-flow-card.effects";
+const CARD_LEVEL_LABELS = { high: "high", medium: "med", low: "low" };
+const CARD_COG_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>';
 
 class EnergyFlowCard extends HTMLElement {
   // Standalone dashboards can feed the same renderer directly and retain their own layout and interactions.
@@ -6871,23 +6986,117 @@ class EnergyFlowCard extends HTMLElement {
         :host { display: block; }
         ha-card, .card { overflow: hidden; contain: layout style; background: var(--efc-background, #17181a); border-radius: var(--ha-card-border-radius, 12px); }
         .card { display: block; }
-        .picture { contain: layout style paint; touch-action: manipulation; }
+        .picture { position: relative; contain: layout style paint; touch-action: manipulation; }
+        .stage { position: relative; }
         .title { margin: 0; padding: 14px 16px 0; font: 500 16px/1.3 var(--paper-font-body1_-_font-family, system-ui, sans-serif); color: #f1f1f1; }
         .light .title { color: #1d1e20; }
         /* Not an icon: back to SVG's own defaults, whatever the page around it inherits. */
-        .picture svg { display: block; width: 100%; height: auto; fill: #000; stroke: none; stroke-width: 1; stroke-linecap: butt; stroke-linejoin: miter; letter-spacing: normal; }
+        .stage > svg { display: block; width: 100%; height: auto; fill: #000; stroke: none; stroke-width: 1; stroke-linecap: butt; stroke-linejoin: miter; letter-spacing: normal; }
+        .efc-cog { position: absolute; top: 6px; right: 6px; z-index: 4; width: 28px; height: 28px; padding: 0;
+          display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent;
+          color: rgba(255, 255, 255, .26); filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .32));
+          cursor: pointer; transition: background .16s, color .16s; }
+        .efc-cog::after { content: ""; position: absolute; inset: -8px; }
+        .efc-cog svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+        .light .efc-cog { color: rgba(20, 23, 28, .22); filter: drop-shadow(0 1px 1.5px rgba(255, 255, 255, .4)); }
+        .efc-cog:hover, .efc-cog:focus-visible, .efc-cog[aria-expanded="true"] {
+          background: rgba(8, 10, 13, .36); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+          color: rgba(255, 255, 255, .9); filter: none; outline: none; }
+        .light .efc-cog:hover, .light .efc-cog:focus-visible, .light .efc-cog[aria-expanded="true"] {
+          background: rgba(255, 255, 255, .52); color: rgba(20, 23, 28, .88); filter: none; }
+        .efc-menu { --m-bg: rgba(29, 32, 37, .96); --m-seg: #262a30; --m-border: #2e3239; --m-text: #eceae6; --m-muted: #9a978f;
+          --m-accent: #3f7ae6; --m-on: #3cc485; --m-track: #3a3f47;
+          position: absolute; top: 38px; right: 6px; z-index: 12; width: 224px; max-width: calc(100% - 12px); box-sizing: border-box;
+          padding: 12px; border-radius: 14px; background: var(--m-bg); border: 1px solid var(--m-border);
+          box-shadow: 0 10px 28px rgba(0, 0, 0, .34); display: grid; gap: 11px; color: var(--m-text);
+          font: 13px/1.3 system-ui, -apple-system, sans-serif; cursor: default; }
+        .light .efc-menu { --m-bg: rgba(255, 255, 255, .96); --m-seg: #e8eaee; --m-border: #e1e3e8; --m-text: #14171c; --m-muted: #59606b;
+          --m-accent: #1f5fd0; --m-on: #0f7b6c; --m-track: #b4bac3; box-shadow: 0 10px 28px rgba(20, 23, 28, .18); }
+        .efc-menu[hidden] { display: none; }
+        .efc-group { display: grid; gap: 5px; }
+        .efc-label { display: flex; align-items: center; justify-content: space-between; gap: 8px;
+          font-size: 12px; font-weight: 600; color: var(--m-muted); padding: 0 2px; }
+        .efc-note { font-weight: 500; opacity: .85; }
+        .efc-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px; padding: 3px; border-radius: 10px; background: var(--m-seg); }
+        .efc-seg-4 { grid-template-columns: repeat(4, 1fr); }
+        .efc-seg button { border: 0; border-radius: 7px; background: transparent; color: var(--m-text); font: inherit;
+          font-size: 12px; font-weight: 600; padding: 5px 4px; cursor: pointer; transition: background .12s, color .12s; }
+        .efc-seg button:hover:not(.on) { background: rgba(128, 128, 128, .14); }
+        .efc-seg button.on { background: var(--m-accent); color: #fff; }
+        .efc-row { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+          padding-top: 10px; border-top: 1px solid var(--m-border); font-size: 13px; font-weight: 500; cursor: pointer; }
+        .efc-row[hidden] { display: none; }
+        .efc-row + .efc-row { padding-top: 2px; border-top: 0; }
+        .efc-sw { position: relative; width: 40px; height: 24px; border-radius: 99px; border: 0; padding: 0;
+          background: var(--m-track); cursor: pointer; flex: none; transition: background .2s; touch-action: manipulation; }
+        .efc-sw::before { content: ""; position: absolute; inset: -6px -2px; }
+        .efc-sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
+          background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .25); transition: transform .2s; }
+        .efc-sw[aria-checked="true"] { background: var(--m-on); }
+        .efc-sw[aria-checked="true"]::after { transform: translateX(16px); }
         ${POPUP_CSS}
       </style>
-      <div class="card" part="card"><h2 class="title" hidden></h2><div class="picture"></div></div>`;
+      <div class="card" part="card"><h2 class="title" hidden></h2><div class="picture">
+        <div class="stage"></div>
+        <button type="button" class="efc-cog" aria-haspopup="menu" aria-expanded="false" aria-label="Card display settings" title="Display settings">${CARD_COG_ICON}</button>
+        <div class="efc-menu" role="menu" aria-label="Display settings" hidden>
+          <div class="efc-group">
+            <div class="efc-label"><span>Quality</span><span class="efc-note" data-efc-quality-note hidden></span></div>
+            <div class="efc-seg efc-seg-4" role="group" aria-label="Animation quality">
+              <button type="button" data-efc-effects="auto">Auto</button>
+              <button type="button" data-efc-effects="low">Low</button>
+              <button type="button" data-efc-effects="medium">Med</button>
+              <button type="button" data-efc-effects="high">High</button>
+            </div>
+          </div>
+          <div class="efc-group">
+            <div class="efc-label"><span>Theme</span><span class="efc-note" data-efc-theme-note hidden></span></div>
+            <div class="efc-seg" role="group" aria-label="Theme">
+              <button type="button" data-efc-theme="auto">Auto</button>
+              <button type="button" data-efc-theme="light">Light</button>
+              <button type="button" data-efc-theme="dark">Dark</button>
+            </div>
+          </div>
+          <div class="efc-row" data-efc-row="weather">
+            <span>Weather</span>
+            <button type="button" class="efc-sw" role="switch" aria-label="Weather" aria-checked="true" data-efc-toggle="weather"></button>
+          </div>
+          <div class="efc-row" data-efc-row="festive" hidden>
+            <span>Seasonal decorations</span>
+            <button type="button" class="efc-sw" role="switch" aria-label="Seasonal decorations" aria-checked="true" data-efc-toggle="festive"></button>
+          </div>
+        </div>
+      </div></div>`;
     this.picture = this.shadowRoot.querySelector(".picture");
+    this.stage = this.shadowRoot.querySelector(".stage");
+    this.cogBtn = this.shadowRoot.querySelector(".efc-cog");
+    this.menuEl = this.shadowRoot.querySelector(".efc-menu");
     this.titleEl = this.shadowRoot.querySelector(".title");
-    this.view = EnergyFlowCard.createView(this.picture);
+    this.view = EnergyFlowCard.createView(this.stage);
     this.popup = new EnergyFlowPopup(this);
+    this.menuOpen = false;
+    this.devicePrefs = readDevicePrefs();
     this.view.onVisible = () => { if (this.readingsPending) this.queueReadings(); };
     this.view.part("ef-labels").addEventListener("click", (e) => this.openMoreInfo(e));
     this.view.part("ef-tap-sky")?.addEventListener("click", () => this.openWeather());
     this.view.part("ef-tap-garage").addEventListener("click", () => this.toggle("garage"));
     this.view.part("ef-tap-window").addEventListener("click", () => this.tapWindow());
+    this.cogBtn.addEventListener("click", (e) => { e.stopPropagation(); this.setMenuOpen(!this.menuOpen); });
+    this.menuEl.addEventListener("click", (e) => this.onMenuClick(e));
+    this.stage.addEventListener("click", (e) => {
+      if (this.menuOpen) { this.setMenuOpen(false); e.stopPropagation(); }
+    }, true);
+    this.onDocClick = (e) => {
+      if (!this.menuOpen) return;
+      const path = e.composedPath?.() || [];
+      if (!path.includes(this.menuEl) && !path.includes(this.cogBtn)) this.setMenuOpen(false);
+    };
+    this.onKeyDown = (e) => {
+      if (e.key === "Escape" && this.menuOpen) { this.setMenuOpen(false); this.cogBtn.focus(); }
+    };
+    this.onPrefsSync = () => this.reloadDevicePrefs();
+    this.onStorage = (e) => { if (e.key === DEVICE_PREFS_KEY || e.key === CARD_EFFECTS_STORAGE_KEY) this.reloadDevicePrefs(); };
+    this.onEffectsSync = () => { if (this.menuOpen) this.syncMenu(); };
     this.local = {};
     this.config = normalizeConfig({});
     // auto outside Home Assistant (the lab): the device's light or dark setting
@@ -6908,7 +7117,14 @@ class EnergyFlowCard extends HTMLElement {
     }
     clearTimeout(this.leaving);
     this.scheme?.addEventListener?.("change", this.onScheme);
-    this.applyTheme();  // the device's setting may have changed while the card was off the page
+    document.addEventListener("click", this.onDocClick);
+    document.addEventListener("keydown", this.onKeyDown);
+    window.addEventListener(DEVICE_PREFS_KEY, this.onPrefsSync);
+    window.addEventListener(CARD_EFFECTS_STORAGE_KEY, this.onEffectsSync);
+    window.addEventListener("storage", this.onStorage);
+    this.devicePrefs = readDevicePrefs();
+    this.applyEffects();
+    if (!this.applyTheme() && this.view.cfg) this.view.cfg = { ...this.view.cfg, festive: this.effectiveFestive() };
     if (this._hass) this.startClock();
     if (this.view.suspended) this.view.resume();
     // The readings that came in before it was on the page. Inside a fresh <ha-card> the picture is not drawn (no slot
@@ -6925,6 +7141,12 @@ class EnergyFlowCard extends HTMLElement {
     clearInterval(this.clock);
     this.clock = null;
     this.scheme?.removeEventListener?.("change", this.onScheme);
+    document.removeEventListener("click", this.onDocClick);
+    document.removeEventListener("keydown", this.onKeyDown);
+    window.removeEventListener(DEVICE_PREFS_KEY, this.onPrefsSync);
+    window.removeEventListener(CARD_EFFECTS_STORAGE_KEY, this.onEffectsSync);
+    window.removeEventListener("storage", this.onStorage);
+    this.setMenuOpen(false);
     this.popup?.close();
     this.view.suspend();
     // Moved on the dashboard or back on a view switch, it carries on as it was. Still off the page after a while, it
@@ -6992,34 +7214,144 @@ class EnergyFlowCard extends HTMLElement {
 
   get hass() { return this._hass; }
 
-  // Light or dark, from the config or (auto) Home Assistant's dark mode. The picture is configured again only when it
-  // changes; true when it did.
-  applyTheme() {
-    let theme = this.config.theme;
+  // Per-device display menu (quality, theme, weather, and seasonal decorations when in season).
+  effectiveFestive() {
+    return typeof this.devicePrefs?.festive === "boolean" ? this.devicePrefs.festive : this.config.festive;
+  }
+
+  effectiveWeatherEnabled() {
+    return this.devicePrefs?.weather !== false;
+  }
+
+  effectiveThemeMode() {
+    if (this.devicePrefs?.theme) return this.devicePrefs.theme;
     const chosen = this.config.themeEntity && this._hass?.states[this.config.themeEntity]?.state;
-    if (chosen) theme = chosen === "on" ? "dark" : chosen === "off" ? "light" : ["light", "dark"].includes(String(chosen).toLowerCase()) ? String(chosen).toLowerCase() : "auto";
+    if (chosen) {
+      return chosen === "on" ? "dark" : chosen === "off" ? "light"
+        : ["light", "dark"].includes(String(chosen).toLowerCase()) ? String(chosen).toLowerCase() : "auto";
+    }
+    return this.config.theme;
+  }
+
+  effectiveEffectsMode() {
+    if (this.devicePrefs?.effects) return this.devicePrefs.effects;
+    const chosen = this.config.effectsEntity && this._hass?.states[this.config.effectsEntity]?.state;
+    return chosen ? effectsLevel(String(chosen).toLowerCase()) : this.config.effects;
+  }
+
+  setMenuOpen(open) {
+    this.menuOpen = Boolean(open);
+    if (!this.menuEl) return;
+    this.menuEl.hidden = !this.menuOpen;
+    this.cogBtn.setAttribute("aria-expanded", String(this.menuOpen));
+    if (this.menuOpen) this.syncMenu();
+  }
+
+  syncMenu() {
+    if (!this.menuEl) return;
+    const effects = this.effectiveEffectsMode();
+    for (const btn of this.menuEl.querySelectorAll("[data-efc-effects]")) {
+      const active = btn.dataset.efcEffects === effects;
+      btn.classList.toggle("on", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+    const qNote = this.menuEl.querySelector("[data-efc-quality-note]");
+    if (qNote) {
+      const text = effects === "auto" && this.view?.level ? (CARD_LEVEL_LABELS[this.view.level] || this.view.level) : "";
+      qNote.textContent = text;
+      qNote.hidden = !text;
+    }
+    const theme = this.effectiveThemeMode();
+    for (const btn of this.menuEl.querySelectorAll("[data-efc-theme]")) {
+      const active = btn.dataset.efcTheme === theme;
+      btn.classList.toggle("on", active);
+      btn.setAttribute("aria-pressed", String(active));
+    }
+    const tNote = this.menuEl.querySelector("[data-efc-theme-note]");
+    if (tNote) {
+      const text = theme === "auto" ? (this.light ? "light" : "dark") : "";
+      tNote.textContent = text;
+      tNote.hidden = !text;
+    }
+    const weatherSw = this.menuEl.querySelector('[data-efc-toggle="weather"]');
+    if (weatherSw) weatherSw.setAttribute("aria-checked", String(this.effectiveWeatherEnabled()));
+    const festiveRow = this.menuEl.querySelector('[data-efc-row="festive"]');
+    const festiveSw = this.menuEl.querySelector('[data-efc-toggle="festive"]');
+    const time = this.previewState?.time ?? this.now();
+    if (festiveRow) festiveRow.hidden = !christmasSeason(time);
+    if (festiveSw) festiveSw.setAttribute("aria-checked", String(this.effectiveFestive()));
+  }
+
+  onMenuClick(e) {
+    e.stopPropagation();
+    const qBtn = e.target.closest("[data-efc-effects]");
+    if (qBtn) {
+      this.devicePrefs = writeDevicePrefs({ effects: qBtn.dataset.efcEffects });
+      if (!this.isConnected) this.reloadDevicePrefs();
+      return;
+    }
+    const tBtn = e.target.closest("[data-efc-theme]");
+    if (tBtn) {
+      this.devicePrefs = writeDevicePrefs({ theme: tBtn.dataset.efcTheme });
+      if (!this.isConnected) this.reloadDevicePrefs();
+      return;
+    }
+    const toggle = e.target.closest("[data-efc-toggle], [data-efc-row]");
+    if (toggle) {
+      const key = toggle.dataset.efcToggle || toggle.dataset.efcRow;
+      if (key === "weather") this.devicePrefs = writeDevicePrefs({ weather: !this.effectiveWeatherEnabled() });
+      else if (key === "festive") {
+        const next = !this.effectiveFestive();
+        if (next) delete this.local.decorations;
+        this.devicePrefs = writeDevicePrefs({ festive: next });
+      }
+      if (!this.isConnected) this.reloadDevicePrefs();
+    }
+  }
+
+  reloadDevicePrefs() {
+    this.devicePrefs = readDevicePrefs();
+    this.effectsMode = null;
+    this.applyEffects();
+    const prevLight = this.light;
+    this.light = null;
+    this.applyTheme();
+    if (prevLight === this.light && this.view.cfg) {
+      this.view.cfg = { ...this.view.cfg, festive: this.effectiveFestive(), effects: this.effectsMode ?? this.config.effects };
+      this.view.applyEffects();
+    }
+    this.render();
+    this.syncMenu();
+  }
+
+  // Light or dark, from the device setting, config or (auto) Home Assistant's dark mode. The picture is configured again
+  // only when it changes; true when it did.
+  applyTheme() {
+    const theme = this.effectiveThemeMode();
     const dark = this._hass?.themes?.darkMode;
     const light = theme === "auto" ? (typeof dark === "boolean" ? !dark : !!this.scheme?.matches) : theme === "light";
     if (light === this.light) return false;
     this.light = light;
-    const cfg = { ...this.config, light, effects: this.effectsMode ?? this.config.effects }, background = themed(cfg, "look", "background");
+    const cfg = { ...this.config, light, festive: this.effectiveFestive(), effects: this.effectsMode ?? this.config.effects },
+      background = themed(cfg, "look", "background");
     this.picture.style.background = background;
     this.shadowRoot.host.style.setProperty("--efc-background", background);
     this.shadowRoot.querySelector(".card").classList.toggle("light", light);
     this.view.configure(cfg);
+    if (this.menuOpen) this.syncMenu();
     return true;
   }
 
-  // Detail level, from the config or an entity (input_select / select). Applied only when it changes; true when it did.
+  // Detail level, from the device setting, config or an entity (input_select / select). Applied only when it changes; true when it did.
   applyEffects() {
-    const chosen = this.config.effectsEntity && this._hass?.states[this.config.effectsEntity]?.state;
-    const effects = chosen ? effectsLevel(String(chosen).toLowerCase()) : this.config.effects;
+    const effects = this.effectiveEffectsMode();
     if (effects === this.effectsMode) return false;
     this.effectsMode = effects;
     if (this.view.cfg) {
       this.view.cfg = { ...this.view.cfg, effects };
       this.view.applyEffects();
     }
+    if (this.menuOpen) this.syncMenu();
     return true;
   }
 
@@ -7061,7 +7393,7 @@ class EnergyFlowCard extends HTMLElement {
   // everything off. The decorations show only with the lights on, and then light up after sunset by themselves.
   tapWindow() {
     const time = this.previewState?.time ?? this.now();
-    if (!this.config.festive || !christmasSeason(time)) { this.toggle("lights"); return; }
+    if (!this.effectiveFestive() || !christmasSeason(time)) { this.toggle("lights"); return; }
     const lights = this.switchedOn("lights"), decorations = this.local.decorations ?? true;
     const next = lights && decorations ? [true, false] : lights ? [false, false] : [true, true];
     this.local.decorations = next[1];
@@ -7225,8 +7557,19 @@ class EnergyFlowCard extends HTMLElement {
     if (this.view.suspended) return;  // off the page: drawn again when it is back (connectedCallback)
     this.readingsPending = false;
     const state = this.previewState || (this._hass ? this.readHass() : null);
-    if (state) this.view.update({ ...state, garage: this.switchedOn("garage"), lights: this.switchedOn("lights"),
-      decorations: this.switchedOn("lights") && (this.local.decorations ?? true) });
+    if (state) {
+      const weatherOn = this.effectiveWeatherEnabled();
+      this.view.update({
+        ...state,
+        weather: weatherOn ? state.weather : "clear",
+        temperature: weatherOn ? state.temperature : null,
+        wind: weatherOn ? state.wind : null,
+        garage: this.switchedOn("garage"),
+        lights: this.switchedOn("lights"),
+        decorations: this.switchedOn("lights") && (this.local.decorations ?? true),
+      });
+    }
+    if (this.menuOpen) this.syncMenu();
     if (this.popup?.open) this.popup.refresh();
   }
 

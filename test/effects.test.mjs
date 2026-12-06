@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { choppy, effectsLevel, motionSettingsPath } from "../src/view.js";
+import { choppy, effectsLevel, motionSettingsPath, christmasSeason, parseDevicePrefs, readDevicePrefs, writeDevicePrefs, DEVICE_PREFS_KEY } from "../src/view.js";
 
 const frames = (pattern, n = 600) => Array.from({ length: n }, (_, i) => pattern(i));
 
@@ -47,4 +47,56 @@ test("light mode swaps only the colours left at their defaults", async () => {
   assert.equal(themed(cfg(true), "look", "background"), LIGHT.look.background);
   assert.equal(themed(cfg(true, "#ff0000"), "grid", "color"), "#ff0000");
   assert.equal(themed(cfg(true, undefined, "#123456"), "look", "background"), "#123456");
+});
+
+test("seasonal period spans 6 December to 6 January", () => {
+  assert.equal(christmasSeason(new Date(2026, 11, 5).getTime()), false);
+  assert.equal(christmasSeason(new Date(2026, 11, 6).getTime()), true);
+  assert.equal(christmasSeason(new Date(2026, 11, 25).getTime()), true);
+  assert.equal(christmasSeason(new Date(2027, 0, 6).getTime()), true);
+  assert.equal(christmasSeason(new Date(2027, 0, 7).getTime()), false);
+  assert.equal(christmasSeason(new Date(2026, 6, 15).getTime()), false);
+});
+
+test("device prefs persist across localStorage and cookie backup, and Auto clears stale downgrades", () => {
+  const store = new Map();
+  const prevStorage = globalThis.localStorage;
+  const prevDoc = globalThis.document;
+  const prevDispatch = globalThis.dispatchEvent;
+  const events = [];
+  let cookieJar = "";
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => { store.set(k, String(v)); },
+    removeItem: (k) => { store.delete(k); },
+  };
+  globalThis.document = {
+    get cookie() { return cookieJar; },
+    set cookie(v) { cookieJar = String(v).split(";")[0]; },
+  };
+  globalThis.dispatchEvent = (ev) => { events.push(ev.type); return true; };
+  try {
+    assert.deepEqual(parseDevicePrefs({ effects: "high", theme: "light", weather: false, festive: false, junk: 1 }), {
+      effects: "high", theme: "light", weather: false, festive: false,
+    });
+    assert.deepEqual(parseDevicePrefs({ effects: "invalid", theme: "nope", weather: "yes" }), {});
+
+    // Persist choices and verify recovery from cookie if localStorage is wiped
+    writeDevicePrefs({ effects: "medium", theme: "dark", weather: false, festive: false });
+    assert.deepEqual(readDevicePrefs(), { effects: "medium", theme: "dark", weather: false, festive: false });
+    store.delete(DEVICE_PREFS_KEY);
+    assert.deepEqual(readDevicePrefs(), { effects: "medium", theme: "dark", weather: false, festive: false });
+    assert.ok(store.has(DEVICE_PREFS_KEY));  // re-hydrated
+
+    // Selecting Auto clears any cached auto-downgrade in energy-flow-card.effects
+    store.set("energy-flow-card.effects", JSON.stringify({ level: "low", density: 1.5, motionHintSeen: true }));
+    writeDevicePrefs({ effects: "auto" });
+    assert.deepEqual(JSON.parse(store.get("energy-flow-card.effects")), { motionHintSeen: true });
+    assert.ok(events.includes(DEVICE_PREFS_KEY));
+    assert.ok(events.includes("energy-flow-card.effects"));
+  } finally {
+    globalThis.localStorage = prevStorage;
+    globalThis.document = prevDoc;
+    globalThis.dispatchEvent = prevDispatch;
+  }
 });
