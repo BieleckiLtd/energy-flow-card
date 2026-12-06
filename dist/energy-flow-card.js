@@ -1878,8 +1878,10 @@ class RainFall extends GpuLayer {
 
 // In heavy rain, on High only: water on the glass in front of the picture, a seasoning and never the dish. Most of it
 // is fine beads, hardly there but for a glint; now and then a heavy splat lands. A drop that has grown too heavy to
-// cling (each clings a little differently) sets off down the glass: slowly at first, wandering side to side, catching
-// on dry patches, sweeping up the beads in its way and drawing out a tail behind it. It leaves a line of tiny beads
+// cling (each clings a little differently) sets off down the glass. Most creep: slowly at first, wandering side to
+// side, catching on dry patches. Some (the heavier, the likelier) let go and fall like a drip, rushing down nearly
+// straight with a long streak behind them until they have shed too much and drag back to a creep. Either way a drop
+// sweeps up the beads in its way and draws out a tail behind it. It leaves a line of tiny beads
 // where it went, and the water they take from it slows it, until it clings again or runs off the glass. Beads dry and
 // shrink away. Each drop is a lens: it shows the picture behind it small and upside down, a little brighter for the
 // light it gathers, with a thin edge, a little of the sky reflected round its rim and a soft glint, so it reads as
@@ -1900,7 +1902,8 @@ const GLASS_LABELS = ["ef-solar-label", "ef-home-name", "ef-home", "ef-extras", 
 
 // The water on the glass: drops as { x, y, r (units), age, life (s), seed, pin (units: too heavy to cling from here),
 // run (it is running), v (units/s), snag (s held back), dx, dy (the way it runs), tail (units), next (units to its
-// next trail bead), wob (a merger's wobble, 1 to 0), trail (one left by a runner) }.
+// next trail bead), wob (a merger's wobble, 1 to 0), trail (one left by a runner), dash (units/s: the speed it falls
+// at, 0 while it creeps), fall (units/s/s: how fast it gets up to it) }.
 class GlassWater {
   constructor(kind = "heavy", seed = 9) {
     this.rnd = seeded(seed);
@@ -1917,7 +1920,13 @@ class GlassWater {
 
   bead(x, y, r, age, life) {
     const rnd = this.rnd;
-    return { x, y, r, age, life, seed: rnd() * 100, pin: GLASS_PIN + 2.5 * rnd(), run: false, v: 0, snag: 0, dx: 0, dy: 1, tail: 0, next: 0, wob: 0, trail: false };
+    return { x, y, r, age, life, seed: rnd() * 100, pin: GLASS_PIN + 2.5 * rnd(), run: false, v: 0, snag: 0, dx: 0, dy: 1, tail: 0, next: 0, wob: 0, trail: false, dash: 0, fall: 0 };
+  }
+
+  // Whether a drop letting go falls like a drip (and if so, how fast) rather than creeping.
+  drip(d, odds) {
+    const rnd = this.rnd;
+    if (rnd() < odds) Object.assign(d, { dash: 380 + 470 * rnd(), fall: 900 + 700 * rnd() });
   }
 
   // Whether a drop this far round (x, y) would sit on a reading.
@@ -1963,8 +1972,10 @@ class GlassWater {
       drop.r = Math.sqrt(a + b);
       drop.wob = Math.min(1, drop.wob + 3 * b / (a + b));
       drop.life = Math.max(drop.life, o.life, drop.age + 15);
-      if (drop.run) drop.v += 30 * b / (a + b);  // a lurch forward
-      else if (o.run) Object.assign(drop, { run: true, v: o.v, dx: o.dx, dy: o.dy, tail: o.tail, next: o.next, pin: Math.min(drop.pin, o.pin) });
+      if (drop.run) {  // a lurch forward; a creeper that swallows a good deal may let go and fall
+        drop.v += 30 * b / (a + b);
+        if (!drop.dash && b > a * .35) this.drip(drop, .5);
+      } else if (o.run) Object.assign(drop, { run: true, v: o.v, dx: o.dx, dy: o.dy, tail: o.tail, next: o.next, pin: Math.min(drop.pin, o.pin), dash: o.dash, fall: o.fall });
       drop.trail = false;
       o.gone = true;
     }
@@ -1986,50 +1997,65 @@ class GlassWater {
       if (d.gone) continue;
       d.age += dt;
       d.wob = Math.max(0, d.wob - dt * 2.5);
-      if (!d.run && d.r >= d.pin) Object.assign(d, { run: true, v: 0, snag: 0, dx: 0, dy: 1, next: 3 + 6 * rnd() });
+      if (!d.run && d.r >= d.pin) {
+        Object.assign(d, { run: true, v: 0, snag: 0, dx: 0, dy: 1, next: 3 + 6 * rnd(), dash: 0 });
+        this.drip(d, .3 + .3 * Math.min(1, Math.max(0, (d.r - GLASS_PIN) / 5)));
+      }
       if (d.run) {
         moving = true;
-        // pulled down by its weight, held back by the glass: the heavier the faster, and caught now and then
-        const top = Math.min(200, 40 + 26 * (d.r - GLASS_STOP));
-        if (d.snag > 0) { d.snag -= dt; d.v += (top * .1 - d.v) * Math.min(1, dt * 12); }
-        else d.v += (top - d.v) * Math.min(1, dt * 1.8);
-        const dy = d.v * dt;
-        // it wanders side to side along the glass, and the wind leans it
-        const dx = dy * (.22 * Math.sin(d.seed + d.y / 53) + .1 * Math.sin(d.seed * 1.7 + d.y / 17) + this.push * .9);
-        d.x += dx;
-        d.y += dy;
-        const way = Math.hypot(dx, dy);
-        if (way > 1e-6) {
-          const k = Math.min(1, dt * 8);
-          d.dx += (dx / way - d.dx) * k;
-          d.dy += (dy / way - d.dy) * k;
-          const len = Math.hypot(d.dx, d.dy) || 1;
-          d.dx /= len;
-          d.dy /= len;
-        }
-        // a dry patch: the smaller it is, the likelier it snags
-        if (d.snag <= 0 && rnd() < dy / (90 + 24 * d.r)) d.snag = .06 + .28 * rnd();
-        // the trail: a fine bead left behind every so often, its water taken from the drop
-        d.next -= way;
-        if (d.next <= 0) {
-          const r = d.r * (.09 + .16 * rnd() ** 2), back = d.r * 1.05 + r + 1;
-          d.next = r * (4 + 7 * rnd());
-          const x = d.x - d.dx * back + (rnd() - .5) * d.r * .45, y = d.y - d.dy * back;
-          if (this.drops.length < GLASS_CAP && !this.covers(x, y, r + 4)) {
-            d.r = Math.sqrt(d.r * d.r - r * r);
-            const t = this.bead(x, y, r, 0, 10 + 22 * rnd());
-            t.trail = true;
-            this.drops.push(t);
+        // pulled down by its weight, held back by the glass. A creeper eases up to its pace, the heavier the faster; a
+        // drip gets up to speed at once, as if falling, until it has shed too much and drags back to a creep
+        const creep = Math.min(200, 40 + 26 * (d.r - GLASS_STOP));
+        if (d.dash && d.r < GLASS_STOP + 1.5) d.dash = 0;
+        if (d.snag > 0) { d.snag -= dt; d.v += (creep * .1 - d.v) * Math.min(1, dt * 12); }
+        else if (d.dash) d.v = Math.min(d.dash, d.v + d.fall * dt * Math.max(.05, 1 - (d.v / d.dash) ** 2));
+        else d.v += (creep - d.v) * Math.min(1, dt * (d.v > creep ? 5 : 1.8));
+        // fast, it goes in steps no longer than its own size, so it misses nothing in its way
+        const fast = Math.min(1, d.v / 400), go = d.v * dt, steps = Math.min(8, Math.ceil(go / Math.max(2, d.r * .6)) || 1);
+        for (let s = 0; s < steps; s++) {
+          const dy = go / steps;
+          // it wanders side to side along the glass (the faster, the straighter) and the wind leans it
+          const dx = dy * ((.22 * Math.sin(d.seed + d.y / 53) + .1 * Math.sin(d.seed * 1.7 + d.y / 17)) * (1 - .7 * fast) + this.push * .9 * (1 - .4 * fast));
+          d.x += dx;
+          d.y += dy;
+          const way = Math.hypot(dx, dy);
+          if (way > 1e-6) {
+            const k = Math.min(1, dt / steps * 8);
+            d.dx += (dx / way - d.dx) * k;
+            d.dy += (dy / way - d.dy) * k;
+            const len = Math.hypot(d.dx, d.dy) || 1;
+            d.dx /= len;
+            d.dy /= len;
           }
+          // a dry patch: the smaller it is, the likelier it snags; a drip is seldom caught, but may stop falling if it is
+          if (d.snag <= 0 && rnd() < dy / (d.dash ? 500 + 50 * d.r : 90 + 24 * d.r)) {
+            d.snag = d.dash ? .03 + .08 * rnd() : .06 + .28 * rnd();
+            if (d.dash && rnd() < .4) d.dash = 0;
+          }
+          // the trail: a fine bead left behind every so often, its water taken from the drop (finer and further apart
+          // behind a fast one, which leaves less of itself on the glass)
+          d.next -= way;
+          for (let k = 0; d.next <= 0 && k < 3; k++) {
+            const r = d.r * (.09 + .16 * rnd() ** 2) * (1 - .3 * fast), back = d.r * 1.05 + r + 1 - d.next;
+            d.next += r * (4 + 7 * rnd()) * (1 + .8 * fast);
+            const x = d.x - d.dx * back + (rnd() - .5) * d.r * .45 * (1 - .5 * fast), y = d.y - d.dy * back;
+            if (this.drops.length < GLASS_CAP && !this.covers(x, y, r + 4)) {
+              d.r = Math.sqrt(d.r * d.r - r * r);
+              const t = this.bead(x, y, r, 0, 10 + 22 * rnd());
+              t.trail = true;
+              this.drops.push(t);
+            }
+          }
+          if (d.next <= 0) d.next = 1;
+          this.gather(d);
         }
-        this.gather(d);
         if (d.r < GLASS_STOP) {  // too little left to run on: it clings again, and must grow a little more to go on
-          Object.assign(d, { run: false, v: 0, snag: 0, pin: d.r + 1.5 + 2 * rnd() });
+          Object.assign(d, { run: false, v: 0, snag: 0, dash: 0, pin: d.r + 1.5 + 2 * rnd() });
           d.life = Math.max(d.life, d.age + 15 + 20 * rnd());
         }
       } else if (gale) d.x += gale * 30 * dt;  // in a gale even the beads creep along the glass
-      // the tail draws out with speed and draws back in as the drop slows
-      const tail = d.run ? d.r * (.4 + Math.min(1.6, d.v / 80)) : 0;
+      // the tail draws out with speed (a falling drip's into a long streak) and draws back in as the drop slows
+      const tail = d.run ? d.r * (.4 + Math.min(1.6, d.v / 80) + Math.min(2.2, Math.max(0, d.v - 200) / 180)) : 0;
       d.tail += (tail - d.tail) * Math.min(1, dt * 6);
       if (d.tail < .05) d.tail = 0;
       if (d.age > d.life || d.y - d.r - d.tail > 1408 || d.x < -40 || d.x > 1210) d.gone = true;
@@ -2045,7 +2071,7 @@ class GlassWater {
     if (!out || out.length < n * 4 * GLASS_STRIDE) out = new Float32Array(Math.max(n, 64) * 8 * GLASS_STRIDE);
     this.drops.forEach((d, i) => {
       const dry = Math.max(0, Math.min(1, (d.life - d.age) / 4)), size = d.r * Math.min(1, d.age / .06) * (.5 + .5 * dry);
-      const wob = d.wob * .14 * Math.sin(d.age * 26), stretch = d.run ? Math.min(.15, d.v / 1500) : 0;
+      const wob = d.wob * .14 * Math.sin(d.age * 26), stretch = d.run ? Math.min(.24, d.v / 1500) : 0;
       const rx = size * (1 + wob - stretch * .6), ry = size * (1 - wob + stretch);
       for (let k = 0; k < 4; k++) {
         let o = (i * 4 + k) * GLASS_STRIDE;

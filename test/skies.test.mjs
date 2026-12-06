@@ -76,9 +76,10 @@ test("drops on the glass run together when they touch, and a runner takes only w
   assert.ok(runner.x === 300 && runner.y === 300 && runner.v > 80, "it keeps its line and lurches on");
 });
 
-test("a heavy drop runs down the glass, leaving a trail of fine beads, until it has shed too much to go on", () => {
+test("a heavy drop creeps down the glass, leaving a trail of fine beads, until it has shed too much to go on", () => {
   const water = new GlassWater("heavy", 3);
   water.due = -1e9;  // no new beads in this test
+  water.drip = () => {};  // a creeper, never a drip
   const heavy = water.bead(500, 100, 10.5, 1, 999), light = water.bead(900, 100, 4, 1, 999);
   water.drops = [heavy, light];
   let ran = 0, most = 0;
@@ -94,6 +95,29 @@ test("a heavy drop runs down the glass, leaving a trail of fine beads, until it 
   assert.ok(trail.length > 5, `a trail of ${trail.length} beads`);
   assert.ok(trail.every((d) => d.r < 3 && d.y < heavy.y && Math.abs(d.x - 500) < 200), "fine, behind it, along its way");
   if (heavy.y - heavy.r < 1408) assert.ok(!heavy.run && heavy.r < 6, "it clings again once it has shed enough");
+});
+
+test("some drops letting go fall like a drip: up to speed at once, then dragging back to a creep once shed", () => {
+  const water = new GlassWater("heavy", 3);
+  water.due = -1e9;
+  water.drip = (d) => Object.assign(d, { dash: 600, fall: 1200 });
+  const drop = water.bead(500, 40, 11, 1, 999);
+  water.drops = [drop];
+  let quick = 0, most = 0, streak = 0, dropped = null;
+  for (let i = 0; i < 1800 && (drop.run || i < 5) && !drop.gone; i++) {
+    water.step(1 / 60);
+    if (drop.run && !quick && drop.v > 300) quick = i / 60;
+    most = Math.max(most, drop.v);
+    streak = Math.max(streak, drop.tail / drop.r);
+    if (dropped === null && drop.run && !drop.dash) dropped = { r: drop.r, y: drop.y };
+  }
+  assert.ok(quick > 0 && quick < .5, `up to speed at once (300 units/s in ${quick.toFixed(2)} s)`);
+  assert.ok(most <= 600, `no faster than it falls (${most.toFixed(0)})`);
+  assert.ok(streak > 3, `a long streak behind it (${streak.toFixed(1)} times its size)`);
+  assert.ok(dropped && dropped.y > 400, `it fell a long way (${dropped?.y.toFixed(0)}) before it dragged`);
+  assert.ok(!drop.run && drop.r < 6, "and clings again once it has shed enough");
+  const trail = water.drops.filter((d) => d.trail);
+  assert.ok(trail.length > 10 && trail.every((d) => d.r < 2.5 && Math.abs(d.x - 500) < 150), `a fine, straight trail of ${trail.length} beads`);
 });
 
 test("the glass starts wet, keeps off the readings, holds no more than it can, and is the same on every load", () => {
