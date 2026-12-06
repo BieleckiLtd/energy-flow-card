@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { cloudNoise, dropAt, raindrops, RAIN_STRIDE, SKYLINE } from "../src/skies.js";
+import { dropAt, raindrops, RAIN_STRIDE, SKYLINE } from "../src/skies.js";
 
 // one drop's attributes back out of the vertex array (the first of its four vertices)
 const drops = (...args) => {
@@ -35,7 +35,7 @@ test("the svg's splashes come along, every other one on Medium, each repeating w
   assert.equal(drops("rain", .6, 5, splashes).filter((d) => d[7] < 0).length, 2);
 });
 
-test("the clouds' skyline is the roofs' top edge in the picture", () => {
+test("the sky's skyline (the glare's edge) is the roofs' top edge in the picture", () => {
   const svg = readFileSync(new URL("../src/energy-flow.svg", import.meta.url), "utf8");
   const points = (fill) => {
     const d = svg.match(new RegExp(`<path d="M([^"]+?)Z?" fill="url\\(#${fill}\\)"/>`))[1];
@@ -46,20 +46,4 @@ test("the clouds' skyline is the roofs' top edge in the picture", () => {
   const has = (shape, [x, y]) => shape.some(([a, b]) => Math.abs(a - x) < .01 && Math.abs(b - y) < .01);
   assert.ok(has(back, SKYLINE[0]) && has(back, SKYLINE[1]) && has(back, SKYLINE[2]), "the back roof's top and right edges");
   assert.ok(has(front, SKYLINE[3]) && has(front, SKYLINE[4]), "the front roof's right edge");
-});
-
-test("the clouds' noise tiles seamlessly and is the same on every load", () => {
-  const size = 64, data = cloudNoise(size, 11);
-  const at = (x, y, ch) => data[(((y + size) % size) * size + ((x + size) % size)) * 4 + ch];
-  for (let ch = 0; ch < 4; ch++) {
-    let inside = 0, across = 0;
-    for (let i = 0; i < size; i++) {
-      for (let j = 1; j < size; j++) inside = Math.max(inside, Math.abs(at(j, i, ch) - at(j - 1, i, ch)), Math.abs(at(i, j, ch) - at(i, j - 1, ch)));
-      across = Math.max(across, Math.abs(at(0, i, ch) - at(-1, i, ch)), Math.abs(at(i, 0, ch) - at(i, -1, ch)));
-    }
-    assert.ok(across <= inside + 2, `channel ${ch}: a step of ${across} where it wraps, ${inside} elsewhere`);
-    const values = Array.from({ length: size * size }, (_, i) => data[i * 4 + ch]);
-    assert.ok(Math.max(...values) - Math.min(...values) > 120, "the noise spreads");
-  }
-  assert.deepEqual(cloudNoise(size, 11), data);
 });
