@@ -604,7 +604,7 @@ varying vec2 v_p, v_c, v_dir;
 varying vec4 v_d, v_s1, v_s2;
 varying float v_px;
 uniform sampler2D u_pic;
-uniform vec4 u_look;  // glint, edge, fade, how far round it a drop sees (units)
+uniform vec4 u_look;  // glint, edge, fade, how many times smaller a drop shows the picture round it (in its middle)
 uniform vec3 u_sky;  // the light its rim reflects
 const vec2 PIC = vec2(1170., 1408.);
 // The drop's outline as a distance (units, below 0 inside), how wide the water is there (units) and how far down
@@ -636,18 +636,23 @@ void main() {
   float top = clamp(-s.x / max(s.y, .001), 0., 1.);  // 0 at the edge, 1 on top
   vec3 n = vec3(g * (1. - top) * .9 * (1. - .5 * s.z), 0.);
   n.z = sqrt(1. - dot(n.xy, n.xy));
-  // through it, the picture round it: small and upside down, a little brighter for the light the lens gathers
-  vec3 c = texture2D(u_pic, v_c + (v_p - n.xy * u_look.w) / PIC, -1.).rgb * (1.05 + .1 * top);
+  // through it, the picture round it: a wide view, small, sharp and upside down, whatever the drop's size (a tiny
+  // wide-angle lens, squeezing more in towards its rim), a little brighter for the light the lens gathers
+  float rho = 1. - top, look = s.y * (1. + u_look.w) / .9 * (1. + .8 * rho * rho);
+  vec3 c = texture2D(u_pic, v_c + (v_p - n.xy * look) / PIC, -1.).rgb * (1.05 + .1 * top);
   // round the rim, a little of the sky behind the onlooker, most along the top
   float rim = pow(1. - n.z, 3.);
   c = mix(c, u_sky, clamp(rim * (.45 - .3 * g.y), 0., 1.));
   // a thin darker edge, a little heavier at the bottom where the water meets the glass
   float edge = 1. - clamp(-s.x / max(v_px * 1.2, s.y * .14), 0., 1.);
   c *= 1. - u_look.y * edge * (.7 + .3 * max(0., g.y));
-  // light through it gathers low inside it; a soft glint up top, the light being above and to the left
+  // light through it gathers low inside it; up top a small, sharp glint (the surface is smooth water), the light
+  // being above and to the left, with a faint sheen round it; on a drop a few pixels across it softens, so it never
+  // sparkles
   c += .12 * u_look.x * u_sky * smoothstep(.08, .4, top) * (1. - smoothstep(.4, .75, top)) * max(0., g.y);
-  vec3 hv = normalize(vec3(-.35, -.75, .55) + vec3(0., 0., 1.));
-  c += vec3(u_look.x * pow(max(dot(n, hv), 0.), 26.));
+  vec3 hv = normalize(normalize(vec3(-.35, -.75, .55)) + vec3(0., 0., 1.));
+  float spec = max(dot(n, hv), 0.), soft = clamp(v_px / max(s.y, .001) * .04, .0015, .02);
+  c += vec3(u_look.x * (1.7 * smoothstep(.993 - soft, .993 + soft, spec) + .18 * pow(spec, 40.)));
   gl_FragColor = vec4(c * a, a);
 }`;
 // The drops' canvas over the picture, its rain and pulses (under the frost on the glass).
@@ -769,7 +774,7 @@ export class GlassDrops extends GpuLayer {
     gl.uniform1f(u.u_unit, 1170 / this.width);
     // on the light picture's pale sky a bright rim would read as a milky blob: there a smaller glint, and the rim
     // reflects a sky only a little lighter than the one behind
-    gl.uniform4f(u.u_look, this.light ? .3 : .42, this.light ? .22 : .28, this.fade, 26);
+    gl.uniform4f(u.u_look, this.light ? .3 : .42, this.light ? .22 : .28, this.fade, 9);
     if (this.light) gl.uniform3f(u.u_sky, .86, .9, .95);
     else gl.uniform3f(u.u_sky, .36, .41, .5);
     gl.uniform4fv(u.u_labels, this.labels);
