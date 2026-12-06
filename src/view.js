@@ -1,6 +1,7 @@
 export { dashPattern } from "./pulse-painter.js";
 import { compileProgram, PULSE_BOX, PULSE_SPEED, PulsePainter } from "./pulse-painter.js";
 import { GlassFrost, WinterSnow } from "./winter.js";
+import { CloudSky, RainFall } from "./skies.js";
 // The picture of the house and what it does: readings in, moving pulses, labels, sky and weather out.
 // One view per card. It owns the inlined SVG and updates it in place, so its animations run on between updates.
 
@@ -191,7 +192,7 @@ const SHIMMER_FADE = 600;  // ms to cross-fade a new snapshot in
 // A snapshot of the picture costs time (a hitch in every animation) and memory (a whole copy of the picture, which
 // the browser keeps until it next collects garbage: issue #3). None is taken on a timer: only when what it shows
 // has changed.
-const TRANSIENT = new Set(["ef-paused", "ef-baked", "ef-still", "ef-restart", "ef-garage-moving", "ef-relabel", "ef-swap", "ef-gl-snow"]);
+const TRANSIENT = new Set(["ef-paused", "ef-baked", "ef-still", "ef-restart", "ef-garage-moving", "ef-relabel", "ef-swap", "ef-gl-snow", "ef-gl-clouds", "ef-gl-rain"]);
 const lookKey = (svg) => [...svg.classList].filter((c) => !TRANSIENT.has(c)).join(" ")
   + "|" + svg.getAttribute("data-weather") + "|" + svg.getAttribute("data-time");
 // Classes that change only what is drawn live over the shimmer canvas (the garage and its shutter, the lights, the
@@ -438,7 +439,8 @@ function positioned(el) {
   if (!/^(relative|absolute|fixed|sticky)$/.test(getComputedStyle(el).position)) el.style.position = "relative";
 }
 
-function fitCanvas(canvas, svg, cap = Infinity, maxWidth = 2048) {
+// part: the share of the picture's height from the top that the canvas covers.
+function fitCanvas(canvas, svg, cap = Infinity, maxWidth = 2048, part = 1) {
   const parent = canvas.offsetParent;
   if (!parent) return null;
   const box = svg.getBoundingClientRect(), host = parent.getBoundingClientRect();
@@ -447,6 +449,7 @@ function fitCanvas(canvas, svg, cap = Infinity, maxWidth = 2048) {
   let left = box.left - host.left - parent.clientLeft, top = box.top - host.top - parent.clientTop;
   if (width / height > 1170 / 1408) { left += (width - height * 1170 / 1408) / 2; width = height * 1170 / 1408; }
   else { top += (height - width * 1408 / 1170) / 2; height = width * 1408 / 1170; }
+  height *= part;
   // In percentages of the host, so the canvas keeps to the picture through a resize before this runs again: turning
   // an iPhone holds back the resize callbacks for the length of the turn, and pixels left the pulses behind.
   const pw = parent.clientWidth || host.width, ph = parent.clientHeight || host.height;
@@ -1051,6 +1054,8 @@ export class EnergyFlowView {
     this.shimmer?.sync();
     this.pulses?.sync();
     this.snow?.sync();
+    this.clouds?.sync();
+    this.rain?.sync();
   }
 
   resume() {
@@ -1081,6 +1086,8 @@ export class EnergyFlowView {
     this.shimmer?.destroy();
     this.pulses?.destroy();
     this.snow?.destroy();
+    this.clouds?.destroy();
+    this.rain?.destroy();
     this.glass?.destroy();
   }
 
@@ -1174,7 +1181,11 @@ export class EnergyFlowView {
     this.pulses = null;
     this.snow?.destroy();
     this.snow = null;
-    this.svg.classList.remove("ef-gl-snow");
+    this.clouds?.destroy();
+    this.clouds = null;
+    this.rain?.destroy();
+    this.rain = null;
+    this.svg.classList.remove("ef-gl-snow", "ef-gl-clouds", "ef-gl-rain");
     this.glass?.destroy();
     this.glass = null;
   }
@@ -1894,6 +1905,7 @@ export class EnergyFlowView {
       this.shimmer?.hide();
     }
     this.winter();
+    this.skies();
   }
 
   // Snow on the GPU on Medium and High (Low keeps the svg's still flakes), and frost on the glass at every level: it
@@ -1930,10 +1942,42 @@ export class EnergyFlowView {
     this.svg.classList.remove("ef-gl-snow");
   }
 
-  // A layer over the picture lined up with its drawing area (see fitCanvas).
-  fit(el, cap, maxWidth) { return fitCanvas(el, this.svg, cap, maxWidth); }
+  // Clouds and rain on the GPU (see skies.js): the clouds at every level (held still on Low, as the svg's are), the
+  // rain on Medium and High (Low keeps the svg's still streaks).
+  skies() {
+    if (!this.svg.isConnected) return;
+    const weather = this.svg.getAttribute("data-weather"), gl = typeof WebGLRenderingContext === "function";
+    const cloudy = weather !== "clear";
+    if (cloudy && !this.clouds && !this.cloudsFailed && gl) {
+      const clouds = new CloudSky(this);
+      if (clouds.failed) this.cloudsFailed = true;
+      else this.clouds = clouds;
+    }
+    this.clouds?.show(cloudy, this.level, this.lastSkyWeather);
+    // the svg's own clouds go (and their drift with them) while the canvas draws the sky's
+    this.svg.classList.toggle("ef-gl-clouds", !!this.clouds && cloudy);
+    const raining = this.level !== "low" && ["drizzle", "rain", "heavy", "storm"].includes(weather);
+    if (this.level === "low" && this.rain) this.rainGone();
+    if (raining && !this.rain && !this.rainFailed && gl) {
+      const rain = new RainFall(this);
+      if (rain.failed) this.rainFailed = true;
+      else this.rain = rain;
+    }
+    this.rain?.show(raining, this.level, weather);
+    this.svg.classList.toggle("ef-gl-rain", !!this.rain && raining);
+  }
 
-  // Layers over the picture, in order: the pulses' canvas, the snow (depth 1), the frost on the glass (depth 2).
+  // A GPU layer has faded away: its context goes with it. Or the GPU took it back: the svg's own weather, for good.
+  cloudsGone() { this.clouds?.destroy(); this.clouds = null; this.svg.classList.remove("ef-gl-clouds"); }
+  cloudsLost() { this.clouds = null; this.cloudsFailed = true; this.svg.classList.remove("ef-gl-clouds"); }
+  rainGone() { this.rain?.destroy(); this.rain = null; this.svg.classList.remove("ef-gl-rain"); }
+  rainLost() { this.rain = null; this.rainFailed = true; this.svg.classList.remove("ef-gl-rain"); }
+
+  // A layer over the picture lined up with its drawing area (see fitCanvas).
+  fit(el, cap, maxWidth, part) { return fitCanvas(el, this.svg, cap, maxWidth, part); }
+
+  // Layers over the picture, in order: the pulses' canvas, the clouds (depth .5), the snow and rain (depth 1), the
+  // frost on the glass (depth 2).
   overlay(el, depth) {
     positioned(this.svg.parentNode);
     positioned(this.svg);
@@ -1950,6 +1994,8 @@ export class EnergyFlowView {
     this.shimmer?.sync();
     this.pulses?.sync();
     this.snow?.sync();
+    this.clouds?.sync();
+    this.rain?.sync();
     this.watchFrames();
     this.alignBeats();
     if (wasPaused && !this.paused) this.onVisible?.();

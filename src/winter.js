@@ -10,7 +10,7 @@
 // Frost on the glass. When it freezes, rime creeps in from the corners of the picture, as on a cold window, and
 // reaches further the colder it gets. It is drawn once (per size, reach and theme) onto four small canvases at the
 // corners, which the browser then keeps as still layers: nothing about them is drawn again while the picture moves.
-import { compileProgram } from "./pulse-painter.js";
+import { GpuLayer } from "./gpu-layer.js";
 
 const TAU = Math.PI * 2;
 export const SNOW_PERIOD = 3600;  // s: every flake's path repeats in this time
@@ -153,39 +153,15 @@ void main() {
 }`;
 
 // The snow's canvas over the picture (and its pulses).
-export class WinterSnow {
+export class WinterSnow extends GpuLayer {
   constructor(view) {
-    this.view = view;
-    this.svg = view.svg;
-    this.raf = this.wait = 0;
-    this.fade = 0;
-    this.target = 0;
-    this.fadeAt = 0;
+    super(view, SNOW_FADE);
     this.share = 0;
-    const canvas = this.canvas = document.createElement("canvas");
-    canvas.setAttribute("aria-hidden", "true");
-    canvas.style.cssText = "position:absolute;pointer-events:none;visibility:hidden";
-    const gl = this.gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false });
-    if (!gl || !this.build()) { this.failed = true; gl?.getExtension("WEBGL_lose_context")?.loseContext(); return; }
-    canvas.addEventListener("webglcontextlost", (e) => {
-      e.preventDefault();
-      if (this.dead) return;  // let go of on purpose (see destroy)
-      this.destroy();
-      view.snowLost();
-    });
-    this.frame = (now) => {
-      this.raf = 0;
-      const start = performance.now();
-      this.draw(now);
-      if (this.running()) this.next(start);
-    };
-    this.resizer = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.place()) : null;
   }
 
-  build() {
-    const gl = this.gl, program = compileProgram(gl, SNOW_VERTEX, SNOW_FRAGMENT);
+  build(gl) {
+    const program = this.program(SNOW_VERTEX, SNOW_FRAGMENT, ["u_t", "u_wind", "u_unit", "u_ink", "u_rim", "u_alpha"]);
     if (!program) return false;
-    gl.useProgram(program);
     this.buffer = gl.createBuffer();
     this.elements = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
@@ -195,10 +171,6 @@ export class WinterSnow {
       gl.enableVertexAttribArray(at);
       gl.vertexAttribPointer(at, 4, gl.FLOAT, false, SNOW_STRIDE * 4, i * 16);
     });
-    this.u = Object.fromEntries(["u_t", "u_wind", "u_unit", "u_ink", "u_rim", "u_alpha"].map((n) => [n, gl.getUniformLocation(program, n)]));
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    gl.clearColor(0, 0, 0, 0);
     return true;
   }
 
@@ -213,87 +185,23 @@ export class WinterSnow {
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
       this.count = count;
       this.share = share;
+      this.drawn = null;
     }
-    const relevel = this.level !== undefined && level !== this.level;
-    this.level = level;
-    if (relevel) this.place();  // a new density cap
     // read here, after each reading, not on every frame
     this.dark = parseFloat(this.svg.style.getPropertyValue("--ef-darkness")) || 0;
     this.light = this.svg.classList.contains("ef-light");
-    const target = on ? 1 : 0;
-    if (target !== this.target) {
-      this.target = target;
-      this.fadeFrom = this.fade;
-      // still (off screen, or Reduce Motion), it comes or goes at once
-      this.fadeAt = this.view.pulsesRun() ? performance.now() : 0;
-      if (!this.fadeAt) this.fade = target;
-    }
-    if (on && !this.canvas.isConnected) {
-      this.view.overlay(this.canvas, 1);
-      this.resizer?.observe(this.svg);
-      this.width = 0;
-      this.place();
-    }
-    this.sync();
+    super.show(on, level);
   }
 
-  place() {
-    if (this.failed || !this.canvas.isConnected) return;
-    // Soft flakes need no more than twice the CSS pixels, and Medium less.
-    const size = this.view.fit(this.canvas, Math.min(this.view.densityCap, 2), this.level === "high" ? 2048 : 1280);
-    if (!size || !size.w || !size.h || (size.w === this.canvas.width && size.h === this.canvas.height && this.width)) return;
-    this.canvas.width = this.width = size.w;
-    this.canvas.height = size.h;
-    this.gl.viewport(0, 0, size.w, size.h);
-    this.draw(performance.now());
-  }
+  attach() { this.view.overlay(this.canvas, 1); }
+  // Soft flakes need no more than twice the CSS pixels, and Medium less.
+  fit() { return this.view.fit(this.canvas, Math.min(this.view.densityCap, 2), this.level === "high" ? 2048 : 1280); }
+  look() { return `${this.share}|${this.dark}|${this.light}`; }
+  lost() { this.view.snowLost(); }
+  gone() { this.view.snowGone(); }
 
-  running() {
-    return !this.failed && this.view.pulsesRun() && (this.target > 0 || this.fade > 0);
-  }
-
-  // At once on High, else at the pulses' rate (a timer, so the page is not woken every screen refresh).
-  next(drawnAt) {
-    if (this.raf || this.wait) return;
-    if (this.level === "high") { this.raf = requestAnimationFrame(this.frame); return; }
-    const spent = drawnAt ? Math.max(0, performance.now() - drawnAt) : 0;
-    this.wait = setTimeout(() => { this.wait = 0; this.raf = requestAnimationFrame(this.frame); }, Math.max(0, 1000 / 30 - spent - 10));
-  }
-
-  stopFrames() {
-    cancelAnimationFrame(this.raf);
-    clearTimeout(this.wait);
-    this.raf = this.wait = 0;
-  }
-
-  sync() {
-    if (this.failed) return;
-    if (this.running()) this.next();
-    else {
-      this.stopFrames();
-      if (this.fadeAt) { this.fade = this.target; this.fadeAt = 0; }
-      this.draw(performance.now());
-    }
-  }
-
-  draw(now) {
-    if (this.failed || !this.width) return;
-    if (this.fadeAt) {
-      const k = Math.min(1, (now - this.fadeAt) / SNOW_FADE);
-      this.fade = this.fadeFrom + (this.target - this.fadeFrom) * k * k * (3 - 2 * k);
-      if (k >= 1) this.fadeAt = 0;
-    }
+  paint(now) {
     const gl = this.gl, u = this.u;
-    gl.clear(gl.COLOR_BUFFER_BIT);
-    const shown = this.fade > 0;
-    if (shown !== this.shown) {
-      this.shown = shown;
-      this.canvas.style.visibility = shown ? "inherit" : "hidden";  // inherit: hidden with its host
-    }
-    if (!shown) {
-      if (!this.target) this.view.snowGone();
-      return;
-    }
     const t = (now / 1000 % SNOW_PERIOD) / SNOW_PERIOD;
     gl.uniform1f(u.u_t, t);
     gl.uniform1f(u.u_wind, gust(t));
@@ -303,16 +211,6 @@ export class WinterSnow {
     if (this.light) gl.uniform3f(u.u_rim, .55, .6, .66); else gl.uniform3f(u.u_rim, .86, .9, .96);
     gl.uniform1f(u.u_alpha, this.fade * (1 - .3 * this.dark));
     gl.drawElements(gl.TRIANGLES, this.count * 6, gl.UNSIGNED_SHORT, 0);
-  }
-
-  destroy() {
-    if (this.dead) return;
-    this.dead = true;
-    this.stopFrames();
-    this.failed = true;
-    this.resizer?.disconnect();
-    this.gl?.getExtension("WEBGL_lose_context")?.loseContext();
-    this.canvas.remove();
   }
 }
 

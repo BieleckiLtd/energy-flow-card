@@ -32,7 +32,9 @@ const PULSE_WORKER = ${JSON.stringify(worker)};
 ${painter}
 ${src("sky.js")}
 ${src("solar.js")}
+${src("gpu-layer.js")}
 ${src("winter.js")}
+${src("skies.js")}
 ${src("view.js")}
 ${src("popup.js")}
 ${src("card.js")}

@@ -151,14 +151,16 @@
 .ef[data-weather=clear] #ef-stars{opacity:var(--ef-starlight,0)}
 .ef[data-weather=rain] #ef-rain,.ef[data-weather=drizzle] #ef-rain,.ef[data-weather=heavy] #ef-rain,.ef[data-weather=heavy] #ef-heavy,.ef[data-weather=storm] #ef-rain,.ef[data-weather=storm] #ef-heavy,.ef[data-weather=storm] #ef-flash{display:inline}
 .ef[data-weather=snow]:not(.ef-gl-snow) #ef-snow{display:inline}
+/* On the GPU instead where it can (.ef-gl-clouds, .ef-gl-rain: see skies.js). */
+.ef-gl-clouds #ef-clouds,.ef-gl-rain #ef-rain .ef-streaks,.ef-gl-rain #ef-ripples{display:none}
 /* Weather and seasonal animations run only while their layer is actually shown: in Chromium/Edge, descendants of a
    display:none SVG <g> still tick CSS animations every frame unless the animation itself is scoped. */
-.ef:not(.ef-low):is([data-weather=cloudy],[data-weather=drizzle],[data-weather=heavy],[data-weather=fog],[data-weather=rain],[data-weather=snow],[data-weather=storm]) #ef-drift{animation:ef-drift 150s linear infinite}
+.ef:not(.ef-low):not(.ef-gl-clouds):is([data-weather=cloudy],[data-weather=drizzle],[data-weather=heavy],[data-weather=fog],[data-weather=rain],[data-weather=snow],[data-weather=storm]) #ef-drift{animation:ef-drift 150s linear infinite}
 .ef:not(.ef-low)[data-weather=fog] #ef-fog ellipse{animation:ef-sway 46s ease-in-out infinite alternate}
 .ef:not(.ef-low)[data-weather=fog] #ef-fog ellipse+ellipse{animation-duration:61s;animation-direction:alternate-reverse}
-.ef:is([data-weather=rain],[data-weather=drizzle],[data-weather=heavy],[data-weather=storm]) #ef-rain>.ef-streaks:not(#ef-heavy) path{animation:ef-fall 1.2s linear infinite}
-.ef:is([data-weather=heavy],[data-weather=storm]) #ef-heavy path{animation:ef-fall 1.2s linear infinite}
-.ef:not(.ef-low):is([data-weather=rain],[data-weather=drizzle],[data-weather=heavy],[data-weather=storm]) #ef-ripples ellipse{transform-box:fill-box;transform-origin:center;vector-effect:non-scaling-stroke;animation:ef-ripple 2s ease-out infinite}
+.ef:not(.ef-gl-rain):is([data-weather=rain],[data-weather=drizzle],[data-weather=heavy],[data-weather=storm]) #ef-rain>.ef-streaks:not(#ef-heavy) path{animation:ef-fall 1.2s linear infinite}
+.ef:not(.ef-gl-rain):is([data-weather=heavy],[data-weather=storm]) #ef-heavy path{animation:ef-fall 1.2s linear infinite}
+.ef:not(.ef-low):not(.ef-gl-rain):is([data-weather=rain],[data-weather=drizzle],[data-weather=heavy],[data-weather=storm]) #ef-ripples ellipse{transform-box:fill-box;transform-origin:center;vector-effect:non-scaling-stroke;animation:ef-ripple 2s ease-out infinite}
 /* On Medium and High the snow is drawn on the GPU instead (.ef-gl-snow, see winter.js). */
 .ef[data-weather=snow]:not(.ef-gl-snow) #ef-snow circle{animation:ef-snow-a 10s linear infinite}
 .ef[data-weather=snow]:not(.ef-gl-snow) #ef-snow .ef-sb{animation-name:ef-snow-b}

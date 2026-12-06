@@ -93,7 +93,7 @@ Tap a label to open its details popup (or Home Assistant's entity dialog when `p
 
 ## Older devices
 
-The pulses, the snow and the heat shimmer are drawn on the GPU, and the picture is detailed. On an old tablet or phone, set
+The pulses, the clouds, the rain, the snow and the heat shimmer are drawn on the GPU, and the picture is detailed. On an old tablet or phone, set
 `effects: low` (or `medium`): the card then draws at a lower resolution and leaves the shimmer out, which takes much
 less memory, and draws the pulses 20 (or 30) times a second instead of at the screen's rate; on `low` the clouds stand
 still. That spares the battery too. `auto` only steps down by itself once it has seen the animation run choppy for a while. If a dashboard
@@ -117,8 +117,12 @@ frost grows over the roofs, panels, wall feet, ground and window corners, fully 
 the corners of the picture, as on a cold window, further the colder it gets (on `low`, only from the corners).
 It comes from the weather entity, or from a `temperature` sensor if you set one (°F works too).
 
-Snow falls on the GPU on `high` and `medium`: far, middle and near flakes, some of them crystals that turn as they
-fall, swaying and leaning in the gusts. On `low` the flakes hold still.
+Clouds are a deck overhead seen in perspective: big billows at the top that shrink towards the horizon, in two
+layers drifting at different speeds and slowly changing shape, pale on top and darker underneath, darkest in rain,
+thinning out round the labels so they stay readable. On `low` they hold still. Rain falls in fine streaks at three
+depths, leaning with the wind, harder in a storm, and splashes on the panels; snow falls as far, middle and near
+flakes, some of them crystals that turn as they fall, swaying and leaning in the gusts. On `low` the rain and the
+flakes hold still.
 
 ## Develop
 
