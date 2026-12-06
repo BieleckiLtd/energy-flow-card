@@ -1,0 +1,519 @@
+// Winter, drawn on the GPU and on small canvases instead of in the svg. Medium and High only: Low keeps the svg's
+// own flakes, held still, and no frost on the glass.
+//
+// Snow. The svg's flakes are circles moved by CSS, and every frame of them made the browser paint the picture again
+// under each flake. Here a flake is a quad whose whole path (fall, sway, gusts, spin and a glint now and then) the
+// vertex shader works out from the clock, so a frame is one draw call and no script per flake. Flakes come at three
+// depths: many small far ones, the middle ones (some of them six-armed crystals that turn as they fall) and a few
+// large ones close to the eye, out of focus. Every path repeats exactly over SNOW_PERIOD, so the clock wraps unseen.
+//
+// Frost on the glass. When it freezes, rime creeps in from the corners of the picture, as on a cold window, and
+// reaches further the colder it gets. It is drawn once (per size, reach and theme) onto four small canvases at the
+// corners, which the browser then keeps as still layers: nothing about them is drawn again while the picture moves.
+import { compileProgram } from "./pulse-painter.js";
+
+const TAU = Math.PI * 2;
+export const SNOW_PERIOD = 3600;  // s: every flake's path repeats in this time
+const SNOW_FADE = 1400;  // ms for the snow to come or go
+const SNOW_MARGIN = 64;  // picture units round the picture where flakes leave and come back
+export const SNOW_SPAN = [1170 + 2 * SNOW_MARGIN, 1408 + 2 * SNOW_MARGIN];
+// Gusts: the whole fall leans one way and then the other, the near flakes most (parallax). Whole cycles per period.
+const GUSTS = [[56, 25, 0], [22, 97, 1.3]];  // [units, cycles, phase]
+
+// A small seeded generator, so the snow and the frost look the same on every device and every load.
+export function seeded(seed) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// count at High; half the quad's width, alpha, fall (units/s), sway (units, Hz), softness (1 out of focus), parallax,
+// the share that are crystals and the share that glint now and then
+const SNOW_LAYERS = [
+  { count: 140, size: [2.2, 3.4], alpha: [.35, .6], fall: [42, 68], sway: [3, 9], hz: [.12, .3], soft: .35, parallax: .45, crystal: 0, glint: .05 },
+  { count: 80, size: [4, 6.2], alpha: [.6, .9], fall: [72, 115], sway: [8, 22], hz: [.08, .22], soft: .2, parallax: .75, crystal: .2, glint: .12 },
+  { count: 10, size: [16, 28], alpha: [.09, .16], fall: [135, 190], sway: [18, 40], hz: [.05, .14], soft: 1, parallax: 1.25, crystal: 0, glint: 0 },
+];
+export const SNOW_STRIDE = 16;  // floats per vertex
+
+// The flakes as vertices (four per flake, far ones first so the near ones blend over them) and the quads' indices.
+// share: the part of each layer drawn (Medium draws fewer).
+export function snowflakes(share = 1, seed = 7) {
+  const rnd = seeded(seed), pick = ([a, b]) => a + (b - a) * rnd();
+  const cycles = (perSecond) => Math.round(perSecond * SNOW_PERIOD);
+  const flakes = [];
+  for (const layer of SNOW_LAYERS) {
+    const n = Math.max(1, Math.round(layer.count * share));
+    for (let i = 0; i < n; i++) {
+      const crystal = rnd() < layer.crystal;
+      const speed = pick(layer.fall) * (crystal ? .8 : 1);  // a crystal is light for its size
+      const slant = .07 + (rnd() - .5) * .06;  // across for each unit down
+      const fall = Math.max(1, cycles(speed / SNOW_SPAN[1]));
+      const spin = crystal ? (rnd() < .5 ? -1 : 1) * Math.max(1, cycles(.03 + .09 * rnd())) : 0;
+      const glint = rnd() < layer.glint ? Math.max(1, cycles(.05 + .07 * rnd())) : 0;
+      flakes.push([
+        rnd(), rnd(), crystal ? 9 + 4 * rnd() : pick(layer.size), crystal ? .75 + .2 * rnd() : pick(layer.alpha),
+        fall, Math.max(1, cycles(pick(layer.hz))), pick(layer.sway), rnd() * TAU,
+        crystal ? 0 : layer.soft, crystal ? 1 : 0, spin, layer.parallax,
+        cycles(slant * speed / SNOW_SPAN[0]), glint,
+      ]);
+    }
+  }
+  const vertices = new Float32Array(flakes.length * 4 * SNOW_STRIDE), indices = new Uint16Array(flakes.length * 6);
+  flakes.forEach((f, i) => {
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([cx, cy], k) => {
+      const o = (i * 4 + k) * SNOW_STRIDE;
+      vertices.set(f.slice(0, 12), o);
+      vertices.set([cx, cy, f[12], f[13]], o + 12);
+    });
+    indices.set([0, 1, 2, 1, 3, 2].map((k) => i * 4 + k), i * 6);
+  });
+  return { vertices, indices, count: flakes.length };
+}
+
+// Where a flake is at a time t (0 to 1 through the period): the vertex shader's sums, for the tests.
+export function flakeAt(f, t, wind = 0) {
+  const fract = (v) => v - Math.floor(v);
+  const sway = f[6] * Math.sin(TAU * f[5] * t + f[7]);
+  return [fract(f[0] + f[12] * t + (sway + wind * f[11]) / SNOW_SPAN[0]) * SNOW_SPAN[0] - SNOW_MARGIN,
+    fract(f[1] + f[4] * t) * SNOW_SPAN[1] - SNOW_MARGIN];
+}
+
+export function gust(t) {
+  return GUSTS.reduce((sum, [units, n, phase]) => sum + units * Math.sin(TAU * n * t + phase), 0);
+}
+
+const SNOW_VERTEX = `
+attribute vec4 a_a;  // where it starts (0 to 1 across and down), half its quad's width, alpha
+attribute vec4 a_b;  // falls and sways (whole cycles in the period), sway (units), phase
+attribute vec4 a_c;  // softness, crystal, turns in the period, parallax
+attribute vec4 a_d;  // the quad's corner, drift across (whole cycles), glints (whole cycles)
+uniform float u_t, u_wind, u_unit;  // through the period (0 to 1), the gust's shift now, picture units per pixel
+varying vec2 v_uv;
+varying vec4 v_f;  // softness, crystal, alpha, angle
+varying vec2 v_g;  // a pixel in the quad's units, glint
+const float TAU = 6.2831853;
+const vec2 SPAN = vec2(${SNOW_SPAN[0]}., ${SNOW_SPAN[1]}.);
+void main() {
+  float y = fract(a_a.y + a_b.x * u_t) * SPAN.y - ${SNOW_MARGIN}.;
+  float sway = a_b.z * sin(TAU * a_b.y * u_t + a_b.w);
+  float x = fract(a_a.x + a_d.z * u_t + (sway + u_wind * a_c.w) / SPAN.x) * SPAN.x - ${SNOW_MARGIN}.;
+  // never less than two pixels across: a smaller flake is drawn bigger and fainter instead of flickering
+  float size = max(a_a.z, 2. * u_unit);
+  float alpha = a_a.w * a_a.z * a_a.z / (size * size);
+  float glint = a_d.w > 0. ? pow(max(0., sin(TAU * a_d.w * u_t + a_b.w * 3.)), 40.) : 0.;
+  float reach = 1. + glint * 2.;  // the quad grows to hold the glint's rays
+  v_uv = a_d.xy * reach;
+  v_f = vec4(a_c.x, a_c.y, alpha, TAU * a_c.z * u_t + a_b.w);
+  v_g = vec2(u_unit / size, glint);
+  vec2 p = vec2(x, y) + a_d.xy * size * reach;
+  gl_Position = vec4(p.x / 585. - 1., 1. - p.y / 704., 0., 1.);
+}`;
+const SNOW_FRAGMENT = `
+precision mediump float;
+varying vec2 v_uv;
+varying vec4 v_f;
+varying vec2 v_g;
+uniform vec3 u_ink, u_rim;
+uniform float u_alpha;
+float line(float d, float w, float e) { return 1. - smoothstep(w - e, w + e, d); }
+void main() {
+  float r = length(v_uv), e = max(v_g.x, .02), a, rim = 0.;
+  if (v_f.y > .5) {
+    // six arms, each with a pair of barbs, turning slowly
+    float th = atan(v_uv.y, v_uv.x) + v_f.w;
+    float seg = mod(th + .5236, 1.0472) - .5236;
+    vec2 q = r * vec2(cos(seg), abs(sin(seg)));
+    float w = .055;
+    float arm = line(q.y, w, e) * (1. - smoothstep(.8, .95, q.x));
+    vec2 b = q - vec2(.45, 0.), dir = vec2(.5, .866);
+    float barb = line(length(b - dir * clamp(dot(b, dir), 0., .3)), w * .8, e);
+    float core = line(r, .13, e);
+    a = max(max(arm, barb), core);
+    a = max(a, .22 * (1. - smoothstep(0., 1., r)));  // a faint halo
+  } else {
+    // a bright core that softens outwards; out of focus it is all soft, with a faint rim
+    float c = mix(.5, 0., v_f.x);
+    a = max(line(r, c, e), mix(.4, 1., v_f.x) * (1. - r) * (1. - r));
+    a += v_f.x * .12 * smoothstep(.62, .86, r) * (1. - smoothstep(.86, 1., r));
+    rim = smoothstep(.2, 1., r);
+  }
+  a *= 1. - smoothstep(1. - e, 1., r);
+  if (v_g.y > 0.) {
+    // a glint: the flake catches the light, with four thin rays
+    vec2 d = abs(v_uv);
+    float rays = (line(d.y, .06, e) + line(d.x, .06, e)) * max(0., 1. - r / 3.);
+    a = max(a, v_g.y * max(rays, 1. - smoothstep(0., 1.2, r)));
+  }
+  a = clamp(a * v_f.z, 0., 1.) * u_alpha;
+  gl_FragColor = vec4(mix(u_ink, u_rim, rim) * a, a);
+}`;
+
+// The snow's canvas over the picture (and its pulses).
+export class WinterSnow {
+  constructor(view) {
+    this.view = view;
+    this.svg = view.svg;
+    this.raf = this.wait = 0;
+    this.fade = 0;
+    this.target = 0;
+    this.fadeAt = 0;
+    this.share = 0;
+    const canvas = this.canvas = document.createElement("canvas");
+    canvas.setAttribute("aria-hidden", "true");
+    canvas.style.cssText = "position:absolute;pointer-events:none;visibility:hidden";
+    const gl = this.gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true, antialias: false, depth: false, stencil: false });
+    if (!gl || !this.build()) { this.failed = true; gl?.getExtension("WEBGL_lose_context")?.loseContext(); return; }
+    canvas.addEventListener("webglcontextlost", (e) => {
+      e.preventDefault();
+      if (this.dead) return;  // let go of on purpose (see destroy)
+      this.destroy();
+      view.snowLost();
+    });
+    this.frame = (now) => {
+      this.raf = 0;
+      const start = performance.now();
+      this.draw(now);
+      if (this.running()) this.next(start);
+    };
+    this.resizer = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.place()) : null;
+  }
+
+  build() {
+    const gl = this.gl, program = compileProgram(gl, SNOW_VERTEX, SNOW_FRAGMENT);
+    if (!program) return false;
+    gl.useProgram(program);
+    this.buffer = gl.createBuffer();
+    this.elements = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.elements);
+    ["a_a", "a_b", "a_c", "a_d"].forEach((name, i) => {
+      const at = gl.getAttribLocation(program, name);
+      gl.enableVertexAttribArray(at);
+      gl.vertexAttribPointer(at, 4, gl.FLOAT, false, SNOW_STRIDE * 4, i * 16);
+    });
+    this.u = Object.fromEntries(["u_t", "u_wind", "u_unit", "u_ink", "u_rim", "u_alpha"].map((n) => [n, gl.getUniformLocation(program, n)]));
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    gl.clearColor(0, 0, 0, 0);
+    return true;
+  }
+
+  // Snowing or not; fewer flakes on Medium.
+  show(on, level) {
+    if (this.failed) return;
+    const share = level === "high" ? 1 : .6;
+    if (share !== this.share) {
+      const { vertices, indices, count } = snowflakes(share);
+      const gl = this.gl;
+      gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
+      this.count = count;
+      this.share = share;
+    }
+    const relevel = this.level !== undefined && level !== this.level;
+    this.level = level;
+    if (relevel) this.place();  // a new density cap
+    // read here, after each reading, not on every frame
+    this.dark = parseFloat(this.svg.style.getPropertyValue("--ef-darkness")) || 0;
+    this.light = this.svg.classList.contains("ef-light");
+    const target = on ? 1 : 0;
+    if (target !== this.target) {
+      this.target = target;
+      this.fadeFrom = this.fade;
+      // still (off screen, or Reduce Motion), it comes or goes at once
+      this.fadeAt = this.view.pulsesRun() ? performance.now() : 0;
+      if (!this.fadeAt) this.fade = target;
+    }
+    if (on && !this.canvas.isConnected) {
+      this.view.overlay(this.canvas, 1);
+      this.resizer?.observe(this.svg);
+      this.width = 0;
+      this.place();
+    }
+    this.sync();
+  }
+
+  place() {
+    if (this.failed || !this.canvas.isConnected) return;
+    // Soft flakes need no more than twice the CSS pixels, and Medium less.
+    const size = this.view.fit(this.canvas, Math.min(this.view.densityCap, 2), this.level === "high" ? 2048 : 1280);
+    if (!size || !size.w || !size.h || (size.w === this.canvas.width && size.h === this.canvas.height && this.width)) return;
+    this.canvas.width = this.width = size.w;
+    this.canvas.height = size.h;
+    this.gl.viewport(0, 0, size.w, size.h);
+    this.draw(performance.now());
+  }
+
+  running() {
+    return !this.failed && this.view.pulsesRun() && (this.target > 0 || this.fade > 0);
+  }
+
+  // At once on High, else at the pulses' rate (a timer, so the page is not woken every screen refresh).
+  next(drawnAt) {
+    if (this.raf || this.wait) return;
+    if (this.level === "high") { this.raf = requestAnimationFrame(this.frame); return; }
+    const spent = drawnAt ? Math.max(0, performance.now() - drawnAt) : 0;
+    this.wait = setTimeout(() => { this.wait = 0; this.raf = requestAnimationFrame(this.frame); }, Math.max(0, 1000 / 30 - spent - 10));
+  }
+
+  stopFrames() {
+    cancelAnimationFrame(this.raf);
+    clearTimeout(this.wait);
+    this.raf = this.wait = 0;
+  }
+
+  sync() {
+    if (this.failed) return;
+    if (this.running()) this.next();
+    else {
+      this.stopFrames();
+      if (this.fadeAt) { this.fade = this.target; this.fadeAt = 0; }
+      this.draw(performance.now());
+    }
+  }
+
+  draw(now) {
+    if (this.failed || !this.width) return;
+    if (this.fadeAt) {
+      const k = Math.min(1, (now - this.fadeAt) / SNOW_FADE);
+      this.fade = this.fadeFrom + (this.target - this.fadeFrom) * k * k * (3 - 2 * k);
+      if (k >= 1) this.fadeAt = 0;
+    }
+    const gl = this.gl, u = this.u;
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    const shown = this.fade > 0;
+    if (shown !== this.shown) {
+      this.shown = shown;
+      this.canvas.style.visibility = shown ? "inherit" : "hidden";  // inherit: hidden with its host
+    }
+    if (!shown) {
+      if (!this.target) this.view.snowGone();
+      return;
+    }
+    const t = (now / 1000 % SNOW_PERIOD) / SNOW_PERIOD;
+    gl.uniform1f(u.u_t, t);
+    gl.uniform1f(u.u_wind, gust(t));
+    gl.uniform1f(u.u_unit, 1170 / this.width);
+    gl.uniform3f(u.u_ink, .96, .98, 1);
+    // on a pale sky the flakes take a grey edge, as the svg's do
+    if (this.light) gl.uniform3f(u.u_rim, .55, .6, .66); else gl.uniform3f(u.u_rim, .86, .9, .96);
+    gl.uniform1f(u.u_alpha, this.fade * (1 - .3 * this.dark));
+    gl.drawElements(gl.TRIANGLES, this.count * 6, gl.UNSIGNED_SHORT, 0);
+  }
+
+  destroy() {
+    if (this.dead) return;
+    this.dead = true;
+    this.stopFrames();
+    this.failed = true;
+    this.resizer?.disconnect();
+    this.gl?.getExtension("WEBGL_lose_context")?.loseContext();
+    this.canvas.remove();
+  }
+}
+
+// Frost on the glass, one corner of it, in the corner's own frame (the corner at 0,0, the picture towards +x and +y),
+// out to reach: what a cold window shows. Mostly grains of rime, thickest in the corner and creeping along both
+// edges; short needles that grow in from the edges, barbed; and in the corner itself a crust of small crystals lying
+// across each other. Each piece carries how far from the corner it is (at), so less cold shows less of it.
+// Lines are [x1, y1, x2, y2, width, at], grains [x, y, radius, alpha, at], sparkles [x, y, size, at].
+export function frostGrain(reach, seed) {
+  const rnd = seeded(seed), lines = [], grains = [], sparkles = [];
+  const smooth = (v) => { const k = Math.min(1, Math.max(0, v)); return k * k * (3 - 2 * k); };
+  // how thick the frost lies at a point: most in the corner, some along the edges
+  const thick = (x, y) => {
+    const corner = Math.pow(1 - smooth(Math.hypot(x, y) / reach), 2);
+    const edge = (1 - smooth(Math.min(x, y) / (reach * .1))) * (1 - smooth(Math.max(x, y) / reach)) * .55;
+    return Math.max(corner, edge);
+  };
+  const count = Math.round(reach * reach * .018);
+  for (let tries = 0; grains.length < count && tries < count * 10; tries++) {
+    const x = rnd() * reach, y = rnd() * reach;
+    if (rnd() > thick(x, y)) continue;
+    const big = rnd() < .05;
+    grains.push([x, y, big ? .8 + .7 * rnd() : .3 + .55 * rnd() * rnd(), .18 + .5 * rnd(), Math.hypot(x, y)]);
+  }
+  // needles in from both edges, more of them near the corner, with barbs leaning back towards the edge
+  const needle = (x, y, angle, length, width) => {
+    const at = Math.hypot(x, y), cos = Math.cos(angle), sin = Math.sin(angle);
+    lines.push([x, y, x + cos * length, y + sin * length, width, at]);
+    for (let t = .25 + .1 * rnd(); t < .85; t += .18 + .12 * rnd()) {
+      const bx = x + cos * length * t, by = y + sin * length * t, len = length * .3 * (1 - t) * (.7 + .6 * rnd());
+      for (const side of [-1, 1]) {
+        if (rnd() < .35) continue;
+        const turn = angle + side * (.6 + .5 * rnd());
+        lines.push([bx, by, bx + Math.cos(turn) * len, by + Math.sin(turn) * len, width * .7, at + length * t]);
+      }
+    }
+  };
+  for (let i = 0; i < 28; i++) {
+    const along = reach * .95 * Math.pow(rnd(), 1.4), length = (7 + 26 * rnd()) * (1 - .55 * along / reach);
+    const lean = (rnd() - .5) * .5;
+    if (i % 2) needle(along, rnd(), Math.PI / 2 + lean, length, .55 + .25 * rnd());
+    else needle(rnd(), along, lean, length, .55 + .25 * rnd());
+  }
+  // the crust in the corner: crystals that share the ice's grain, so they cross at 60 degrees
+  const grain = rnd() * Math.PI;
+  for (let i = 0; i < 140; i++) {
+    const r = reach * .3 * Math.pow(rnd(), 1.3), a = rnd() * Math.PI / 2;
+    const x = r * Math.cos(a), y = r * Math.sin(a), length = (2.5 + 8 * rnd()) * (1 - .5 * r / (reach * .3));
+    const angle = grain + Math.floor(rnd() * 3) * Math.PI / 3 + (rnd() - .5) * .12;
+    const dx = Math.cos(angle) * length / 2, dy = Math.sin(angle) * length / 2;
+    lines.push([x - dx, y - dy, x + dx, y + dy, .3 + .2 * rnd(), r]);
+    if (rnd() < .5) {
+      const turn = angle + (rnd() < .5 ? -1 : 1) * Math.PI / 3, len = length * (.3 + .3 * rnd()), t = rnd() * 2 - 1;
+      lines.push([x + dx * t, y + dy * t, x + dx * t + Math.cos(turn) * len, y + dy * t + Math.sin(turn) * len, .28, r]);
+    }
+  }
+  // a few grains that catch the light
+  for (let i = 0; i < 7; i++) {
+    const r = reach * .55 * Math.pow(rnd(), .8), a = rnd() * Math.PI / 2;
+    sparkles.push([r * Math.cos(a), r * Math.sin(a), 2.5 + 3.5 * rnd(), r]);
+  }
+  return { lines, grains, sparkles };
+}
+
+// corner, the frost's reach at full frost (picture units; less at the bottom, where the labels are) and their seed
+const FROST_CORNERS = [
+  { x: 0, y: 0, reach: 300, seed: 3 },
+  { x: 1170, y: 0, reach: 360, seed: 5 },
+  { x: 0, y: 1408, reach: 200, seed: 8 },
+  { x: 1170, y: 1408, reach: 230, seed: 13 },
+];
+const FROST_SHADES = 8;  // alpha steps the pieces are batched in: one stroke or fill per step (and width)
+
+export class GlassFrost {
+  constructor(view) {
+    this.view = view;
+    this.svg = view.svg;
+    this.level = -1;
+    const box = this.box = document.createElement("div");
+    box.setAttribute("aria-hidden", "true");
+    box.style.cssText = "position:absolute;pointer-events:none;opacity:0;transition:opacity 2.4s ease";
+    this.corners = FROST_CORNERS.map((c) => {
+      const canvas = document.createElement("canvas");
+      const w = c.reach / 1170 * 100, h = c.reach / 1408 * 100;
+      canvas.style.cssText = `position:absolute;width:${w}%;height:${h}%;${c.x ? "right" : "left"}:0;${c.y ? "bottom" : "top"}:0`;
+      box.append(canvas);
+      return { ...c, canvas, frost: frostGrain(c.reach, c.seed) };
+    });
+    this.resizer = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.place()) : null;
+  }
+
+  // frost: 0 (none) to 1 (fully grown, at FROST_FULL)
+  show(frost) {
+    const level = Math.round(frost * 20) / 20;
+    if (level > 0 && !this.box.isConnected) {
+      this.view.overlay(this.box, 2);
+      this.resizer?.observe(this.svg);
+    }
+    const dark = parseFloat(this.svg.style.getPropertyValue("--ef-darkness")) || 0;
+    const opacity = level > 0 ? (1 - .3 * dark).toFixed(2) : "0";
+    if (this.box.style.opacity !== opacity) this.box.style.opacity = opacity;
+    const light = this.svg.classList.contains("ef-light");
+    if (level > 0 && (level !== this.level || light !== this.light)) {
+      this.level = level;
+      this.light = light;
+      this.place(true);
+    }
+  }
+
+  place(again = false) {
+    if (!this.box.isConnected) return;
+    const size = this.view.fit(this.box, Math.min(this.view.densityCap, 2));
+    if (!size || !size.w) return;
+    if (size.w === this.width && !again) return;
+    this.width = size.w;
+    const scale = size.w / 1170;
+    for (const corner of this.corners) this.paint(corner, scale);
+  }
+
+  paint(corner, scale) {
+    const { canvas, reach, frost } = corner;
+    const px = Math.max(1, Math.round(reach * scale));
+    if (canvas.width !== px) { canvas.width = px; canvas.height = px; }
+    const g = canvas.getContext("2d");
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, px, px);
+    if (this.level <= 0) return;
+    // the corner at 0,0 and the picture towards +x, +y, in picture units
+    const sx = corner.x ? -1 : 1, sy = corner.y ? -1 : 1;
+    g.setTransform(sx * scale, 0, 0, sy * scale, corner.x ? px : 0, corner.y ? px : 0);
+    const front = reach * (.35 + .65 * this.level);  // how far the frost has grown
+    const fade = (v, from, to) => { const k = Math.min(1, Math.max(0, (v - from) / (to - from))); return 1 - k * k * (3 - 2 * k); };
+    const shown = (at, x, y) => fade(at, front * .5, front) * fade(Math.hypot(x, y), reach * .6, reach * .98);
+    // a frosted veil, thickest in the corner
+    const veil = g.createRadialGradient(0, 0, 0, 0, 0, front * .7);
+    veil.addColorStop(0, this.light ? "rgba(236,243,252,.5)" : "rgba(214,228,246,.13)");
+    veil.addColorStop(.4, this.light ? "rgba(236,243,252,.16)" : "rgba(214,228,246,.04)");
+    veil.addColorStop(1, "rgba(214,228,246,0)");
+    g.fillStyle = veil;
+    g.fillRect(0, 0, reach, reach);
+    const ink = this.light ? "112,132,160" : "232,242,255";
+    // the grains, never less than about a pixel across (a smaller one is drawn bigger and fainter)
+    const least = .55 / scale, dots = new Map();
+    for (const [x, y, r, alpha, at] of frost.grains) {
+      if (at > front) continue;
+      const size = Math.max(r, least), shade = Math.round(alpha * (r * r) / (size * size) * shown(at, x, y) * FROST_SHADES);
+      if (!shade) continue;
+      let path = dots.get(shade);
+      if (!path) dots.set(shade, path = new Path2D());
+      path.moveTo(x + size, y);
+      path.arc(x, y, size, 0, TAU);
+    }
+    for (const [shade, path] of dots) {
+      g.fillStyle = `rgba(${ink},${(shade / FROST_SHADES).toFixed(3)})`;
+      g.fill(path);
+    }
+    // needles and crust, batched by shade and width
+    const strokes = new Map();
+    for (const [x1, y1, x2, y2, w, at] of frost.lines) {
+      if (at > front) continue;
+      const shade = Math.round(.8 * shown(at, x2, y2) * FROST_SHADES);
+      if (!shade) continue;
+      const key = shade * 100 + Math.round(w * 20);
+      let path = strokes.get(key);
+      if (!path) strokes.set(key, path = new Path2D());
+      path.moveTo(x1, y1);
+      path.lineTo(x2, y2);
+    }
+    g.lineCap = "round";
+    const pass = (color, width, alpha) => {
+      for (const [key, path] of strokes) {
+        g.strokeStyle = `rgba(${color},${(Math.floor(key / 100) / FROST_SHADES * alpha).toFixed(3)})`;
+        g.lineWidth = Math.max(least, width((key % 100) / 20));
+        g.stroke(path);
+      }
+    };
+    pass(this.light ? "150,170,196" : "190,215,250", (w) => w * 3, .12);  // a faint glow round each
+    pass(ink, (w) => w, 1);
+    // a few grains that catch the light
+    for (const [x, y, size, at] of frost.sparkles) {
+      const a = shown(at, x, y);
+      if (a < .05) continue;
+      const halo = g.createRadialGradient(x, y, 0, x, y, size);
+      halo.addColorStop(0, `rgba(255,255,255,${(.85 * a).toFixed(3)})`);
+      halo.addColorStop(.2, `rgba(225,238,255,${(.3 * a).toFixed(3)})`);
+      halo.addColorStop(1, "rgba(225,238,255,0)");
+      g.fillStyle = halo;
+      g.fillRect(x - size, y - size, size * 2, size * 2);
+      g.strokeStyle = `rgba(255,255,255,${(.6 * a).toFixed(3)})`;
+      g.lineWidth = Math.max(least, .4);
+      g.beginPath();
+      g.moveTo(x - size * 1.3, y);
+      g.lineTo(x + size * 1.3, y);
+      g.moveTo(x, y - size * 1.3);
+      g.lineTo(x, y + size * 1.3);
+      g.stroke();
+    }
+  }
+
+  destroy() {
+    this.resizer?.disconnect();
+    this.box.remove();
+  }
+}

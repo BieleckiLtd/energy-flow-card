@@ -1,5 +1,6 @@
 export { dashPattern } from "./pulse-painter.js";
 import { compileProgram, PULSE_BOX, PULSE_SPEED, PulsePainter } from "./pulse-painter.js";
+import { GlassFrost, WinterSnow } from "./winter.js";
 // The picture of the house and what it does: readings in, moving pulses, labels, sky and weather out.
 // One view per card. It owns the inlined SVG and updates it in place, so its animations run on between updates.
 
@@ -190,7 +191,7 @@ const SHIMMER_FADE = 600;  // ms to cross-fade a new snapshot in
 // A snapshot of the picture costs time (a hitch in every animation) and memory (a whole copy of the picture, which
 // the browser keeps until it next collects garbage: issue #3). None is taken on a timer: only when what it shows
 // has changed.
-const TRANSIENT = new Set(["ef-paused", "ef-baked", "ef-still", "ef-restart", "ef-garage-moving", "ef-relabel", "ef-swap"]);
+const TRANSIENT = new Set(["ef-paused", "ef-baked", "ef-still", "ef-restart", "ef-garage-moving", "ef-relabel", "ef-swap", "ef-gl-snow"]);
 const lookKey = (svg) => [...svg.classList].filter((c) => !TRANSIENT.has(c)).join(" ")
   + "|" + svg.getAttribute("data-weather") + "|" + svg.getAttribute("data-time");
 // Classes that change only what is drawn live over the shimmer canvas (the garage and its shutter, the lights, the
@@ -1049,6 +1050,7 @@ export class EnergyFlowView {
     this.syncAnimations();
     this.shimmer?.sync();
     this.pulses?.sync();
+    this.snow?.sync();
   }
 
   resume() {
@@ -1078,6 +1080,8 @@ export class EnergyFlowView {
     this.hint?.remove();
     this.shimmer?.destroy();
     this.pulses?.destroy();
+    this.snow?.destroy();
+    this.glass?.destroy();
   }
 
   // Whether anything in the picture may move now.
@@ -1168,6 +1172,11 @@ export class EnergyFlowView {
     this.shimmer = null;
     this.pulses?.destroy();
     this.pulses = null;
+    this.snow?.destroy();
+    this.snow = null;
+    this.svg.classList.remove("ef-gl-snow");
+    this.glass?.destroy();
+    this.glass = null;
   }
 
   // Two batteries share the bottom row: battery 1 right of its leader, battery 2 and the grid left of theirs.
@@ -1877,12 +1886,60 @@ export class EnergyFlowView {
     const frost = missing(celsius) ? 0 : Math.max(0, Math.min(1, (FROST_START - celsius) / (FROST_START - FROST_FULL)));
     this.svg.classList.toggle("ef-frosty", frost > 0);
     this.svg.style.setProperty("--ef-frost", frost.toFixed(2));
+    this.frostLevel = frost;
     if (hot) {
       this.shimmer ??= new HeatShimmer(this.svg, this);
       this.shimmer.show(Math.min(8, 3 + (celsius - HOT) * .4));
     } else {
       this.shimmer?.hide();
     }
+    this.winter();
+  }
+
+  // Snow on the GPU and frost on the glass, on Medium and High (see winter.js). Low keeps the svg's still flakes.
+  winter() {
+    if (!this.svg.isConnected) return;
+    const fancy = this.level !== "low";
+    const snowing = fancy && this.svg.getAttribute("data-weather") === "snow";
+    if (!fancy && this.snow) this.snowGone();
+    if (snowing && !this.snow && !this.snowFailed && typeof WebGLRenderingContext === "function") {
+      const snow = new WinterSnow(this);
+      if (snow.failed) this.snowFailed = true;
+      else this.snow = snow;
+    }
+    this.snow?.show(snowing, this.level);
+    // the svg's own flakes stop (and their animations with them) while the canvas draws the snow
+    this.svg.classList.toggle("ef-gl-snow", !!this.snow && snowing);
+    const frost = fancy ? this.frostLevel || 0 : 0;
+    if (frost > 0 && !this.glass) this.glass = new GlassFrost(this);
+    this.glass?.show(frost);
+  }
+
+  // The snow has faded away: its GPU context goes with it.
+  snowGone() {
+    this.snow?.destroy();
+    this.snow = null;
+    this.svg.classList.remove("ef-gl-snow");
+  }
+
+  // The GPU took the snow's context back: the svg's flakes again, for good.
+  snowLost() {
+    this.snow = null;
+    this.snowFailed = true;
+    this.svg.classList.remove("ef-gl-snow");
+  }
+
+  // A layer over the picture lined up with its drawing area (see fitCanvas).
+  fit(el, cap, maxWidth) { return fitCanvas(el, this.svg, cap, maxWidth); }
+
+  // Layers over the picture, in order: the pulses' canvas, the snow (depth 1), the frost on the glass (depth 2).
+  overlay(el, depth) {
+    positioned(this.svg.parentNode);
+    positioned(this.svg);
+    el.dataset.efDepth = depth;
+    let after = this.pulses?.canvas?.isConnected ? this.pulses.canvas : this.svg;
+    for (let next = after.nextElementSibling; next && Number(next.dataset?.efDepth) < depth; next = next.nextElementSibling) after = next;
+    after.after(el);
   }
 
   restWhenUnseen() {
@@ -1891,6 +1948,7 @@ export class EnergyFlowView {
     this.syncAnimations();
     this.shimmer?.sync();
     this.pulses?.sync();
+    this.snow?.sync();
     this.watchFrames();
     this.alignBeats();
     if (wasPaused && !this.paused) this.onVisible?.();
