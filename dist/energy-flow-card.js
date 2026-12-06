@@ -1050,8 +1050,9 @@ class GpuLayer {
 // Snow. The svg's flakes are circles moved by CSS, and every frame of them made the browser paint the picture again
 // under each flake. Here a flake is a quad whose whole path (fall, sway, gusts, spin and a glint now and then) the
 // vertex shader works out from the clock, so a frame is one draw call and no script per flake. Flakes come at three
-// depths: many small far ones, the middle ones (some of them six-armed crystals, no two alike, that rock, flutter and
-// now and then tumble over as they fall, catching the light) and a few large ones close to the eye, out of focus. Every path repeats exactly over SNOW_PERIOD, so the clock wraps unseen.
+// depths: many small far ones, the middle ones (in still air some of them six-armed crystals, no two alike, that rock,
+// flutter and now and then tumble over as they fall, catching the light) and a few large ones close to the eye, out of
+// focus. Every path repeats exactly over SNOW_PERIOD, so the clock wraps unseen.
 //
 // Frost on the glass. When it freezes, rime creeps in from the corners of the picture, as on a cold window, and
 // reaches further the colder it gets. It is drawn once (per size, reach and theme) onto four small canvases at the
@@ -1109,7 +1110,7 @@ function snowflakes(share = 1, seed = 7, push = 0) {
   for (const layer of SNOW_LAYERS) {
     const n = Math.max(1, Math.round(layer.count * share));
     for (let i = 0; i < n; i++) {
-      const crystal = rnd() < layer.crystal;
+      const crystal = rnd() < layer.crystal && !push;  // crystals only in still air: a wind breaks them up
       const speed = pick(layer.fall) * (crystal ? .8 : 1);  // a crystal is light for its size
       const slant = .07 + (rnd() - .5) * .06 + SNOW_CARRY * push * (.85 + .3 * habit());  // across for each unit down
       const fall = Math.max(1, cycles(speed / SNOW_SPAN[1]));

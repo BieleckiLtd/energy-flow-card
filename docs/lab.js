@@ -303,7 +303,7 @@
         battery1: { show: true, name: "Battery 1", color: "#3fa796", face: "#3a3d42" },
         battery2: { show: true, name: "Battery 2", color: "#5b8def", face: "#c9ccd1" },
       },
-      date: "2026-01-23", clock: [17, 30], weather: "snow", temperature: -3, wind: 35,
+      date: "2026-01-23", clock: [17, 30], weather: "snow", temperature: -3, wind: 0,
       power: { solar: 0, b1: 1.6, b2: 0.6, grid: 0.4, home: 2.6, b1soc: 58, b2soc: 41 },
     },
     {

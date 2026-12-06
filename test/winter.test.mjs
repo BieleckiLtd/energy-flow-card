@@ -81,4 +81,8 @@ test("a wind carries the snow across, a gale nearly three times as fast as it fa
     down += f[4] * SNOW_SPAN[1];
   }
   assert.ok(across / down > 2.2 && across / down < 3.1, `carried ${across / down} across for each unit down`);
+  for (const push of [.1, -.5, 1]) {
+    const snow = snowflakes(1, 7, push);
+    for (let i = 0; i < snow.count; i++) assert.equal(snow.vertices[i * 4 * SNOW_STRIDE + 9], 0, "no crystals in a wind");
+  }
 });
