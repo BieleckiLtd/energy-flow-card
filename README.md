@@ -111,7 +111,8 @@ your home location. Any other weather integration (OpenWeatherMap, Pirate Weathe
 
 Rain, snow, fog and storms come from the entity's state. The sun and moon are worked out from Home Assistant's
 location (or `latitude`/`longitude`), so they need nothing. Under a clear sky the sun glows with a soft halo and a
-faint lens flare, warming as it sinks, and dawn and dusk tint the sky.
+faint lens flare, warming as it sinks; behind cloud only its disc shows. Dawn and dusk tint the sky and the clouds
+in pastels, overcast skies are a cool slate blue and nights a deep navy.
 
 The temperature changes the picture too: above 30 °C hot air shimmers over the sky and roofs, and below 3 °C
 frost grows over the roofs, panels, wall feet, ground and window corners, fully grown at −10 °C, and creeps in from

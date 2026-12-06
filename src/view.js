@@ -1616,6 +1616,14 @@ export class EnergyFlowView {
     this.svg.style.setProperty("--ef-starlight", 1 - smoothstep(-14, -5, altitude));
     const twilight = smoothstep(-13, -3, altitude) * (1 - smoothstep(-2, 8, altitude));
     this.svg.style.setProperty("--ef-twilight", twilight * visibility);
+    // the dawn and dusk colours across the sky: through cloud too, fainter, and caught by the clouds themselves; little
+    // in rain
+    const rainy = ["drizzle", "rain", "heavy", "storm"].includes(weather);
+    this.svg.style.setProperty("--ef-dusk", twilight * Math.min(1, .35 + visibility));
+    const veil = weather === "clear" ? 0 : twilight * (rainy ? .35 : 1 - .5 * visibility);
+    this.svg.style.setProperty("--ef-dusk-veil", veil);
+    // over the drifting clouds it would be painted again with them every frame: out of the way while it is not seen
+    this.attr(this.part("ef-dusk-veil"), "display", veil > .005 ? "inline" : "none");
     if (sun && twilight) this.attr(this.part("ef-twilight"), "cx", skyX(sun.progress));
 
     const sunlight = sun ? visibility * smoothstep(HORIZON, 4, altitude) : 0;
