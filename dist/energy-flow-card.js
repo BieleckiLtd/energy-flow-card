@@ -1514,8 +1514,9 @@ void main() {
   float open = sky(p, 12.);  // the glow is in the sky: the house stands in front of it
   vec3 sun = mix(vec3(1., .97, .92), vec3(1., .8, .52), warm);
   // a white-hot core, a wide soft bloom, and a faint veil over the whole picture: light scattered in the lens
-  float core = exp(-r * r / 1100.);
-  float bloom = exp(-r / 110.) * .5 + exp(-r / 290.) * .2;
+  // behind a veil of cloud the disc can be looked at: little core or bloom over it, so its edge shows
+  float core = exp(-r * r / 1100.) * mix(.35, 1., clear);
+  float bloom = (exp(-r / 110.) * .5 + exp(-r / 290.) * .2) * mix(.55, 1., clear);
   float veil = exp(-r / 620.) * .09;
   float a = atan(d.y, d.x);  // and the faintest rays, only under a clear sky: behind cloud the sun is a soft glow
   float rays = (pow(abs(cos(a * 6. + .7)), 24.) + .6 * pow(abs(cos(a * 9. + 2.1)), 30.)) * exp(-r / 120.) * smoothstep(18., 40., r) * clear;
