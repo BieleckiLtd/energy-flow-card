@@ -1,5 +1,12 @@
-// The sky's weather on the GPU: the sun's glare, the rain and drops on the glass (see gpu-layer.js for why not in
-// the svg).
+// The sky's weather on the GPU: clouds, the sun's glare, the rain and drops on the glass (see gpu-layer.js for why
+// not in the svg).
+//
+// Clouds. The svg's clouds are four soft ellipses sliding sideways. Here they are a deck of cloud overhead, seen in
+// perspective: big billows at the top of the picture that shrink and flatten towards the horizon, in two layers
+// drifting at different speeds, slowly changing shape, lit from above (tops pale, bellies darker, darkest in rain).
+// The noise they are made of is worked out once into a small texture, so a pixel costs a few texture reads. The
+// canvas lies over the picture, so the clouds are drawn only in the sky, outside the house's outer edge (its ridge
+// caps and trims too); on Low they are drawn once and held still, like the svg's.
 //
 // The sun. Its glare as a camera sees it: a white-hot core and a wide bloom that brightens the sky round it (warmer
 // as it sinks), faint rays, a halo with a rainbow edge, and lens flare ghosts along the line from the sun through the
@@ -17,21 +24,201 @@ const fract = (v) => v - Math.floor(v);
 // ---- The sky above the roofs
 
 // The roofs' top edges, left to right (picture units), from the svg's roof planes: the back roof's top and right
-// edges, then the front roof's top and right edges. Past the front roof's corner the sky reaches the ground.
+// edges, then the front roof's top and right edges.
 export const SKYLINE = [[0, 268.605], [505, 160.03], [672, 382.14], [763, 361.575], [981, 651.515]];
-const seg = (i) => `vec2(${SKYLINE[i][0]}.,${SKYLINE[i][1]})`;
-// For a layer over the picture's sky: where the sky is (above the roofs).
+// The house against the sky, by its outer edge: the back roof's ridge cap and the rest of the skyline, the front
+// roof's eave corner down the fascia's metal edge, back under the eave to the wall along the fascia's foot, down the
+// wall, along the foot of the house and the gable, and off the picture's left edge. Beside the house (under the
+// eave's overhang too) the sky reaches the ground.
+export const HOUSE = [[0, 261.605], [505, 153.03], ...SKYLINE.slice(1), [981, 660.515], [946, 668.04], [947.5, 905], [290, 1071], [0, 968],
+  [-200, 897], [-200, 304.6]];
+const num = (v) => (Number.isInteger(v) ? `${v}.` : `${v}`);
+const vec = ([x, y]) => `vec2(${num(x)}, ${num(y)})`;
+// For a layer over the picture's sky: where the sky is (outside the house).
 const SKY_GLSL = `
 float edge(vec2 p, vec2 a, vec2 b) { vec2 pa = p - a, ba = b - a; return length(pa - ba * clamp(dot(pa, ba) / dot(ba, ba), 0., 1.)); }
-// 1 above the roofs, 0 on them, the edge soft over feather units
-float sky(vec2 p, float feather) {
-  vec2 s0 = ${seg(0)}, s1 = ${seg(1)}, s2 = ${seg(2)}, s3 = ${seg(3)}, s4 = ${seg(4)};
-  float d = min(min(edge(p, s0, s1), edge(p, s1, s2)), min(edge(p, s2, s3), edge(p, s3, s4)));
-  float line = p.x < s1.x ? mix(s0.y, s1.y, p.x / s1.x) : p.x < s2.x ? mix(s1.y, s2.y, (p.x - s1.x) / (s2.x - s1.x))
-    : p.x < s3.x ? mix(s2.y, s3.y, (p.x - s2.x) / (s3.x - s2.x)) : mix(s3.y, s4.y, (p.x - s3.x) / (s4.x - s3.x));
-  bool roof = p.x < s4.x && p.y > line;
-  return clamp((roof ? -d : d) / feather + .5, 0., 1.);
+// 1 in the sky, 0 on the house, the edge soft over feather units and held off the house by margin units (the roofs'
+// edge lines are drawn a little outside their shapes)
+float sky(vec2 p, float feather, float margin) {
+  float d = 1e4;
+  bool house = false;
+  vec2 a, b;
+${HOUSE.map((pt, i) => `  a = ${vec(pt)}; b = ${vec(HOUSE[(i + 1) % HOUSE.length])}; d = min(d, edge(p, a, b));
+  if ((a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y)) house = !house;`).join("\n")}
+  return clamp(((house ? -d : d) - margin) / feather + .5, 0., 1.);
 }`;
+
+// ---- Clouds
+
+export const CLOUD_PERIOD = 2400;  // s: the drift and the change of shape repeat in this time, unseen
+const CLOUD_BAND = 720;  // picture units from the top: the clouds' canvas, the sky above the house
+const CLOUD_FADE = 2000;  // ms, as the svg's clouds
+// Whole turns of the noise texture in the period: [far x, far y, near x, near y] for the drift, and the same for the
+// slower drift of the warp that changes the clouds' shapes.
+const CLOUD_DRIFT = [7, -2, 11, -3];
+const CLOUD_WARP = [3, 2, -4, 3];
+// cover: the noise level where cloud starts (lower is more cloud); soft: how gradually; core: how dark the thickest
+// parts grow; reach: how far down (picture units) before they thin out; alpha: how opaque at most
+const CLOUD_LOOKS = {
+  partly: { cover: .55, soft: .2, core: 0, reach: 500, alpha: .55 },
+  cloudy: { cover: .47, soft: .24, core: .08, reach: 620, alpha: .62 },
+  fog: { cover: .42, soft: .36, core: .04, reach: 700, alpha: .55 },
+  drizzle: { cover: .45, soft: .26, core: .2, reach: 640, alpha: .68 },
+  rain: { cover: .43, soft: .26, core: .3, reach: 680, alpha: .74 },
+  heavy: { cover: .4, soft: .26, core: .42, reach: 700, alpha: .82 },
+  storm: { cover: .38, soft: .26, core: .5, reach: 720, alpha: .86 },
+  snow: { cover: .5, soft: .26, core: .06, reach: 620, alpha: .6 },
+};
+// Lit and shaded cloud by day and by night, for the dark and the light picture: [lit, shade] each.
+const CLOUD_INKS = {
+  dark: { day: [[.66, .69, .73], [.25, .27, .31]], rain: [[.5, .53, .58], [.16, .18, .21]], snow: [[.8, .83, .88], [.38, .42, .48]],
+    night: [[.31, .35, .43], [.08, .09, .12]] },
+  light: { day: [[.985, .99, .995], [.62, .66, .72]], rain: [[.84, .86, .89], [.45, .49, .55]], snow: [[.99, .995, 1], [.68, .72, .78]],
+    night: [[.44, .49, .6], [.2, .24, .33]] },
+};
+const RAINY = new Set(["drizzle", "rain", "heavy", "storm"]);
+
+// Four octaves of smooth noise, one in each channel (4, 8, 16 and 32 cells across), that tile seamlessly: what the
+// clouds are made of. Worked out once a page.
+export function cloudNoise(size = 256, seed = 11) {
+  const rnd = seeded(seed), data = new Uint8Array(size * size * 4);
+  const ease = (t) => t * t * t * (t * (t * 6 - 15) + 10);
+  [4, 8, 16, 32].forEach((n, ch) => {
+    const gx = new Float32Array(n * n), gy = new Float32Array(n * n);
+    for (let i = 0; i < n * n; i++) {
+      const a = rnd() * Math.PI * 2;
+      gx[i] = Math.cos(a);
+      gy[i] = Math.sin(a);
+    }
+    const cell = size / n;
+    for (let y = 0; y < size; y++) {
+      const fy = y / cell, iy = Math.floor(fy), ty = fy - iy, v = ease(ty);
+      const r0 = (iy % n) * n, r1 = ((iy + 1) % n) * n;
+      for (let x = 0; x < size; x++) {
+        const fx = x / cell, ix = Math.floor(fx), tx = fx - ix, u = ease(tx);
+        const c0 = ix % n, c1 = (ix + 1) % n;
+        const a = gx[r0 + c0] * tx + gy[r0 + c0] * ty, b = gx[r0 + c1] * (tx - 1) + gy[r0 + c1] * ty;
+        const c = gx[r1 + c0] * tx + gy[r1 + c0] * (ty - 1), d = gx[r1 + c1] * (tx - 1) + gy[r1 + c1] * (ty - 1);
+        const value = a + (b - a) * u + (c - a + (a - b - c + d) * u) * v;  // within about ±0.7
+        data[(y * size + x) * 4 + ch] = Math.max(0, Math.min(255, Math.round((value * .7 + .5) * 255)));
+      }
+    }
+  });
+  return data;
+}
+let noise = null;
+
+const CLOUD_VERTEX = `attribute vec2 a;varying vec2 v_p;
+void main(){v_p=vec2((a.x*.5+.5)*1170.,(.5-a.y*.5)*${CLOUD_BAND}.);gl_Position=vec4(a,0.,1.);}`;
+const CLOUD_FRAGMENT = `
+#ifdef GL_FRAGMENT_PRECISION_HIGH
+precision highp float;
+#else
+precision mediump float;
+#endif
+varying vec2 v_p;  // picture units
+uniform sampler2D u_noise;
+uniform vec4 u_drift, u_warp;  // where each layer's noise and its warp have drifted to: far xy, near xy
+uniform vec4 u_look;  // cover, core, reach, soft
+uniform vec3 u_lit, u_shade;
+uniform float u_alpha, u_unit;  // fade times opacity; picture units per pixel
+${SKY_GLSL}
+const float HORIZON = 760.;
+float fbm(vec2 uv) { return dot(texture2D(u_noise, uv), vec4(.56, .25, .12, .07)); }
+// a cloud deck overhead in perspective: across and into the distance
+vec2 plane(vec2 p) { float z = HORIZON / max(HORIZON - p.y, 60.); return vec2((p.x - 585.) / 1170. * z, z); }
+// how much cloud there is and how much of it is lit, for one layer
+vec2 layer(vec2 q, vec2 drift, vec2 warp, float scale) {
+  vec2 uv = q * scale + drift;
+  uv += (texture2D(u_noise, q * scale * .5 + warp).rg - .5) * .12;  // slow swells that change the shapes
+  float n = fbm(uv), up = fbm(uv - vec2(0., .05));
+  float d = smoothstep(u_look.x, u_look.x + u_look.w, n);
+  // facing the light above (denser here than just above) it is pale; under a denser part it is in shade; the
+  // thickest parts darken in rain
+  float lit = clamp(.66 + (n - up) * 3., 0., 1.) * (1. - u_look.y * smoothstep(u_look.x + .05, u_look.x + .3, n));
+  return vec2(d, lit);
+}
+void main() {
+  vec2 p = v_p;
+  float open = sky(p, u_unit, 1.);  // anti-aliased over a pixel, a unit off the roofs' edge lines
+  if (open <= 0.) { gl_FragColor = vec4(0.); return; }
+  vec2 q = plane(p);
+  vec2 far = layer(q, u_drift.xy, u_warp.xy, .9), near = layer(q, u_drift.zw, u_warp.zw, .45);
+  float reach = 1. - smoothstep(u_look.z * .45, u_look.z, p.y);  // thinning out towards the horizon
+  float af = far.x * .55 * reach, an = near.x * reach;
+  vec3 cf = mix(u_shade, u_lit, far.y), cn = mix(u_shade, u_lit, near.y);
+  vec3 c = cn * an + cf * af * (1. - an);  // the near layer over the far one, premultiplied
+  float a = an + af * (1. - an);
+  float k = u_alpha * open;
+  float grain = (fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - .5) / 255.;  // no banding
+  gl_FragColor = vec4((c + grain * a) * k, a * k);
+}`;
+
+// The clouds' canvas over the top of the picture.
+export class CloudSky extends GpuLayer {
+  constructor(view) {
+    super(view, CLOUD_FADE);
+  }
+
+  build(gl) {
+    const program = this.program(CLOUD_VERTEX, CLOUD_FRAGMENT,
+      ["u_noise", "u_drift", "u_warp", "u_look", "u_lit", "u_shade", "u_alpha", "u_unit"]);
+    if (!program) return false;
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const at = gl.getAttribLocation(program, "a");
+    gl.enableVertexAttribArray(at);
+    gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+    noise ??= cloudNoise();
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, noise);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    gl.uniform1i(this.u.u_noise, 0);
+    return true;
+  }
+
+  // Cloudy or not, and what weather (the reading's own: "partly" has fewer clouds than "cloudy").
+  show(on, level, weather) {
+    if (this.failed) return;
+    if (on) this.weather = CLOUD_LOOKS[weather] ? weather : "cloudy";
+    // read here, after each reading, not on every frame
+    this.dark = parseFloat(this.svg.style.getPropertyValue("--ef-darkness")) || 0;
+    this.light = this.svg.classList.contains("ef-light");
+    super.show(on, level);
+  }
+
+  attach() { this.view.overlay(this.canvas, .5); }
+  // Soft clouds need no more than the CSS pixels; Medium and Low fewer.
+  fit() {
+    const width = { high: 1170, medium: 900, low: 600 }[this.level] || 600;
+    return this.view.fit(this.canvas, Math.min(this.view.densityCap, 1), width, CLOUD_BAND / 1408);
+  }
+  // drifting at a calm rate; held still on Low, as the svg's clouds are
+  fps() { return this.level === "high" ? 30 : this.level === "medium" ? 20 : 0; }
+  look() { return `${this.weather}|${this.dark}|${this.light}`; }
+  lost() { this.view.cloudsLost(); }
+  gone() { this.view.cloudsGone(); }
+
+  paint(now) {
+    const gl = this.gl, u = this.u, look = CLOUD_LOOKS[this.weather] || CLOUD_LOOKS.cloudy;
+    const t = (now / 1000 % CLOUD_PERIOD) / CLOUD_PERIOD;
+    gl.uniform4fv(u.u_drift, CLOUD_DRIFT.map((n) => fract(n * t)));
+    gl.uniform4fv(u.u_warp, CLOUD_WARP.map((n) => fract(n * t)));
+    gl.uniform4f(u.u_look, look.cover, look.core, look.reach, look.soft);
+    const inks = CLOUD_INKS[this.light ? "light" : "dark"];
+    const [lit, shade] = RAINY.has(this.weather) ? inks.rain : this.weather === "snow" ? inks.snow : inks.day;
+    const mix = (a, b) => a.map((v, i) => v + (b[i] - v) * this.dark);
+    gl.uniform3fv(u.u_lit, mix(lit, inks.night[0]));
+    gl.uniform3fv(u.u_shade, mix(shade, inks.night[1]));
+    gl.uniform1f(u.u_alpha, this.fade * look.alpha * (1 - .2 * this.dark));
+    gl.uniform1f(u.u_unit, 1170 / this.width);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+}
 
 // ---- The sun
 
@@ -42,7 +229,6 @@ const GHOSTS = [
   [.36, 15, .16, [.8, .88, 1]], [.6, 46, .07, [.55, .78, 1]], [.88, 24, .11, [.6, 1, .78]],
   [1.16, 72, .06, [1, .84, .58]], [1.4, 34, .09, [.82, .68, 1]], [1.62, 112, .04, [.62, .8, 1]],
 ];
-const num = (v) => (Number.isInteger(v) ? `${v}.` : `${v}`);
 const GLARE_VERTEX = `attribute vec2 a;varying vec2 v_p;
 void main(){v_p=vec2((a.x*.5+.5)*1170.,(.5-a.y*.5)*1408.);gl_Position=vec4(a,0.,1.);}`;
 const GLARE_FRAGMENT = `
@@ -59,7 +245,7 @@ const vec2 MIDDLE = vec2(585., 640.);
 void main() {
   vec2 p = v_p, d = p - u_sun;
   float r = length(d), warm = u_glare.y, clear = u_glare.z;
-  float open = sky(p, 12.);  // the glow is in the sky: the house stands in front of it
+  float open = sky(p, 12., 0.);  // the glow is in the sky: the house stands in front of it
   vec3 sun = mix(vec3(1., .97, .92), vec3(1., .8, .52), warm);
   // a white-hot core, a wide soft bloom, and a faint veil over the whole picture: light scattered in the lens
   // behind a veil of cloud the disc can be looked at: little core or bloom over it, so its edge shows
@@ -182,8 +368,9 @@ export function raindrops(kind = "rain", share = 1, seed = 5, splashes = [], pus
   for (const layer of RAIN_LAYERS) {
     const n = Math.max(1, Math.round(layer.count * share * how.share));
     for (let i = 0; i < n; i++) {
-      // leaning with the wind: push (−1 to 1, strong wind from the right or the left) tilts it up to about 30° more
-      const speed = pick(layer.fall) * how.speed, lean = how.lean * (.85 + .3 * rnd()) + .55 * push;
+      // leaning with the wind, a little: push (−1 to 1, strong wind from the right or the left) tilts it up to about
+      // 12° more, so even a gale's rain still falls mostly down
+      const speed = pick(layer.fall) * how.speed, lean = how.lean * (.85 + .3 * rnd()) + .22 * push;
       drops.push([rnd(), rnd(), pick(layer.length) * how.length, pick(layer.width),
         Math.max(1, cycles(speed / RAIN_SPAN[1])), cycles(lean * speed / RAIN_SPAN[0]), pick(layer.alpha), layer.soft]);
     }
@@ -458,7 +645,6 @@ export class GlassWater {
     for (this.due += dt * how.rate; this.due >= 1; this.due--) {
       if (this.drops.length < GLASS_CAP && this.drops.reduce((n, d) => n + (d.trail ? 0 : 1), 0) < how.most) this.land();
     }
-    const gale = this.push * Math.max(0, Math.abs(this.push) - .35);
     let moving = false;
     for (let i = 0, n = this.drops.length; i < n; i++) {
       const d = this.drops[i];
@@ -482,8 +668,9 @@ export class GlassWater {
         const fast = Math.min(1, d.v / 400), go = d.v * dt, steps = Math.min(8, Math.ceil(go / Math.max(2, d.r * .6)) || 1);
         for (let s = 0; s < steps; s++) {
           const dy = go / steps;
-          // it wanders side to side along the glass (the faster, the straighter) and the wind leans it
-          const dx = dy * ((.22 * Math.sin(d.seed + d.y / 53) + .1 * Math.sin(d.seed * 1.7 + d.y / 17)) * (1 - .7 * fast) + this.push * .9 * (1 - .4 * fast));
+          // it wanders side to side along the glass (the faster, the straighter) and the wind leans it a little: at
+          // most about 14° in a gale, as its weight still pulls it down
+          const dx = dy * ((.22 * Math.sin(d.seed + d.y / 53) + .1 * Math.sin(d.seed * 1.7 + d.y / 17)) * (1 - .7 * fast) + this.push * .25 * (1 - .4 * fast));
           d.x += dx;
           d.y += dy;
           const way = Math.hypot(dx, dy);
@@ -521,7 +708,7 @@ export class GlassWater {
           Object.assign(d, { run: false, v: 0, snag: 0, dash: 0, pin: d.r + 1.5 + 2 * rnd() });
           d.life = Math.max(d.life, d.age + 15 + 20 * rnd());
         }
-      } else if (gale) d.x += gale * 30 * dt;  // in a gale even the beads creep along the glass
+      }  // a bead holds still where it landed, whatever the wind
       // the tail draws out with speed (a falling drip's into a long streak) and draws back in as the drop slows
       const tail = d.run ? d.r * (.4 + Math.min(1.6, d.v / 80) + Math.min(2.2, Math.max(0, d.v - 200) / 180)) : 0;
       d.tail += (tail - d.tail) * Math.min(1, dt * 6);

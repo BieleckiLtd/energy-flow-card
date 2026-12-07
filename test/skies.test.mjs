@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { dropAt, GLASS_CAP, GlassWater, gustiness, rainGust, raindrops, RAIN_SPAN, RAIN_STRIDE, SKYLINE } from "../src/skies.js";
+import { dropAt, GLASS_CAP, GlassWater, gustiness, rainGust, raindrops, RAIN_SPAN, RAIN_STRIDE, SKYLINE, HOUSE, cloudNoise } from "../src/skies.js";
 import { windPush } from "../src/gpu-layer.js";
 
 // one drop's attributes back out of the vertex array (the first of its four vertices)
@@ -47,6 +47,41 @@ test("the sky's skyline (the glare's edge) is the roofs' top edge in the picture
   const has = (shape, [x, y]) => shape.some(([a, b]) => Math.abs(a - x) < .01 && Math.abs(b - y) < .01);
   assert.ok(has(back, SKYLINE[0]) && has(back, SKYLINE[1]) && has(back, SKYLINE[2]), "the back roof's top and right edges");
   assert.ok(has(front, SKYLINE[3]) && has(front, SKYLINE[4]), "the front roof's right edge");
+});
+
+test("the sky's house is the house's outer edge: ridge cap, skyline, the eave's fascia, under it to the wall, the wall, the foot", () => {
+  const svg = readFileSync(new URL("../src/energy-flow.svg", import.meta.url), "utf8");
+  const shape = (start) => {
+    const at = svg.indexOf(`d="M${start}`) + 4;
+    const d = svg.slice(at, svg.indexOf('"', at)).replace(/Z$/, "");
+    const n = d.trim().split(/[\s,]+/).map(Number);
+    return Array.from({ length: n.length / 2 }, (_, i) => [n[2 * i], n[2 * i + 1]]);
+  };
+  const cap = shape("0 261.605 505 153.03"), metal = shape("286 800.94 981 651.515 981 660.515");
+  const wall = shape("289 806 946 664.745 947.5 905"), gable = shape("0 568 70 513.5 289 806 290 1071");
+  const on = (pts, [x, y]) => pts.some(([a, b]) => Math.abs(a - x) < .01 && Math.abs(b - y) < .01);
+  assert.ok(on(cap, HOUSE[0]) && on(cap, HOUSE[1]) && on(cap, HOUSE[2]), "the back roof's ridge cap, not the roof under it");
+  assert.deepEqual(HOUSE.slice(2, 6), SKYLINE.slice(1), "then the skyline");
+  assert.ok(on(metal, HOUSE[5]) && on(metal, HOUSE[6]), "down the eave's corner to the fascia's metal foot");
+  const [[x0, y0], [x1, y1]] = [metal[2], metal[3]];
+  assert.ok(Math.abs(y0 + (HOUSE[7][0] - x0) * (y1 - y0) / (x1 - x0) - HOUSE[7][1]) < .01 && HOUSE[7][0] === wall[1][0], "under the eave, to the wall");
+  assert.ok(on(wall, HOUSE[8]) && on(wall, HOUSE[9]) && on(gable, HOUSE[9]) && on(gable, HOUSE[10]), "down the wall and along the foot");
+});
+
+test("the clouds' noise tiles seamlessly and is the same on every load", () => {
+  const size = 64, data = cloudNoise(size, 11);
+  const at = (x, y, ch) => data[(((y + size) % size) * size + ((x + size) % size)) * 4 + ch];
+  for (let ch = 0; ch < 4; ch++) {
+    let inside = 0, across = 0;
+    for (let i = 0; i < size; i++) {
+      for (let j = 1; j < size; j++) inside = Math.max(inside, Math.abs(at(j, i, ch) - at(j - 1, i, ch)), Math.abs(at(i, j, ch) - at(i, j - 1, ch)));
+      across = Math.max(across, Math.abs(at(0, i, ch) - at(-1, i, ch)), Math.abs(at(i, 0, ch) - at(i, -1, ch)));
+    }
+    assert.ok(across <= inside + 2, `channel ${ch}: a step of ${across} where it wraps, ${inside} elsewhere`);
+    const values = Array.from({ length: size * size }, (_, i) => data[i * 4 + ch]);
+    assert.ok(Math.max(...values) - Math.min(...values) > 120, "the noise spreads");
+  }
+  assert.deepEqual(cloudNoise(size, 11), data);
 });
 
 test("the wind leans the rain: calm none, a gale fully, westerlies to the right", () => {
