@@ -1,28 +1,35 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cornerFrost, flakeAt, frostGrain, gust, snowflakes, SNOW_SPAN, SNOW_STRIDE } from "../src/winter.js";
+import { cornerFrost, flakeAt, frostGrain, gust, snowDensity, snowflakes, SNOW_SPAN, SNOW_STRIDE } from "../src/winter.js";
+import { windStorm } from "../src/gpu-layer.js";
 
-// one flake's attributes back out of the vertex array (the first of its four vertices)
+// one flake's attributes back out of the vertex array (the first of its four vertices): its first twelve numbers,
+// drift, glints, carry, then its rank
 const flakes = (share) => {
   const { vertices, count } = snowflakes(share);
   return Array.from({ length: count }, (_, i) => {
     const o = i * 4 * SNOW_STRIDE;
-    return [...vertices.slice(o, o + 12), vertices[o + 14], vertices[o + 15]];
+    return [...vertices.slice(o, o + 12), vertices[o + 14], vertices[o + 15], vertices[o + 28], vertices[o + 29]];
   });
 };
+// the flakes still air shows
+const calm = (share) => flakes(share).filter((f) => f[15] < snowDensity(0, 0));
 
-test("every flake is where it started when the clock wraps, so the snow never jumps", () => {
+test("every flake is where it started when the clocks wrap, so the snow never jumps", () => {
   for (const f of flakes(1)) {
     const [x0, y0] = flakeAt(f, 0, gust(0)), [x1, y1] = flakeAt(f, 1, gust(1));
     assert.ok(Math.abs(x0 - x1) < 1e-6 && Math.abs(y0 - y1) < 1e-6, `flake moved ${x1 - x0}, ${y1 - y0}`);
-    for (const k of [4, 5, 10, 12, 13]) assert.ok(Number.isInteger(f[k]), "whole cycles in the period");
+    // and with the wind's clocks wrapping too (how far it has been carried and has fallen)
+    const [x2, y2] = flakeAt(f, 0, gust(0, 1), 0, 0), [x3, y3] = flakeAt(f, 1, gust(1, 1), 1, 1);
+    assert.ok(Math.abs(x2 - x3) < 1e-6 && Math.abs(y2 - y3) < 1e-6, `flake moved ${x3 - x2}, ${y3 - y2} in a wind`);
+    for (const k of [4, 5, 10, 12, 13, 14]) assert.ok(Number.isInteger(f[k]), "whole cycles in the period");
   }
 });
 
 test("flakes fall, far ones slowest, and Medium draws fewer", () => {
-  const all = flakes(1);
-  assert.ok(all.length > 200 && all.length < 300);
-  assert.ok(flakes(.6).length < all.length * .7);
+  const all = calm(1);
+  assert.ok(all.length > 200 && all.length < 300, `${all.length} in still air`);
+  assert.ok(calm(.6).length < all.length * .7);
   const far = all.filter((f) => f[11] < .5), near = all.filter((f) => f[11] > 1);
   assert.ok(far.length > near.length * 5);
   assert.ok(Math.max(...far.map((f) => f[4])) < Math.min(...near.map((f) => f[4])));
@@ -69,20 +76,28 @@ test("no two snow crystals are alike, and each one's tumble repeats whole times 
   assert.ok(crystals.some((c) => c[9] !== 0) && crystals.some((c) => c[9] === 0), "some turn right over, most only rock");
 });
 
-test("a wind carries the snow across, a gale nearly three times as fast as it falls, still wrapping unseen", () => {
-  const { vertices, count } = snowflakes(1, 7, 1);
+test("a wind carries the snow across, a gale nearly three times as fast as it falls, a blizzard about six", () => {
   let across = 0, down = 0;
-  for (let i = 0; i < count; i++) {
-    const o = i * 4 * SNOW_STRIDE, f = [...vertices.slice(o, o + 12), vertices[o + 14], vertices[o + 15]];
-    for (const k of [4, 12]) assert.ok(Number.isInteger(f[k]), "whole cycles in the period");
-    const [x0, y0] = flakeAt(f, 0, gust(0, 1)), [x1, y1] = flakeAt(f, 1, gust(1, 1));
-    assert.ok(Math.abs(x0 - x1) < 1e-6 && Math.abs(y0 - y1) < 1e-6);
-    across += f[12] * SNOW_SPAN[0];
+  for (const f of flakes(1)) {
+    across += f[14] * SNOW_SPAN[0];  // at a carry of one
     down += f[4] * SNOW_SPAN[1];
   }
-  assert.ok(across / down > 2.2 && across / down < 3.1, `carried ${across / down} across for each unit down`);
-  for (const push of [.1, -.5, 1]) {
-    const snow = snowflakes(1, 7, push);
-    for (let i = 0; i < snow.count; i++) assert.equal(snow.vertices[i * 4 * SNOW_STRIDE + 9], 0, "no crystals in a wind");
-  }
+  const gale = 2.6 * across / down, blizzard = 6 * across / down;  // the carry at push 1, and with storm 1 too
+  assert.ok(gale > 2.2 && gale < 3.1, `a gale carries it ${gale} across for each unit down`);
+  assert.ok(blizzard > 5 && blizzard < 7, `a blizzard ${blizzard}`);
+});
+
+test("a wind shows more snow, a blizzard all of it, and only past about 45 km/h", () => {
+  assert.ok(Math.abs(snowDensity(0, 0) - 1 / 3.4) < 1e-9);
+  assert.ok(snowDensity(1, 0) > snowDensity(.5, 0) && snowDensity(.5, 0) > snowDensity(0, 0));
+  assert.equal(snowDensity(-1, 1), 1);
+  const kmh = (v) => windStorm({ speed: v / 3.6, from: 270 });
+  assert.equal(kmh(40), 0);
+  assert.ok(kmh(65) > 0 && kmh(65) < 1);
+  assert.equal(kmh(90), 1);
+  assert.ok(windStorm({ speed: 15, from: 270, gust: 25 }) > windStorm({ speed: 15, from: 270 }), "gusts count");
+  // the ranks spread evenly through each layer, so a thicker snow adds flakes at every depth
+  const all = flakes(1), far = all.filter((f) => f[11] < .5);
+  const share = (list, d) => list.filter((f) => f[15] < d).length / list.length;
+  assert.ok(Math.abs(share(far, .5) - .5) < .02 && Math.abs(share(all, .5) - .5) < .02);
 });

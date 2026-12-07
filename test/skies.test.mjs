@@ -7,7 +7,7 @@ import { windPush } from "../src/gpu-layer.js";
 // one drop's attributes back out of the vertex array (the first of its four vertices)
 const drops = (...args) => {
   const { vertices, count } = raindrops(...args);
-  return Array.from({ length: count }, (_, i) => [...vertices.slice(i * 4 * RAIN_STRIDE, i * 4 * RAIN_STRIDE + 8)]);
+  return Array.from({ length: count }, (_, i) => [...vertices.slice(i * 4 * RAIN_STRIDE, i * 4 * RAIN_STRIDE + 8), vertices[i * 4 * RAIN_STRIDE + 10]]);
 };
 
 test("every raindrop is where it started when the clock wraps, so the rain never jumps", () => {
@@ -15,7 +15,9 @@ test("every raindrop is where it started when the clock wraps, so the rain never
     if (d[7] < 0) continue;  // a splash
     const [x0, y0] = dropAt(d, 0), [x1, y1] = dropAt(d, 1);
     assert.ok(Math.abs(x0 - x1) < 1e-6 && Math.abs(y0 - y1) < 1e-6, `drop moved ${x1 - x0}, ${y1 - y0}`);
-    assert.ok(Number.isInteger(d[4]) && d[4] > 0 && Number.isInteger(d[5]), "whole cycles in the period");
+    const [x2] = dropAt(d, 0, 0), [x3] = dropAt(d, 0, 1);  // the wind's clock wraps unseen too
+    assert.ok(Math.abs(x2 - x3) < 1e-6);
+    assert.ok(Number.isInteger(d[4]) && d[4] > 0 && Number.isInteger(d[5]) && Number.isInteger(d[8]), "whole cycles in the period");
   }
 });
 
@@ -90,9 +92,11 @@ test("the wind leans the rain: calm none, a gale fully, westerlies to the right"
   assert.equal(windPush({ speed: 25, from: 270 }), 1);
   assert.equal(windPush({ speed: 25, from: 90 }), -1);
   assert.ok(windPush({ speed: 11, from: 250 }) > 0 && windPush({ speed: 11, from: 250 }) < 1);
-  const lean = (push) => drops("storm", 1, 5, [], push).filter((d) => d[7] >= 0).reduce((a, d) => a + d[5] / d[4], 0);
+  // across for each unit down at a push: the kind's own lean plus the wind's (the shader adds push times d[8])
+  const rain = drops("storm", 1).filter((d) => d[7] >= 0);
+  const lean = (push) => rain.reduce((a, d) => a + (d[5] + push * d[8]) * RAIN_SPAN[0] / (d[4] * RAIN_SPAN[1]), 0) / rain.length;
   assert.ok(lean(1) > lean(0) * 2 && lean(-1) < 0, "a gale tilts the streaks, either way");
-  for (const d of drops("storm", 1, 5, [], -1)) assert.ok(Number.isInteger(d[4]) && Number.isInteger(d[5]), "still whole cycles");
+  assert.ok(lean(1) - lean(0) < .26, `but only a little: ${lean(1) - lean(0)} more across for each unit down`);
 });
 
 test("drops on the glass run together when they touch, and a runner takes only what lies ahead of it", () => {

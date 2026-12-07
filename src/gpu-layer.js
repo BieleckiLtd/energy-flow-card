@@ -15,6 +15,10 @@ export function windPush(wind) {
   return Math.round((Math.sin((wind.from ?? 270) * Math.PI / 180) > 0 ? -1 : 1) * strength * 10) / 10;
 }
 
+// A new wind is eased to, not jumped to: the snow, the rain and the clouds move on at its pace over a few seconds.
+// The ease's time constant (s).
+export const WIND_EASE = 2.5;
+
 // How far past a gale the wind is: 0 up to about 45 km/h, 1 from about 90 km/h (a storm), where snow turns to a
 // blizzard. Gusts (wind.gust, m/s, when the weather gives them) count for a little.
 export function windStorm(wind) {

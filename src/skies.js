@@ -16,7 +16,7 @@
 // focus), leaning with the wind, each a quad whose fall the vertex shader works out from the clock; and the svg's
 // splashes on the roof, rings that spread and fade, drawn with them. On Medium and High; Low keeps the svg's still
 // streaks and no splashes.
-import { GpuLayer, windPush, windStorm } from "./gpu-layer.js";
+import { GpuLayer, windPush, windStorm, WIND_EASE } from "./gpu-layer.js";
 import { seeded } from "./winter.js";
 
 const fract = (v) => v - Math.floor(v);
@@ -214,24 +214,30 @@ export class CloudSky extends GpuLayer {
     // The deck drifts on clocks of its own: across (signed, the way the wind blows) and on (towards the eye), each
     // run faster in a wind, so a change of wind changes their pace and nothing jumps. Calm, it drifts as it always
     // did, slowly to the left.
+    // Their paces ease to a new wind over a few seconds (at once while held still).
     const push = this.push || 0, storm = this.storm || 0;
     if (this.clockAt === undefined) this.across = this.on = now / 1000 % CLOUD_PERIOD;
-    const dt = this.clockAt === undefined ? 0 : Math.min(.25, Math.max(0, now - this.clockAt) / 1000);
+    const live = this.running(), dt = live && this.clockAt !== undefined ? Math.min(.25, Math.max(0, now - this.clockAt) / 1000) : 0;
     this.clockAt = now;
-    const pace = 1 + 9 * Math.abs(push) + 6 * storm;
-    this.across = (this.across + dt * (push ? -Math.sign(push) * pace : 1)) % CLOUD_PERIOD;
-    this.on = (this.on + dt * pace) % CLOUD_PERIOD;
+    const pace = 1 + 9 * Math.abs(push) + 6 * storm, k = live ? 1 - Math.exp(-dt / WIND_EASE) : 1;
+    const aimX = push ? -Math.sign(push) * pace : 1;
+    this.paceX = (this.paceX ?? aimX) + (aimX - (this.paceX ?? aimX)) * k;
+    this.thick = (this.thick ?? storm) + (storm - (this.thick ?? storm)) * k;  // a storm's thickening, eased too
+    this.paceY = (this.paceY ?? pace) + (pace - (this.paceY ?? pace)) * k;
+    this.across = (this.across + dt * this.paceX) % CLOUD_PERIOD;
+    this.on = (this.on + dt * this.paceY) % CLOUD_PERIOD;
     const tx = this.across / CLOUD_PERIOD, ty = this.on / CLOUD_PERIOD, warp = (now / 1000 % CLOUD_PERIOD) / CLOUD_PERIOD;
     gl.uniform4fv(u.u_drift, CLOUD_DRIFT.map((n, i) => fract(n * (i % 2 ? ty : tx))));
     gl.uniform4fv(u.u_warp, CLOUD_WARP.map((n) => fract(n * warp)));
     // a storm lowers the deck into one thick, dark sheet
-    gl.uniform4f(u.u_look, look.cover - .1 * storm, look.core + .12 * storm, look.reach + 80 * storm, look.soft);
+    const thick = this.thick;
+    gl.uniform4f(u.u_look, look.cover - .1 * thick, look.core + .12 * thick, look.reach + 80 * thick, look.soft);
     const inks = CLOUD_INKS[this.light ? "light" : "dark"];
     const [lit, shade] = RAINY.has(this.weather) ? inks.rain : this.weather === "snow" ? inks.snow : inks.day;
     const mix = (a, b) => a.map((v, i) => v + (b[i] - v) * this.dark);
     gl.uniform3fv(u.u_lit, mix(lit, inks.night[0]));
     gl.uniform3fv(u.u_shade, mix(shade, inks.night[1]));
-    gl.uniform1f(u.u_alpha, this.fade * Math.min(.95, look.alpha + .2 * storm) * (1 - .2 * this.dark));
+    gl.uniform1f(u.u_alpha, this.fade * Math.min(.95, look.alpha + .2 * thick) * (1 - .2 * this.dark));
     gl.uniform1f(u.u_unit, 1170 / this.width);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
@@ -362,6 +368,9 @@ const RAIN_SURGE = [[1, 4, 0], [-2, 9, 1.3]];  // curtains: [waves across the pi
 const RAIN_LULL = .45;  // the most of the drops a lull takes away
 // how gusty each kind of rain is (a strong wind makes any of it gustier)
 const RAIN_GUSTY = { drizzle: 0, rain: .35, heavy: .75, storm: 1 };
+// A gale (push ±1) tilts the rain by this much more across for each unit down (about 12°): even a gale's rain still
+// falls mostly down. It eases to a new wind (see WIND_EASE).
+const RAIN_WIND = .22;
 export const gustiness = (kind, push = 0) => Math.min(1, (RAIN_GUSTY[kind] ?? .35) + .4 * Math.abs(push));
 
 // What the gusts do at a place in the fall (x, y: 0 to 1 across and down the span) and time t (0 to 1 through the
@@ -377,8 +386,8 @@ export function rainGust(x, y, t, gusty) {
 
 // The drops as vertices (four per drop, far ones first, then the splashes) and the quads' indices. share: the part of
 // each layer drawn. splashes: the svg's, [x, y, rx, ry, seconds, delay] each (every other one on Medium and in drizzle,
-// as the svg's). push: the wind (see windPush).
-export function raindrops(kind = "rain", share = 1, seed = 5, splashes = [], push = 0) {
+// as the svg's). Each drop also says how far across the wind carries it (at a push of one; see RAIN_WIND).
+export function raindrops(kind = "rain", share = 1, seed = 5, splashes = []) {
   const rnd = seeded(seed), pick = ([a, b]) => a + (b - a) * rnd(), how = RAIN_KINDS[kind] || RAIN_KINDS.rain;
   const cycles = (perSecond) => Math.round(perSecond * RAIN_PERIOD);
   const drops = [];
@@ -387,19 +396,21 @@ export function raindrops(kind = "rain", share = 1, seed = 5, splashes = [], pus
     for (let i = 0; i < n; i++) {
       // leaning with the wind, a little: push (−1 to 1, strong wind from the right or the left) tilts it up to about
       // 12° more, so even a gale's rain still falls mostly down
-      const speed = pick(layer.fall) * how.speed, lean = how.lean * (.85 + .3 * rnd()) + .22 * push;
+      // (the wind's share is not baked in: the shader is told how far the wind has carried the rain, see paint)
+      const speed = pick(layer.fall) * how.speed, lean = how.lean * (.85 + .3 * rnd());
       drops.push([rnd(), rnd(), pick(layer.length) * how.length, pick(layer.width),
-        Math.max(1, cycles(speed / RAIN_SPAN[1])), cycles(lean * speed / RAIN_SPAN[0]), pick(layer.alpha), layer.soft]);
+        Math.max(1, cycles(speed / RAIN_SPAN[1])), cycles(lean * speed / RAIN_SPAN[0]), pick(layer.alpha), layer.soft,
+        cycles(RAIN_WIND * speed / RAIN_SPAN[0])]);
     }
   }
   splashes.forEach(([x, y, rx, ry, seconds, delay], i) => {
     if (i % 2 && (share < 1 || kind === "drizzle")) return;
     const n = Math.max(1, cycles(1 / seconds));  // whole splashes in the period, each about as long as the svg's
-    drops.push([x, y, rx, ry, n, fract(-delay / seconds), .42, -1]);
+    drops.push([x, y, rx, ry, n, fract(-delay / seconds), .42, -1, 0]);
   });
   const vertices = new Float32Array(drops.length * 4 * RAIN_STRIDE), indices = new Uint16Array(drops.length * 6);
   drops.forEach((d, i) => {
-    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([cx, cy], k) => vertices.set([...d, cx, cy, 0, 0], (i * 4 + k) * RAIN_STRIDE));
+    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([cx, cy], k) => vertices.set([...d.slice(0, 8), cx, cy, d[8], 0], (i * 4 + k) * RAIN_STRIDE));
     indices.set([0, 1, 2, 1, 3, 2].map((k) => i * 4 + k), i * 6);
   });
   return { vertices, indices, count: drops.length };
@@ -412,17 +423,19 @@ export function splashesIn(svg) {
     parseFloat(el.style.animationDuration) || 2, parseFloat(el.style.animationDelay) || 0]);
 }
 
-// Where a drop's middle is at a time t (0 to 1 through the period): the vertex shader's sums, for the tests.
-export function dropAt(d, t) {
-  return [fract(d[0] + d[5] * t) * RAIN_SPAN[0] - RAIN_MARGIN, fract(d[1] + d[4] * t) * RAIN_SPAN[1] - RAIN_MARGIN];
+// Where a drop's middle is at a time t (0 to 1 through the period), with the wind's carry so far (0 to 1, the
+// shader's clock): the vertex shader's sums, for the tests.
+export function dropAt(d, t, carried = 0) {
+  return [fract(d[0] + d[5] * t + (d[8] || 0) * carried) * RAIN_SPAN[0] - RAIN_MARGIN, fract(d[1] + d[4] * t) * RAIN_SPAN[1] - RAIN_MARGIN];
 }
 
 const RAIN_VERTEX = `
 attribute vec4 a_a;  // where it starts (0 to 1 across and down), length, width (units); a splash: where, its radii
 attribute vec4 a_b;  // falls and drifts across (whole cycles in the period), alpha, softness; a splash: splashes in
                      // the period, phase, alpha, -1
-attribute vec4 a_c;  // the quad's corner
+attribute vec4 a_c;  // the quad's corner, carried by the wind (whole cycles in the period at a push of one)
 uniform float u_t, u_unit, u_gust;  // through the period (0 to 1); picture units per pixel; gustiness
+uniform vec2 u_wind;  // how far the wind has carried the rain (0 to 1, a clock at its pace) and its push now
 varying vec2 v_uv;
 varying vec3 v_f;  // alpha, softness, a pixel across in the quad's units
 varying vec3 v_r;  // a splash's radii now and its line's width (units); none for a drop
@@ -443,7 +456,7 @@ void main() {
     return;
   }
   v_r = vec3(0.);
-  vec2 f = vec2(fract(a_a.x + a_b.y * u_t), fract(a_a.y + a_b.x * u_t));
+  vec2 f = vec2(fract(a_a.x + a_b.y * u_t + a_c.z * u_wind.x), fract(a_a.y + a_b.x * u_t));
   // the gusts (see rainGust): shifted across, and the streak turned along its path, d(across)/d(down) and /d(time)
   float across = 0., slope = 0., drift = 0., surge = 0.;
   if (u_gust > 0.) {
@@ -451,7 +464,7 @@ ${RAIN_LEAN.map(([u, n, ph]) => `    { float k = TAU * ${num(n)} * u_t + ${num(p
 ${RAIN_BEND.map(([u, m, n, ph]) => `    { float k = TAU * (${num(m)} * f.y + ${num(n)} * u_t) + ${num(ph)}; across += ${num(u)} * sin(k); slope += ${num(u)} * TAU * ${num(m)} * cos(k); drift += ${num(u)} * TAU * ${num(n)} * cos(k); }`).join("\n")}
 ${RAIN_SURGE.map(([m, n, ph]) => `    surge += sin(TAU * (${num(m)} * f.x + ${num(n)} * u_t) + ${num(ph)}) / ${num(RAIN_SURGE.length)};`).join("\n")}
   }
-  vec2 dir = normalize(vec2(a_b.y * SPAN.x + u_gust * (slope * a_b.x + drift), a_b.x * SPAN.y)), side = vec2(-dir.y, dir.x);
+  vec2 dir = normalize(vec2((a_b.y + a_c.z * u_wind.y) * SPAN.x + u_gust * (slope * a_b.x + drift), a_b.x * SPAN.y)), side = vec2(-dir.y, dir.x);
   vec2 at = f * SPAN - ${RAIN_MARGIN}. + vec2(u_gust * across, 0.);
   // never thinner than a pixel and a half: a finer streak is drawn wider and fainter instead of flickering
   float w = max(a_a.w, 1.5 * u_unit);
@@ -493,7 +506,7 @@ export class RainFall extends GpuLayer {
   }
 
   build(gl) {
-    const program = this.program(RAIN_VERTEX, RAIN_FRAGMENT, ["u_t", "u_unit", "u_gust", "u_ink", "u_alpha"]);
+    const program = this.program(RAIN_VERTEX, RAIN_FRAGMENT, ["u_t", "u_unit", "u_gust", "u_wind", "u_ink", "u_alpha"]);
     if (!program) return false;
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer());
@@ -509,11 +522,10 @@ export class RainFall extends GpuLayer {
   show(on, level, weather, wind) {
     if (this.failed) return;
     const kind = on && RAIN_KINDS[weather] ? weather : this.kind || "rain", share = level === "high" ? 1 : .6;
-    const push = on ? windPush(wind) : this.push ?? 0;
-    if (kind !== this.kind || share !== this.share || push !== this.push) {
+    if (on) this.push = windPush(wind);
+    if (kind !== this.kind || share !== this.share) {
       this.splashes ??= splashesIn(this.svg);
-      const { vertices, indices, count } = raindrops(kind, share, 5, this.splashes, push);
-      this.push = push;
+      const { vertices, indices, count } = raindrops(kind, share, 5, this.splashes);
       const gl = this.gl;
       gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
@@ -529,7 +541,7 @@ export class RainFall extends GpuLayer {
 
   attach() { this.view.overlay(this.canvas, 1); }
   fit() { return this.view.fit(this.canvas, Math.min(this.view.densityCap, 2), this.level === "high" ? 2048 : 1280); }
-  look() { return `${this.kind}|${this.share}|${this.dark}|${this.light}`; }
+  look() { return `${this.kind}|${this.share}|${this.push}|${this.dark}|${this.light}`; }
   lost() { this.view.rainLost(); }
   gone() { this.view.rainGone(); }
 
@@ -537,8 +549,15 @@ export class RainFall extends GpuLayer {
     const gl = this.gl, u = this.u;
     gl.uniform1f(u.u_t, (now / 1000 % RAIN_PERIOD) / RAIN_PERIOD);
     gl.uniform1f(u.u_unit, 1170 / this.width);
+    // the wind now, easing to the reading's (at once while held still), and how far it has carried the rain
+    const live = this.running(), aim = this.push || 0;
+    const dt = live && this.clockAt !== undefined ? Math.min(.25, Math.max(0, now - this.clockAt) / 1000) : 0;
+    this.clockAt = now;
+    this.blow = live && this.blow !== undefined ? this.blow + (aim - this.blow) * (1 - Math.exp(-dt / WIND_EASE)) : aim;
+    this.carried = (((this.carried ?? 0) + dt * this.blow) % RAIN_PERIOD + RAIN_PERIOD) % RAIN_PERIOD;
+    gl.uniform2f(u.u_wind, this.carried / RAIN_PERIOD, this.blow);
     // held still, no gusts: the streaks stand as they were laid out
-    gl.uniform1f(u.u_gust, this.running() ? gustiness(this.kind, this.push) : 0);
+    gl.uniform1f(u.u_gust, live ? gustiness(this.kind, this.blow) : 0);
     // pale streaks on the dark picture, grey-blue ones on the light picture's pale sky
     if (this.light) gl.uniform3f(u.u_ink, .3, .36, .45); else gl.uniform3f(u.u_ink, .82, .88, .96);
     gl.uniform1f(u.u_alpha, this.fade * (this.light ? 1.1 : 1) * (1 - .2 * this.dark));

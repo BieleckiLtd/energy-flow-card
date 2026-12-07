@@ -1957,10 +1957,12 @@ export class EnergyFlowView {
     // snow and the clouds; past a gale, snow is a blizzard that hides the sun and the moon
     this.wind = state.wind || null;
     const storm = weather === "snow" ? windStorm(this.wind) : 0;
-    if (state.sky !== this.lastSky || weather !== this.lastSkyWeather || storm !== this.storm) {
+    // by what it says, not which object: a page that works the sky out afresh for every reading sends a new one each time
+    const sky = state.sky ? JSON.stringify(state.sky) : "";
+    if (sky !== this.lastSky || weather !== this.lastSkyWeather || storm !== this.storm) {
       this.storm = storm;
       this.updateSky(state.sky, weather);
-      this.lastSky = state.sky;
+      this.lastSky = sky;
       this.lastSkyWeather = weather;
     }
     this.temperature(state.temperature);
@@ -2093,7 +2095,13 @@ export class EnergyFlowView {
     this.svg.classList.toggle("ef-hot", hot);
     const frost = missing(celsius) ? 0 : Math.max(0, Math.min(1, (FROST_START - celsius) / (FROST_START - FROST_FULL)));
     this.svg.classList.toggle("ef-frosty", frost > 0);
-    this.svg.style.setProperty("--ef-frost", frost.toFixed(2));
+    // on the frost's own parts, not the root: a custom property on the root restyles every element of the picture
+    const level = frost.toFixed(2);
+    if (level !== this.frostShown) {
+      this.frostShown = level;
+      this.frostParts ??= [...this.svg.querySelectorAll(".ef-frost")];
+      for (const el of this.frostParts) el.style.setProperty("--ef-frost", level);
+    }
     this.frostLevel = frost;
     if (hot) {
       this.shimmer ??= new HeatShimmer(this.svg, this);
