@@ -968,6 +968,8 @@ const LEVELS = {
   low: { cap: 1, maxWidth: 640, shimmer: false, fps: 30, label: "Low" },
 };
 const OLD_EFFECTS = { full: "high", reduced: "low" };  // the names in 0.4.0
+// The svg's own snow and rain, which stand still on Low (.ef-low in the svg's style).
+const LOW_STILL = new Set(["ef-snow-a", "ef-snow-b", "ef-fall"]);
 export const effectsLevel = (value) => OLD_EFFECTS[value] ?? (EFFECTS.includes(value) ? value : "auto");
 const EFFECTS_KEY = "energy-flow-card.effects";
 const WATCH_TIME = 60000;  // ms of moving picture per verdict
@@ -1243,13 +1245,17 @@ export class EnergyFlowView {
     // playState: reading it settles the styles again for each animation in turn (30 ms).
     if (run) {
       // only those still there: CSS cancels one whose rule went while it rested (the stars when rain came)
-      if (this.held) for (const a of this.svg.getAnimations({ subtree: true })) if (this.held.has(a)) a.play();
+      const still = this.level === "low" ? LOW_STILL : null;
+      if (this.held) for (const a of this.svg.getAnimations({ subtree: true })) if (this.held.has(a) && !still?.has(a.animationName)) a.play();
       this.held = null;
       return;
     }
     this.held ??= new Set();
+    const low = this.level === "low";
     for (const a of this.svg.getAnimations({ subtree: true })) {
       if (!a.animationName || this.held.has(a)) continue;  // CSS animations only: transitions finish as they would
+      // held still by CSS on Low: play() later would set them falling for good (it outranks animation-play-state)
+      if (low && LOW_STILL.has(a.animationName)) continue;
       a.pause();
       this.held.add(a);
     }

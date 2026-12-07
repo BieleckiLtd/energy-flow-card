@@ -678,8 +678,8 @@
 .ef.ef-low :is([filter="url(#ef-contact-shadow)"],[filter="url(#ef-array-shadow)"],[filter="url(#ef-car-touch)"],[filter="url(#ef-optical-blur)"],[filter="url(#ef-xmas-frost)"]){filter:none}
 .ef.ef-low :is(#ef-b1-battery,#ef-b2-battery,#ef-ev-charger,#ef-car [stroke="#d3262f"]){filter:none}
 /* On low detail, hold rain streaks and snowflakes at their staggered mid-air positions instead of repainting the whole
-   SVG at 60 fps on every frame. */
-.ef.ef-low #ef-rain .ef-streaks path,.ef.ef-low #ef-snow circle{animation-play-state:paused}
+   SVG at 60 fps on every frame. Important: the rules that start them are more specific (view.js LOW_STILL). */
+.ef.ef-low #ef-rain .ef-streaks path,.ef.ef-low #ef-snow circle{animation-play-state:paused!important}
 /* Low detail without WebGL: 4 stepped dashes per pulse instead of 51 (cuts animated SVG elements by ~12x). */
 .ef.ef-low.ef-no-gl .ef-pulse{display:none}
 .ef.ef-low.ef-no-gl :is(.ef-p10,.ef-p25,.ef-p40,.ef-p51){display:inline}
