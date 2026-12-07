@@ -126,8 +126,10 @@ your home location. Any other weather integration (OpenWeatherMap, Pirate Weathe
 Rain, snow, fog and storms come from the entity's state. The sun and moon are worked out from Home Assistant's
 location (or `latitude`/`longitude`), so they need nothing. Under a clear sky the sun glows with a soft halo and a
 faint lens flare, warming as it sinks; behind cloud only its disc shows. Dawn and dusk tint the sky and the clouds
-in pastels, overcast skies are a cool slate blue and nights a deep navy. Wind (the entity's wind speed and
-direction) slants the rain and drives the snow, and in heavy rain on `high` fine drops bead on the glass, and now and
+in pastels, overcast skies are a cool slate blue and nights a deep navy. Wind (the entity's wind speed, gusts and
+direction) slants the rain, drives the snow and races the clouds along; past about 45 km/h snow starts to blow
+into a blizzard, in full by about 90 km/h: thick snow driven nearly level in passing sheets, a whiteout that hides
+the sun and snow streaming over the ground (on `medium` and `high`). In heavy rain on `high` fine drops bead on the glass, and now and
 then a heavy one creeps or drips down, leaving a trail. Snow leaves a little on the panels.
 
 The temperature changes the picture too: above 30 °C hot air shimmers over the sky and roofs, and below 3 °C

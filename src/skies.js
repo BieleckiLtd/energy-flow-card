@@ -16,7 +16,7 @@
 // focus), leaning with the wind, each a quad whose fall the vertex shader works out from the clock; and the svg's
 // splashes on the roof, rings that spread and fade, drawn with them. On Medium and High; Low keeps the svg's still
 // streaks and no splashes.
-import { GpuLayer, windPush } from "./gpu-layer.js";
+import { GpuLayer, windPush, windStorm } from "./gpu-layer.js";
 import { seeded } from "./winter.js";
 
 const fract = (v) => v - Math.floor(v);
@@ -107,6 +107,8 @@ export function cloudNoise(size = 256, seed = 11) {
   return data;
 }
 let noise = null;
+// The noise, worked out on first use and shared by every layer that needs it (the clouds, the blizzard's sheets).
+export function sharedNoise() { return noise ??= cloudNoise(); }
 
 const CLOUD_VERTEX = `attribute vec2 a;varying vec2 v_p;
 void main(){v_p=vec2((a.x*.5+.5)*1170.,(.5-a.y*.5)*${CLOUD_BAND}.);gl_Position=vec4(a,0.,1.);}`;
@@ -169,9 +171,8 @@ export class CloudSky extends GpuLayer {
     const at = gl.getAttribLocation(program, "a");
     gl.enableVertexAttribArray(at);
     gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
-    noise ??= cloudNoise();
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, noise);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, sharedNoise());
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -181,10 +182,15 @@ export class CloudSky extends GpuLayer {
     return true;
   }
 
-  // Cloudy or not, and what weather (the reading's own: "partly" has fewer clouds than "cloudy").
-  show(on, level, weather) {
+  // Cloudy or not, what weather (the reading's own: "partly" has fewer clouds than "cloudy") and what wind: a gale
+  // races the deck along with it, and a storm thickens it.
+  show(on, level, weather, wind) {
     if (this.failed) return;
-    if (on) this.weather = CLOUD_LOOKS[weather] ? weather : "cloudy";
+    if (on) {
+      this.weather = CLOUD_LOOKS[weather] ? weather : "cloudy";
+      this.push = windPush(wind);
+      this.storm = windStorm(wind);
+    }
     // read here, after each reading, not on every frame
     this.dark = parseFloat(this.svg.style.getPropertyValue("--ef-darkness")) || 0;
     this.light = this.svg.classList.contains("ef-light");
@@ -199,22 +205,33 @@ export class CloudSky extends GpuLayer {
   }
   // drifting at a calm rate; held still on Low, as the svg's clouds are
   fps() { return this.level === "high" ? 30 : this.level === "medium" ? 20 : 0; }
-  look() { return `${this.weather}|${this.dark}|${this.light}`; }
+  look() { return `${this.weather}|${this.dark}|${this.light}|${this.storm}`; }
   lost() { this.view.cloudsLost(); }
   gone() { this.view.cloudsGone(); }
 
   paint(now) {
     const gl = this.gl, u = this.u, look = CLOUD_LOOKS[this.weather] || CLOUD_LOOKS.cloudy;
-    const t = (now / 1000 % CLOUD_PERIOD) / CLOUD_PERIOD;
-    gl.uniform4fv(u.u_drift, CLOUD_DRIFT.map((n) => fract(n * t)));
-    gl.uniform4fv(u.u_warp, CLOUD_WARP.map((n) => fract(n * t)));
-    gl.uniform4f(u.u_look, look.cover, look.core, look.reach, look.soft);
+    // The deck drifts on clocks of its own: across (signed, the way the wind blows) and on (towards the eye), each
+    // run faster in a wind, so a change of wind changes their pace and nothing jumps. Calm, it drifts as it always
+    // did, slowly to the left.
+    const push = this.push || 0, storm = this.storm || 0;
+    if (this.clockAt === undefined) this.across = this.on = now / 1000 % CLOUD_PERIOD;
+    const dt = this.clockAt === undefined ? 0 : Math.min(.25, Math.max(0, now - this.clockAt) / 1000);
+    this.clockAt = now;
+    const pace = 1 + 9 * Math.abs(push) + 6 * storm;
+    this.across = (this.across + dt * (push ? -Math.sign(push) * pace : 1)) % CLOUD_PERIOD;
+    this.on = (this.on + dt * pace) % CLOUD_PERIOD;
+    const tx = this.across / CLOUD_PERIOD, ty = this.on / CLOUD_PERIOD, warp = (now / 1000 % CLOUD_PERIOD) / CLOUD_PERIOD;
+    gl.uniform4fv(u.u_drift, CLOUD_DRIFT.map((n, i) => fract(n * (i % 2 ? ty : tx))));
+    gl.uniform4fv(u.u_warp, CLOUD_WARP.map((n) => fract(n * warp)));
+    // a storm lowers the deck into one thick, dark sheet
+    gl.uniform4f(u.u_look, look.cover - .1 * storm, look.core + .12 * storm, look.reach + 80 * storm, look.soft);
     const inks = CLOUD_INKS[this.light ? "light" : "dark"];
     const [lit, shade] = RAINY.has(this.weather) ? inks.rain : this.weather === "snow" ? inks.snow : inks.day;
     const mix = (a, b) => a.map((v, i) => v + (b[i] - v) * this.dark);
     gl.uniform3fv(u.u_lit, mix(lit, inks.night[0]));
     gl.uniform3fv(u.u_shade, mix(shade, inks.night[1]));
-    gl.uniform1f(u.u_alpha, this.fade * look.alpha * (1 - .2 * this.dark));
+    gl.uniform1f(u.u_alpha, this.fade * Math.min(.95, look.alpha + .2 * storm) * (1 - .2 * this.dark));
     gl.uniform1f(u.u_unit, 1170 / this.width);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }

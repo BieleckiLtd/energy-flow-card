@@ -638,16 +638,19 @@ export class EnergyFlowCard extends HTMLElement {
     };
   }
 
-  // The weather entity's wind: its speed in m/s and the bearing it blows from (degrees), or null.
+  // The weather entity's wind: its speed in m/s, the bearing it blows from (degrees) and its gusts (m/s, when the
+  // entity gives them), or null.
   wind() {
     const attrs = this.config.weather && this._hass.states[this.config.weather]?.attributes;
     const speed = parseFloat(attrs?.wind_speed);
     if (!Number.isFinite(speed)) return null;
     const unit = String(attrs.wind_speed_unit || this._hass.config?.unit_system?.wind_speed || "km/h").toLowerCase();
-    const ms = unit.includes("m/s") ? speed : unit.includes("mph") ? speed * .44704 : unit.includes("kn") ? speed * .514444
-      : unit.includes("ft/s") ? speed * .3048 : speed / 3.6;
-    const from = parseFloat(attrs.wind_bearing);
-    return { speed: ms, from: Number.isFinite(from) ? from : 270 };
+    const ms = (v) => unit.includes("m/s") ? v : unit.includes("mph") ? v * .44704 : unit.includes("kn") ? v * .514444
+      : unit.includes("ft/s") ? v * .3048 : v / 3.6;
+    const from = parseFloat(attrs.wind_bearing), gust = parseFloat(attrs.wind_gust_speed);
+    const wind = { speed: ms(speed), from: Number.isFinite(from) ? from : 270 };
+    if (Number.isFinite(gust)) wind.gust = ms(gust);
+    return wind;
   }
 
   // A temperature sensor if one is set, else the weather entity's own temperature; °F is converted.

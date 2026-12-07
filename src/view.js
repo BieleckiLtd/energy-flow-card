@@ -1,7 +1,8 @@
 export { dashPattern } from "./pulse-painter.js";
 import { compileProgram, fadeLevel, PULSE_BOX, PULSE_FADE, PULSE_SPEED, PulsePainter } from "./pulse-painter.js";
-import { GlassFrost, WinterSnow } from "./winter.js";
+import { Blizzard, GlassFrost, WinterSnow } from "./winter.js";
 import { CloudSky, GlassDrops, RainFall, SunGlare } from "./skies.js";
+import { windStorm } from "./gpu-layer.js";
 // The picture of the house and what it does: readings in, moving pulses, labels, sky and weather out.
 // One view per card. It owns the inlined SVG and updates it in place, so its animations run on between updates.
 
@@ -435,6 +436,10 @@ class HeatShimmer {
 // An element that what is laid over it is placed against. Home Assistant makes a card (and the first readings go in)
 // before it is on the page, when nothing has a computed position yet: anything but a known one counts as static.
 // Otherwise the canvases are placed against some element outside the card and stay behind when the card moves.
+// The labels' svg as a plain layer over the picture: SVG's own defaults, whatever the page's rules for svg say.
+const LABEL_LAYER = "position:absolute;left:0;top:0;width:100%;height:100%;display:block;overflow:visible;pointer-events:none;"
+  + "fill:#000;stroke:none;stroke-width:1;stroke-linecap:butt;stroke-linejoin:miter;letter-spacing:normal";
+
 function positioned(el) {
   if (!/^(relative|absolute|fixed|sticky)$/.test(getComputedStyle(el).position)) el.style.position = "relative";
 }
@@ -1095,6 +1100,7 @@ export class EnergyFlowView {
     this.pulseProfile = pulseProfile;
     container.innerHTML = svgText;
     this.svg = container.querySelector("svg");
+    this.liftLabels();
     this.cfg = DEFAULTS;
     this.cadenceRoutes = [];
     this.cycleDistance = 0;
@@ -1173,6 +1179,7 @@ export class EnergyFlowView {
     this.shimmer?.sync();
     this.pulses?.sync();
     this.snow?.sync();
+    this.blizzard?.sync();
     this.clouds?.sync();
     this.rain?.sync();
     this.glare?.sync();
@@ -1199,6 +1206,9 @@ export class EnergyFlowView {
     for (const timer of Object.values(this.goneTimers || {})) clearTimeout(timer);
     document.removeEventListener("visibilitychange", this.onVisibility);
     this.observer?.disconnect();
+    this.labelMirror?.disconnect();
+    this.labelResizer?.disconnect();
+    this.labelBox?.remove();
     removeEventListener(EFFECTS_KEY, this.onEffects);
     this.motion.removeEventListener?.("change", this.onMotion);
     this.watch.stop();
@@ -1207,6 +1217,7 @@ export class EnergyFlowView {
     this.shimmer?.destroy();
     this.pulses?.destroy();
     this.snow?.destroy();
+    this.blizzard?.destroy();
     this.clouds?.destroy();
     this.rain?.destroy();
     this.glare?.destroy();
@@ -1244,7 +1255,46 @@ export class EnergyFlowView {
     }
   }
 
-  part(id) { return this.svg.getElementById(id); }
+  part(id) { return this.svg.getElementById(id) || this.labelSvg?.getElementById(id) || null; }
+
+  // The labels on an svg of their own over every layer (the pulses, the clouds, the sun's glare, the snow, the rain,
+  // the drops and the frost on the glass), so nothing is ever drawn over them. It lies exactly over the picture with
+  // the same view box, and copies the picture's root (classes, data and style) so the labels' rules and colours
+  // apply as they did inside it.
+  liftLabels() {
+    const labels = this.svg.getElementById("ef-labels");
+    if (!labels) return;
+    const box = this.labelBox = document.createElement("div");
+    box.setAttribute("aria-hidden", "true");
+    box.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none";
+    const top = this.labelSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    top.setAttribute("viewBox", "0 0 1170 1408");
+    labels.style.pointerEvents = "auto";  // a tap on a label still opens its details
+    top.append(labels);
+    box.append(top);
+    this.overlay(box, 3);
+    this.mirrorLabels();
+    this.labelMirror = typeof MutationObserver === "function" ? new MutationObserver(() => this.mirrorLabels()) : null;
+    this.labelMirror?.observe(this.svg, { attributes: true, attributeFilter: ["class", "style", "data-weather", "data-time"] });
+    this.labelResizer = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.fitLabels()) : null;
+    this.labelResizer?.observe(this.svg);
+  }
+
+  // At once where the labels must not animate (the first readings, a swap), else as the root changes (above).
+  mirrorLabels() {
+    const top = this.labelSvg;
+    if (!top) return;
+    for (const name of ["class", "data-weather", "data-time"]) {
+      const value = this.svg.getAttribute(name);
+      if (value === null) top.removeAttribute(name);
+      else if (top.getAttribute(name) !== value) top.setAttribute(name, value);
+    }
+    // the picture's own custom properties, then what makes it a plain layer (a page's own svg rules kept off it)
+    const style = `${this.svg.getAttribute("style") || ""};${LABEL_LAYER}`;
+    if (top.getAttribute("style") !== style) top.setAttribute("style", style);
+  }
+
+  fitLabels() { if (this.labelBox?.offsetParent) this.fit(this.labelBox); }
 
   // Writes only real changes: parts of the picture are mirrored by <use> copies, which the browser rebuilds
   // (restarting their animations) on every attribute write, even one that sets the same value.
@@ -1304,6 +1354,8 @@ export class EnergyFlowView {
     this.pulses = null;
     this.snow?.destroy();
     this.snow = null;
+    this.blizzard?.destroy();
+    this.blizzard = null;
     this.clouds?.destroy();
     this.clouds = null;
     this.rain?.destroy();
@@ -1322,7 +1374,7 @@ export class EnergyFlowView {
   // The texts stay where they are drawn and slide (a transform, so it can animate) to their centres; the slide
   // animates only when the layout changes, not when a reading changes a label's width.
   placeLabels(both) {
-    this.labelPlaces ??= [...this.svg.querySelectorAll("#ef-b1-label text, #ef-b2-label text, #ef-grid-name, #ef-grid")]
+    this.labelPlaces ??= [...(this.labelSvg || this.svg).querySelectorAll("#ef-b1-label text, #ef-b2-label text, #ef-grid-name, #ef-grid")]
       .map((el) => ({ el, x: Number(el.getAttribute("x")), anchor: el.getAttribute("text-anchor") || "start",
         centre: el.closest("#ef-b1-label") ? 388 : el.closest("#ef-b2-label") ? 495 : 895 }));
     if (this.bothBatteries !== undefined && this.bothBatteries !== both && !this.svg.classList.contains("ef-still")) {
@@ -1690,7 +1742,7 @@ export class EnergyFlowView {
     if (day) this.svg.removeAttribute("data-time");
     else this.attr(this.svg, "data-time", "night");
 
-    const visibility = SKY_VISIBILITY[weather] || 0;
+    const visibility = (SKY_VISIBILITY[weather] || 0) * (1 - .9 * (this.storm || 0));
     const altitude = sun?.altitude ?? 90;
     this.svg.style.setProperty("--ef-darkness", 1 - smoothstep(-13, 10, altitude));
     // Christmas lights are either on or off: on once the sun is a few degrees down, like a timer switch.
@@ -1901,12 +1953,16 @@ export class EnergyFlowView {
 
     const weather = WEATHERS.includes(state.weather) ? state.weather : "cloudy";
     this.attr(this.svg, "data-weather", PICTURE_WEATHER[weather]);
-    if (state.sky !== this.lastSky || weather !== this.lastSkyWeather) {
+    // { speed (m/s), from (degrees), gust (m/s, if given) }: leans the rain, blows the drops on the glass, drives the
+    // snow and the clouds; past a gale, snow is a blizzard that hides the sun and the moon
+    this.wind = state.wind || null;
+    const storm = weather === "snow" ? windStorm(this.wind) : 0;
+    if (state.sky !== this.lastSky || weather !== this.lastSkyWeather || storm !== this.storm) {
+      this.storm = storm;
       this.updateSky(state.sky, weather);
       this.lastSky = state.sky;
       this.lastSkyWeather = weather;
     }
-    this.wind = state.wind || null;  // { speed (m/s), from (degrees) }: leans the rain, blows the drops on the glass
     this.temperature(state.temperature);
     // The pulses on the GPU where the browser can; otherwise the svg's own stay.
     // Made once the picture is on the page: Home Assistant sends the first readings before that, when the dashes have
@@ -1916,6 +1972,7 @@ export class EnergyFlowView {
     const look = lookKey(this.svg);
     if (look !== this.watchedLook) { this.watchedLook = look; this.fine = 0; this.watchFrames(); }
 
+    this.mirrorLabels();  // the labels take the root's classes now, before the layout below
     this.alignLabels();  // the readings changed the labels' widths
     if (this.svg.classList.contains("ef-swap")) {
       this.svg.getBoundingClientRect();  // the house lines swapped with transitions off
@@ -1925,6 +1982,7 @@ export class EnergyFlowView {
       this.svg.getBoundingClientRect();  // lays the lanes out where they are before transitions are switched on
       this.svg.classList.remove("ef-still");
     }
+    this.mirrorLabels();
     this.restAgain();
   }
 
@@ -2062,6 +2120,15 @@ export class EnergyFlowView {
     this.snow?.show(snowing, this.level, this.wind);
     // the svg's own flakes stop (and their animations with them) while the canvas draws the snow
     this.svg.classList.toggle("ef-gl-snow", !!this.snow && snowing);
+    // past a gale, the blown snow of a blizzard under the flakes
+    const blowing = !!this.snow && snowing && windStorm(this.wind) > 0;
+    if (!fancy && this.blizzard) this.blizzardGone();
+    if (blowing && !this.blizzard && !this.blizzardFailed) {
+      const blizzard = new Blizzard(this);
+      if (blizzard.failed) this.blizzardFailed = true;
+      else this.blizzard = blizzard;
+    }
+    this.blizzard?.show(blowing, this.level, this.wind);
     const frost = this.frostLevel || 0;
     if (frost > 0 && !this.glass) this.glass = new GlassFrost(this);
     this.glass?.show(frost);
@@ -2073,6 +2140,10 @@ export class EnergyFlowView {
     this.snow = null;
     this.svg.classList.remove("ef-gl-snow");
   }
+
+  // The blizzard's blown snow has faded away, or the GPU took its context back (then none again).
+  blizzardGone() { this.blizzard?.destroy(); this.blizzard = null; }
+  blizzardLost() { this.blizzard = null; this.blizzardFailed = true; }
 
   // The GPU took the snow's context back: the svg's flakes again, for good.
   snowLost() {
@@ -2093,7 +2164,7 @@ export class EnergyFlowView {
       if (clouds.failed) this.cloudsFailed = true;
       else this.clouds = clouds;
     }
-    this.clouds?.show(cloudy, this.level, this.lastSkyWeather);
+    this.clouds?.show(cloudy, this.level, this.lastSkyWeather, this.wind);
     // the svg's own clouds go (and their drift with them) while the canvas draws the sky's
     this.svg.classList.toggle("ef-gl-clouds", !!this.clouds && cloudy);
     const raining = this.level !== "low" && ["drizzle", "rain", "heavy", "storm"].includes(weather);
@@ -2137,8 +2208,9 @@ export class EnergyFlowView {
   // A layer over the picture lined up with its drawing area (see fitCanvas).
   fit(el, cap, maxWidth, part) { return fitCanvas(el, this.svg, cap, maxWidth, part); }
 
-  // Layers over the picture, in order: the pulses' canvas, the clouds (depth .5), the sun's glare (.6), the snow and rain (depth 1),
-  // the drops on the glass (1.5), the frost on the glass (depth 2).
+  // Layers over the picture, in order: the pulses' canvas, the clouds (depth .5), the sun's glare (.6), a blizzard's
+  // blown snow (.9), the snow and rain (depth 1), the drops on the glass (1.5), the frost on the glass (depth 2) and
+  // the labels over everything (3).
   overlay(el, depth) {
     positioned(this.svg.parentNode);
     positioned(this.svg);
@@ -2155,6 +2227,7 @@ export class EnergyFlowView {
     this.shimmer?.sync();
     this.pulses?.sync();
     this.snow?.sync();
+    this.blizzard?.sync();
     this.clouds?.sync();
     this.rain?.sync();
     this.glare?.sync();

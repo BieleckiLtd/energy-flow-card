@@ -15,6 +15,21 @@ export function windPush(wind) {
   return Math.round((Math.sin((wind.from ?? 270) * Math.PI / 180) > 0 ? -1 : 1) * strength * 10) / 10;
 }
 
+// How far past a gale the wind is: 0 up to about 45 km/h, 1 from about 90 km/h (a storm), where snow turns to a
+// blizzard. Gusts (wind.gust, m/s, when the weather gives them) count for a little.
+export function windStorm(wind) {
+  if (!wind || !Number.isFinite(wind.speed)) return 0;
+  const gust = Number.isFinite(wind.gust) ? Math.max(0, wind.gust - wind.speed) : 0;
+  const k = Math.min(1, Math.max(0, (wind.speed + .3 * gust - 12.5) / 12.5));
+  return Math.round(k * k * (3 - 2 * k) * 10) / 10;
+}
+
+// How gusty the wind is, from the gusts over its mean speed: 0 (steady, or no gusts given) to 1 (8 m/s or more over).
+export function windGusts(wind) {
+  if (!wind || !Number.isFinite(wind.speed) || !Number.isFinite(wind.gust)) return 0;
+  return Math.round(Math.min(1, Math.max(0, (wind.gust - wind.speed) / 8)) * 10) / 10;
+}
+
 export class GpuLayer {
   constructor(view, fade) {
     this.view = view;

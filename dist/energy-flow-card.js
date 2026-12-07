@@ -902,6 +902,21 @@ function windPush(wind) {
   return Math.round((Math.sin((wind.from ?? 270) * Math.PI / 180) > 0 ? -1 : 1) * strength * 10) / 10;
 }
 
+// How far past a gale the wind is: 0 up to about 45 km/h, 1 from about 90 km/h (a storm), where snow turns to a
+// blizzard. Gusts (wind.gust, m/s, when the weather gives them) count for a little.
+function windStorm(wind) {
+  if (!wind || !Number.isFinite(wind.speed)) return 0;
+  const gust = Number.isFinite(wind.gust) ? Math.max(0, wind.gust - wind.speed) : 0;
+  const k = Math.min(1, Math.max(0, (wind.speed + .3 * gust - 12.5) / 12.5));
+  return Math.round(k * k * (3 - 2 * k) * 10) / 10;
+}
+
+// How gusty the wind is, from the gusts over its mean speed: 0 (steady, or no gusts given) to 1 (8 m/s or more over).
+function windGusts(wind) {
+  if (!wind || !Number.isFinite(wind.speed) || !Number.isFinite(wind.gust)) return 0;
+  return Math.round(Math.min(1, Math.max(0, (wind.gust - wind.speed) / 8)) * 10) / 10;
+}
+
 class GpuLayer {
   constructor(view, fade) {
     this.view = view;
@@ -1054,6 +1069,12 @@ class GpuLayer {
 // flutter and now and then tumble over as they fall, catching the light) and a few large ones close to the eye, out of
 // focus. Every path repeats exactly over SNOW_PERIOD, so the clock wraps unseen.
 //
+// Blizzard. Past a gale (see windStorm) the snow turns to a blizzard: two to three times the flakes, driven nearly
+// level and streaking, swirled by wilder eddies and coming in bands, thick then thin, that sweep across with the wind;
+// and, on a layer of its own under the flakes (Blizzard), the blown snow itself: sheets of it streaming past, a thin
+// whiteout over everything and snow running low and fast over the ground. The sheets thicken with the flakes' bands
+// and with each gust. Medium and High only, as the GPU snow.
+//
 // Frost on the glass. When it freezes, rime creeps in from the corners of the picture, as on a cold window, and
 // reaches further the colder it gets. It is drawn once (per size, reach and theme) onto four small canvases at the
 // corners, which the browser then keeps as still layers: nothing about them is drawn again while the picture moves.
@@ -1069,6 +1090,14 @@ const GUSTS = [[56, 25, 0], [22, 97, 1.3]];  // [units, cycles, phase]
 const GALE_GUSTS = [[60, 311, .4], [26, 853, 2.1]];  // added in a wind, scaled by its strength
 // snow is light: in a gale (push 1) it is carried across nearly three times as fast as it falls
 const SNOW_CARRY = 2.6;
+// and in a blizzard (storm 1) about six times: driven nearly level, and down faster too
+const BLIZZARD_CARRY = 3.4, BLIZZARD_FALL = .35;
+// A blizzard's bands of thick and thin snow: whole waves across and down the span (they lean, the top ahead, as the
+// wind is stronger aloft) and whole passes in the period, about 600 units a second.
+const BAND = [2, 1], BAND_TURNS = 3300;
+// The bands' phase at a moment (ms): 0 to 1. The flakes and the blown snow's sheets read the same, so they thicken
+// together.
+const blizzardBand = (now) => { const t = (now / 1000 % SNOW_PERIOD) / SNOW_PERIOD; return BAND_TURNS * t % 1; };
 
 // A small seeded generator, so the snow and the frost look the same on every device and every load.
 function seeded(seed) {
@@ -1101,8 +1130,9 @@ function crystalShape(rnd) {
 }
 
 // The flakes as vertices (four per flake, far ones first so the near ones blend over them) and the quads' indices.
-// share: the part of each layer drawn (Medium draws fewer). push: the wind (see windPush), carrying them across.
-function snowflakes(share = 1, seed = 7, push = 0) {
+// share: the part of each layer drawn (Medium draws fewer). push: the wind (see windPush), carrying them across;
+// storm: past a gale (see windStorm), a blizzard, carrying them faster still.
+function snowflakes(share = 1, seed = 7, push = 0, storm = 0) {
   // the crystals' shapes and tumbles from a generator of their own, so the flakes' paths stay as they were
   const rnd = seeded(seed), pick = ([a, b]) => a + (b - a) * rnd(), habit = seeded(seed * 31 + 5);
   const cycles = (perSecond) => Math.round(perSecond * SNOW_PERIOD);
@@ -1111,8 +1141,9 @@ function snowflakes(share = 1, seed = 7, push = 0) {
     const n = Math.max(1, Math.round(layer.count * share));
     for (let i = 0; i < n; i++) {
       const crystal = rnd() < layer.crystal && !push;  // crystals only in still air: a wind breaks them up
-      const speed = pick(layer.fall) * (crystal ? .8 : 1);  // a crystal is light for its size
-      const slant = .07 + (rnd() - .5) * .06 + SNOW_CARRY * push * (.85 + .3 * habit());  // across for each unit down
+      const speed = pick(layer.fall) * (crystal ? .8 : 1) * (1 + BLIZZARD_FALL * storm);  // a crystal is light for its size
+      const carry = (SNOW_CARRY + BLIZZARD_CARRY * storm) * push;
+      const slant = .07 + (rnd() - .5) * .06 + carry * (.85 + .3 * habit());  // across for each unit down
       const fall = Math.max(1, cycles(speed / SNOW_SPAN[1]));
       const spin = crystal ? (rnd() < .5 ? -1 : 1) * Math.max(1, cycles(.03 + .09 * rnd())) : 0;
       const glint = rnd() < layer.glint ? Math.max(1, cycles(.05 + .07 * rnd())) : 0;
@@ -1165,6 +1196,8 @@ attribute vec4 a_f;  // its middle plate, arms' width, arms' length, tip plates
 attribute vec4 a_g;  // its tumble: rocking (radians), turns over (whole), tilt axis, flutter (whole cycles)
 uniform float u_t, u_wind, u_unit;  // through the period (0 to 1), the gust's shift now, picture units per pixel
 uniform float u_gale;  // the wind's strength (0 to 1): eddies, wilder sway and tumbling
+uniform float u_storm;  // past a gale (0 to 1): a blizzard, with wilder eddies and bands of thick and thin snow
+uniform vec2 u_band;  // the bands' phase now (0 to 1) and the way the wind blows (1 to the right, -1 to the left)
 varying vec2 v_uv;
 varying vec4 v_f;  // softness, crystal, alpha, angle
 varying vec2 v_g;  // a pixel in the quad's units, glint
@@ -1175,14 +1208,18 @@ const vec2 SPAN = vec2(${SNOW_SPAN[0]}., ${SNOW_SPAN[1]}.);
 void main() {
   float fy = fract(a_a.y + a_b.x * u_t), fx = fract(a_a.x + a_d.z * u_t);
   // eddies in a wind: whole cycles in the period and round the span, so nothing jumps
-  float lift = u_gale * a_c.w * 34. * sin(TAU * (2. * fx + 157. * u_t) + a_b.w);
-  float swirl = u_gale * a_c.w * 26. * sin(TAU * (3. * fy - 211. * u_t) + a_b.w * 2.);
-  float y = fract(fy + lift / SPAN.y) * SPAN.y - ${SNOW_MARGIN}.;
+  float eddy = u_gale * (1. + 1.2 * u_storm) * a_c.w;
+  float lift = eddy * 34. * sin(TAU * (2. * fx + 157. * u_t) + a_b.w);
+  float swirl = eddy * 26. * sin(TAU * (3. * fy - 211. * u_t) + a_b.w * 2.);
+  float ys = fract(fy + lift / SPAN.y), y = ys * SPAN.y - ${SNOW_MARGIN}.;
   float sway = a_b.z * (1. + 1.5 * u_gale) * sin(TAU * a_b.y * u_t + a_b.w);
-  float x = fract(fx + (sway + swirl + u_wind * a_c.w) / SPAN.x) * SPAN.x - ${SNOW_MARGIN}.;
+  float xs = fract(fx + (sway + swirl + u_wind * a_c.w) / SPAN.x), x = xs * SPAN.x - ${SNOW_MARGIN}.;
   // never less than two pixels across: a smaller flake is drawn bigger and fainter instead of flickering
   float size = max(a_a.z, 2. * u_unit);
   float alpha = a_a.w * a_a.z * a_a.z / (size * size);
+  // in a blizzard, the band it is in: thick or thin snow sweeping past (on average as many flakes as without)
+  float band = .5 + .5 * sin(TAU * (${BAND[0]}. * xs + u_band.y * (${BAND[1]}. * ys - u_band.x)));
+  alpha *= mix(1., .2 + 1.6 * band, u_storm);
   float glint = a_d.w > 0. ? pow(max(0., sin(TAU * a_d.w * u_t + a_b.w * 3.)), 40.) : 0.;
   float reach = 1. + glint * 2.;  // the quad grows to hold the glint's rays
   // carried fast by the wind, a flake blurs into a short streak along its path (a crystal keeps its shape)
@@ -1267,7 +1304,7 @@ class WinterSnow extends GpuLayer {
   }
 
   build(gl) {
-    const program = this.program(SNOW_VERTEX, SNOW_FRAGMENT, ["u_t", "u_wind", "u_gale", "u_unit", "u_ink", "u_rim", "u_alpha"]);
+    const program = this.program(SNOW_VERTEX, SNOW_FRAGMENT, ["u_t", "u_wind", "u_gale", "u_storm", "u_band", "u_unit", "u_ink", "u_rim", "u_alpha"]);
     if (!program) return false;
     this.buffer = gl.createBuffer();
     this.elements = gl.createBuffer();
@@ -1285,11 +1322,15 @@ class WinterSnow extends GpuLayer {
   show(on, level, wind) {
     if (this.failed) return;
     const share = level === "high" ? 1 : .6, push = on ? windPush(wind) : this.push ?? 0;
-    if (share !== this.share || push !== this.push) {
+    const storm = on ? windStorm(wind) : this.storm ?? 0;
+    if (on) this.gusts = windGusts(wind);
+    if (share !== this.share || push !== this.push || storm !== this.storm) {
       this.push = push;
-      // a wind drives more snow past: thicker in a gale
-      const { vertices, indices, count } = snowflakes(share * (1 + .8 * Math.abs(push)), 7, push);
+      this.storm = storm;
+      // a wind drives more snow past: thicker in a gale, two to three times as thick in a blizzard
+      const { vertices, indices, count } = snowflakes(share * (1 + .8 * Math.abs(push) + 1.6 * storm), 7, push, storm);
       const gl = this.gl;
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
       gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, indices, gl.STATIC_DRAW);
       this.count = count;
@@ -1305,7 +1346,7 @@ class WinterSnow extends GpuLayer {
   attach() { this.view.overlay(this.canvas, 1); }
   // Soft flakes need no more than twice the CSS pixels, and Medium less.
   fit() { return this.view.fit(this.canvas, Math.min(this.view.densityCap, 2), this.level === "high" ? 2048 : 1280); }
-  look() { return `${this.share}|${this.push}|${this.dark}|${this.light}`; }
+  look() { return `${this.share}|${this.push}|${this.storm}|${this.dark}|${this.light}`; }
   lost() { this.view.snowLost(); }
   gone() { this.view.snowGone(); }
 
@@ -1313,15 +1354,125 @@ class WinterSnow extends GpuLayer {
     const gl = this.gl, u = this.u;
     const t = (now / 1000 % SNOW_PERIOD) / SNOW_PERIOD;
     gl.uniform1f(u.u_t, t);
-    const gale = Math.abs(this.push || 0);
-    gl.uniform1f(u.u_wind, gust(t, gale) * Math.sign(this.push || 1));
+    const gale = Math.abs(this.push || 0), dir = Math.sign(this.push || 1);
+    // a gusty wind (the weather's gusts well over its mean) swings the fall further
+    gl.uniform1f(u.u_wind, gust(t, gale) * dir * (1 + .6 * (this.gusts || 0)));
     gl.uniform1f(u.u_gale, gale);
+    gl.uniform1f(u.u_storm, this.storm || 0);
+    gl.uniform2f(u.u_band, blizzardBand(now), dir);
     gl.uniform1f(u.u_unit, 1170 / this.width);
     gl.uniform3f(u.u_ink, .96, .98, 1);
     // on a pale sky the flakes take a grey edge, as the svg's do
     if (this.light) gl.uniform3f(u.u_rim, .55, .6, .66); else gl.uniform3f(u.u_rim, .86, .9, .96);
     gl.uniform1f(u.u_alpha, this.fade * (1 - .3 * this.dark));
     gl.drawElements(gl.TRIANGLES, this.count * 6, gl.UNSIGNED_SHORT, 0);
+  }
+}
+
+// ---- The blizzard's blown snow
+
+const BLIZZARD_FADE = 2400;  // ms
+// Whole turns of the noise texture in the period, along the wind: the big sheets across and down, the fine ones
+// across and down (about 450 and 650 units a second across), and the snow streaming over the ground (about 800).
+const SHEET_TURNS = [620, 140, 1800, 380], GROUND_TURNS = [3000, 40];
+// what the blown snow catches of the light: by day and by night, in the dark and the light picture
+const BLIZZARD_INKS = { dark: [[.74, .77, .82], [.3, .34, .42]], light: [[.95, .965, .98], [.5, .55, .64]] };
+const BLIZZARD_VERTEX = `attribute vec2 a;varying vec2 v_p;
+void main(){v_p=vec2((a.x*.5+.5)*1170.,(.5-a.y*.5)*1408.);gl_Position=vec4(a,0.,1.);}`;
+const BLIZZARD_FRAGMENT = `
+precision mediump float;
+varying vec2 v_p;  // picture units
+uniform sampler2D u_noise;
+uniform vec4 u_sheet;  // the sheets' drift (texture turns): big across and down, fine across and down
+uniform vec2 u_ground;  // the ground streaks' drift: across, down
+uniform vec3 u_band;  // the bands' phase (see blizzardBand), the way the wind blows (±1), the gust's surge (0 to 1)
+uniform vec3 u_ink;
+uniform float u_storm, u_alpha;
+const float TAU = 6.2831853;
+void main() {
+  vec2 q = v_p / vec2(1170., 1408.);
+  float x = q.x * u_band.y;  // along the wind
+  float y = q.y - .14 * x;  // the sheets slant down a little with it
+  // sheets of blown snow, long along the wind, with finer streaks in them, thickest in the flakes' bands
+  float big = texture2D(u_noise, vec2(x * .45 - u_sheet.x, y * 1.3 - u_sheet.y)).g;
+  float fine = texture2D(u_noise, vec2(x * .9 - u_sheet.z, y * 4. - u_sheet.w)).b;
+  vec2 s = (v_p + ${SNOW_MARGIN}.) / vec2(${SNOW_SPAN[0]}., ${SNOW_SPAN[1]}.);
+  float band = .5 + .5 * sin(TAU * (${BAND[0]}. * s.x + u_band.y * (${BAND[1]}. * s.y - u_band.x)));
+  float sheet = smoothstep(.42, .86, big * .75 + fine * .35 + .25 * band - .14 + .14 * u_band.z);
+  // snow running low over the ground, fast, in long thin streaks
+  float streak = texture2D(u_noise, vec2(x * 1.2 - u_ground.x, y * 11. - u_ground.y)).a;
+  float drift = smoothstep(880., 1408., v_p.y) * smoothstep(.48, .8, streak + .2 * (fine - .5));
+  // and a thin whiteout over everything, thicker up in the sky (further off)
+  float veil = .08 + .08 * (1. - smoothstep(100., 900., v_p.y));
+  float a = clamp(u_storm * (veil + .34 * sheet + .42 * drift) * (.8 + .2 * u_band.z), 0., 1.) * u_alpha;
+  gl_FragColor = vec4(u_ink * a, a);
+}`;
+
+// The blown snow's canvas: over the clouds and the sun, under the flakes.
+class Blizzard extends GpuLayer {
+  constructor(view) {
+    super(view, BLIZZARD_FADE);
+    this.strength = 0;
+  }
+
+  build(gl) {
+    const program = this.program(BLIZZARD_VERTEX, BLIZZARD_FRAGMENT, ["u_noise", "u_sheet", "u_ground", "u_band", "u_ink", "u_storm", "u_alpha"]);
+    if (!program) return false;
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const at = gl.getAttribLocation(program, "a");
+    gl.enableVertexAttribArray(at);
+    gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, sharedNoise());
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
+    gl.uniform1i(this.u.u_noise, 0);
+    return true;
+  }
+
+  // Snowing or not, and in what wind: shown only past a gale. Fading away it keeps the strength it had.
+  show(on, level, wind) {
+    if (this.failed) return;
+    const storm = on ? windStorm(wind) : 0;
+    if (storm > 0) {
+      this.strength = storm;
+      this.push = windPush(wind);
+      this.gusts = windGusts(wind);
+    }
+    // read here, after each reading, not on every frame
+    this.dark = parseFloat(this.svg.style.getPropertyValue("--ef-darkness")) || 0;
+    this.light = this.svg.classList.contains("ef-light");
+    super.show(storm > 0, level);
+  }
+
+  attach() { this.view.overlay(this.canvas, .9); }
+  // Soft: no more than the CSS pixels, and fewer on Medium.
+  fit() { return this.view.fit(this.canvas, Math.min(this.view.densityCap, 1), this.level === "high" ? 1170 : 800); }
+  look() { return `${this.strength}|${Math.sign(this.push || 1)}|${this.dark}|${this.light}`; }
+  lost() { this.view.blizzardLost(); }
+  gone() { this.view.blizzardGone(); }
+
+  paint(now) {
+    const gl = this.gl, u = this.u;
+    const t = (now / 1000 % SNOW_PERIOD) / SNOW_PERIOD, turn = (n) => n * t % 1;
+    const dir = Math.sign(this.push || 1), gale = Math.abs(this.push || 0);
+    gl.uniform4fv(u.u_sheet, SHEET_TURNS.map(turn));
+    gl.uniform2fv(u.u_ground, GROUND_TURNS.map(turn));
+    // a gust that blows with the wind thickens the sheets, a lull thins them (the flakes swing with the same gust)
+    const reach = (list) => list.reduce((sum, [units]) => sum + units, 0);
+    const most = reach(GUSTS) * (1 + 1.5 * gale) + gale * reach(GALE_GUSTS);
+    const surge = Math.min(1, Math.max(0, .5 + .5 * gust(t, gale) / most * (1 + .6 * (this.gusts || 0))));
+    gl.uniform3f(u.u_band, blizzardBand(now), dir, surge);
+    const inks = BLIZZARD_INKS[this.light ? "light" : "dark"];
+    gl.uniform3fv(u.u_ink, inks[0].map((v, i) => v + (inks[1][i] - v) * this.dark));
+    gl.uniform1f(u.u_storm, this.strength);
+    // on the pale picture the white would wash out the labels' dark text: lighter there
+    gl.uniform1f(u.u_alpha, this.fade * (this.light ? .55 : 1));
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 }
 
@@ -1639,6 +1790,8 @@ function cloudNoise(size = 256, seed = 11) {
   return data;
 }
 let noise = null;
+// The noise, worked out on first use and shared by every layer that needs it (the clouds, the blizzard's sheets).
+function sharedNoise() { return noise ??= cloudNoise(); }
 
 const CLOUD_VERTEX = `attribute vec2 a;varying vec2 v_p;
 void main(){v_p=vec2((a.x*.5+.5)*1170.,(.5-a.y*.5)*${CLOUD_BAND}.);gl_Position=vec4(a,0.,1.);}`;
@@ -1701,9 +1854,8 @@ class CloudSky extends GpuLayer {
     const at = gl.getAttribLocation(program, "a");
     gl.enableVertexAttribArray(at);
     gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
-    noise ??= cloudNoise();
     gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, noise);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 256, 0, gl.RGBA, gl.UNSIGNED_BYTE, sharedNoise());
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
@@ -1713,10 +1865,15 @@ class CloudSky extends GpuLayer {
     return true;
   }
 
-  // Cloudy or not, and what weather (the reading's own: "partly" has fewer clouds than "cloudy").
-  show(on, level, weather) {
+  // Cloudy or not, what weather (the reading's own: "partly" has fewer clouds than "cloudy") and what wind: a gale
+  // races the deck along with it, and a storm thickens it.
+  show(on, level, weather, wind) {
     if (this.failed) return;
-    if (on) this.weather = CLOUD_LOOKS[weather] ? weather : "cloudy";
+    if (on) {
+      this.weather = CLOUD_LOOKS[weather] ? weather : "cloudy";
+      this.push = windPush(wind);
+      this.storm = windStorm(wind);
+    }
     // read here, after each reading, not on every frame
     this.dark = parseFloat(this.svg.style.getPropertyValue("--ef-darkness")) || 0;
     this.light = this.svg.classList.contains("ef-light");
@@ -1731,22 +1888,33 @@ class CloudSky extends GpuLayer {
   }
   // drifting at a calm rate; held still on Low, as the svg's clouds are
   fps() { return this.level === "high" ? 30 : this.level === "medium" ? 20 : 0; }
-  look() { return `${this.weather}|${this.dark}|${this.light}`; }
+  look() { return `${this.weather}|${this.dark}|${this.light}|${this.storm}`; }
   lost() { this.view.cloudsLost(); }
   gone() { this.view.cloudsGone(); }
 
   paint(now) {
     const gl = this.gl, u = this.u, look = CLOUD_LOOKS[this.weather] || CLOUD_LOOKS.cloudy;
-    const t = (now / 1000 % CLOUD_PERIOD) / CLOUD_PERIOD;
-    gl.uniform4fv(u.u_drift, CLOUD_DRIFT.map((n) => fract(n * t)));
-    gl.uniform4fv(u.u_warp, CLOUD_WARP.map((n) => fract(n * t)));
-    gl.uniform4f(u.u_look, look.cover, look.core, look.reach, look.soft);
+    // The deck drifts on clocks of its own: across (signed, the way the wind blows) and on (towards the eye), each
+    // run faster in a wind, so a change of wind changes their pace and nothing jumps. Calm, it drifts as it always
+    // did, slowly to the left.
+    const push = this.push || 0, storm = this.storm || 0;
+    if (this.clockAt === undefined) this.across = this.on = now / 1000 % CLOUD_PERIOD;
+    const dt = this.clockAt === undefined ? 0 : Math.min(.25, Math.max(0, now - this.clockAt) / 1000);
+    this.clockAt = now;
+    const pace = 1 + 9 * Math.abs(push) + 6 * storm;
+    this.across = (this.across + dt * (push ? -Math.sign(push) * pace : 1)) % CLOUD_PERIOD;
+    this.on = (this.on + dt * pace) % CLOUD_PERIOD;
+    const tx = this.across / CLOUD_PERIOD, ty = this.on / CLOUD_PERIOD, warp = (now / 1000 % CLOUD_PERIOD) / CLOUD_PERIOD;
+    gl.uniform4fv(u.u_drift, CLOUD_DRIFT.map((n, i) => fract(n * (i % 2 ? ty : tx))));
+    gl.uniform4fv(u.u_warp, CLOUD_WARP.map((n) => fract(n * warp)));
+    // a storm lowers the deck into one thick, dark sheet
+    gl.uniform4f(u.u_look, look.cover - .1 * storm, look.core + .12 * storm, look.reach + 80 * storm, look.soft);
     const inks = CLOUD_INKS[this.light ? "light" : "dark"];
     const [lit, shade] = RAINY.has(this.weather) ? inks.rain : this.weather === "snow" ? inks.snow : inks.day;
     const mix = (a, b) => a.map((v, i) => v + (b[i] - v) * this.dark);
     gl.uniform3fv(u.u_lit, mix(lit, inks.night[0]));
     gl.uniform3fv(u.u_shade, mix(shade, inks.night[1]));
-    gl.uniform1f(u.u_alpha, this.fade * look.alpha * (1 - .2 * this.dark));
+    gl.uniform1f(u.u_alpha, this.fade * Math.min(.95, look.alpha + .2 * storm) * (1 - .2 * this.dark));
     gl.uniform1f(u.u_unit, 1170 / this.width);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
@@ -2934,6 +3102,10 @@ class HeatShimmer {
 // An element that what is laid over it is placed against. Home Assistant makes a card (and the first readings go in)
 // before it is on the page, when nothing has a computed position yet: anything but a known one counts as static.
 // Otherwise the canvases are placed against some element outside the card and stay behind when the card moves.
+// The labels' svg as a plain layer over the picture: SVG's own defaults, whatever the page's rules for svg say.
+const LABEL_LAYER = "position:absolute;left:0;top:0;width:100%;height:100%;display:block;overflow:visible;pointer-events:none;"
+  + "fill:#000;stroke:none;stroke-width:1;stroke-linecap:butt;stroke-linejoin:miter;letter-spacing:normal";
+
 function positioned(el) {
   if (!/^(relative|absolute|fixed|sticky)$/.test(getComputedStyle(el).position)) el.style.position = "relative";
 }
@@ -3594,6 +3766,7 @@ class EnergyFlowView {
     this.pulseProfile = pulseProfile;
     container.innerHTML = svgText;
     this.svg = container.querySelector("svg");
+    this.liftLabels();
     this.cfg = DEFAULTS;
     this.cadenceRoutes = [];
     this.cycleDistance = 0;
@@ -3672,6 +3845,7 @@ class EnergyFlowView {
     this.shimmer?.sync();
     this.pulses?.sync();
     this.snow?.sync();
+    this.blizzard?.sync();
     this.clouds?.sync();
     this.rain?.sync();
     this.glare?.sync();
@@ -3698,6 +3872,9 @@ class EnergyFlowView {
     for (const timer of Object.values(this.goneTimers || {})) clearTimeout(timer);
     document.removeEventListener("visibilitychange", this.onVisibility);
     this.observer?.disconnect();
+    this.labelMirror?.disconnect();
+    this.labelResizer?.disconnect();
+    this.labelBox?.remove();
     removeEventListener(EFFECTS_KEY, this.onEffects);
     this.motion.removeEventListener?.("change", this.onMotion);
     this.watch.stop();
@@ -3706,6 +3883,7 @@ class EnergyFlowView {
     this.shimmer?.destroy();
     this.pulses?.destroy();
     this.snow?.destroy();
+    this.blizzard?.destroy();
     this.clouds?.destroy();
     this.rain?.destroy();
     this.glare?.destroy();
@@ -3743,7 +3921,46 @@ class EnergyFlowView {
     }
   }
 
-  part(id) { return this.svg.getElementById(id); }
+  part(id) { return this.svg.getElementById(id) || this.labelSvg?.getElementById(id) || null; }
+
+  // The labels on an svg of their own over every layer (the pulses, the clouds, the sun's glare, the snow, the rain,
+  // the drops and the frost on the glass), so nothing is ever drawn over them. It lies exactly over the picture with
+  // the same view box, and copies the picture's root (classes, data and style) so the labels' rules and colours
+  // apply as they did inside it.
+  liftLabels() {
+    const labels = this.svg.getElementById("ef-labels");
+    if (!labels) return;
+    const box = this.labelBox = document.createElement("div");
+    box.setAttribute("aria-hidden", "true");
+    box.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none";
+    const top = this.labelSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    top.setAttribute("viewBox", "0 0 1170 1408");
+    labels.style.pointerEvents = "auto";  // a tap on a label still opens its details
+    top.append(labels);
+    box.append(top);
+    this.overlay(box, 3);
+    this.mirrorLabels();
+    this.labelMirror = typeof MutationObserver === "function" ? new MutationObserver(() => this.mirrorLabels()) : null;
+    this.labelMirror?.observe(this.svg, { attributes: true, attributeFilter: ["class", "style", "data-weather", "data-time"] });
+    this.labelResizer = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.fitLabels()) : null;
+    this.labelResizer?.observe(this.svg);
+  }
+
+  // At once where the labels must not animate (the first readings, a swap), else as the root changes (above).
+  mirrorLabels() {
+    const top = this.labelSvg;
+    if (!top) return;
+    for (const name of ["class", "data-weather", "data-time"]) {
+      const value = this.svg.getAttribute(name);
+      if (value === null) top.removeAttribute(name);
+      else if (top.getAttribute(name) !== value) top.setAttribute(name, value);
+    }
+    // the picture's own custom properties, then what makes it a plain layer (a page's own svg rules kept off it)
+    const style = `${this.svg.getAttribute("style") || ""};${LABEL_LAYER}`;
+    if (top.getAttribute("style") !== style) top.setAttribute("style", style);
+  }
+
+  fitLabels() { if (this.labelBox?.offsetParent) this.fit(this.labelBox); }
 
   // Writes only real changes: parts of the picture are mirrored by <use> copies, which the browser rebuilds
   // (restarting their animations) on every attribute write, even one that sets the same value.
@@ -3803,6 +4020,8 @@ class EnergyFlowView {
     this.pulses = null;
     this.snow?.destroy();
     this.snow = null;
+    this.blizzard?.destroy();
+    this.blizzard = null;
     this.clouds?.destroy();
     this.clouds = null;
     this.rain?.destroy();
@@ -3821,7 +4040,7 @@ class EnergyFlowView {
   // The texts stay where they are drawn and slide (a transform, so it can animate) to their centres; the slide
   // animates only when the layout changes, not when a reading changes a label's width.
   placeLabels(both) {
-    this.labelPlaces ??= [...this.svg.querySelectorAll("#ef-b1-label text, #ef-b2-label text, #ef-grid-name, #ef-grid")]
+    this.labelPlaces ??= [...(this.labelSvg || this.svg).querySelectorAll("#ef-b1-label text, #ef-b2-label text, #ef-grid-name, #ef-grid")]
       .map((el) => ({ el, x: Number(el.getAttribute("x")), anchor: el.getAttribute("text-anchor") || "start",
         centre: el.closest("#ef-b1-label") ? 388 : el.closest("#ef-b2-label") ? 495 : 895 }));
     if (this.bothBatteries !== undefined && this.bothBatteries !== both && !this.svg.classList.contains("ef-still")) {
@@ -4189,7 +4408,7 @@ class EnergyFlowView {
     if (day) this.svg.removeAttribute("data-time");
     else this.attr(this.svg, "data-time", "night");
 
-    const visibility = SKY_VISIBILITY[weather] || 0;
+    const visibility = (SKY_VISIBILITY[weather] || 0) * (1 - .9 * (this.storm || 0));
     const altitude = sun?.altitude ?? 90;
     this.svg.style.setProperty("--ef-darkness", 1 - smoothstep(-13, 10, altitude));
     // Christmas lights are either on or off: on once the sun is a few degrees down, like a timer switch.
@@ -4400,12 +4619,16 @@ class EnergyFlowView {
 
     const weather = WEATHERS.includes(state.weather) ? state.weather : "cloudy";
     this.attr(this.svg, "data-weather", PICTURE_WEATHER[weather]);
-    if (state.sky !== this.lastSky || weather !== this.lastSkyWeather) {
+    // { speed (m/s), from (degrees), gust (m/s, if given) }: leans the rain, blows the drops on the glass, drives the
+    // snow and the clouds; past a gale, snow is a blizzard that hides the sun and the moon
+    this.wind = state.wind || null;
+    const storm = weather === "snow" ? windStorm(this.wind) : 0;
+    if (state.sky !== this.lastSky || weather !== this.lastSkyWeather || storm !== this.storm) {
+      this.storm = storm;
       this.updateSky(state.sky, weather);
       this.lastSky = state.sky;
       this.lastSkyWeather = weather;
     }
-    this.wind = state.wind || null;  // { speed (m/s), from (degrees) }: leans the rain, blows the drops on the glass
     this.temperature(state.temperature);
     // The pulses on the GPU where the browser can; otherwise the svg's own stay.
     // Made once the picture is on the page: Home Assistant sends the first readings before that, when the dashes have
@@ -4415,6 +4638,7 @@ class EnergyFlowView {
     const look = lookKey(this.svg);
     if (look !== this.watchedLook) { this.watchedLook = look; this.fine = 0; this.watchFrames(); }
 
+    this.mirrorLabels();  // the labels take the root's classes now, before the layout below
     this.alignLabels();  // the readings changed the labels' widths
     if (this.svg.classList.contains("ef-swap")) {
       this.svg.getBoundingClientRect();  // the house lines swapped with transitions off
@@ -4424,6 +4648,7 @@ class EnergyFlowView {
       this.svg.getBoundingClientRect();  // lays the lanes out where they are before transitions are switched on
       this.svg.classList.remove("ef-still");
     }
+    this.mirrorLabels();
     this.restAgain();
   }
 
@@ -4561,6 +4786,15 @@ class EnergyFlowView {
     this.snow?.show(snowing, this.level, this.wind);
     // the svg's own flakes stop (and their animations with them) while the canvas draws the snow
     this.svg.classList.toggle("ef-gl-snow", !!this.snow && snowing);
+    // past a gale, the blown snow of a blizzard under the flakes
+    const blowing = !!this.snow && snowing && windStorm(this.wind) > 0;
+    if (!fancy && this.blizzard) this.blizzardGone();
+    if (blowing && !this.blizzard && !this.blizzardFailed) {
+      const blizzard = new Blizzard(this);
+      if (blizzard.failed) this.blizzardFailed = true;
+      else this.blizzard = blizzard;
+    }
+    this.blizzard?.show(blowing, this.level, this.wind);
     const frost = this.frostLevel || 0;
     if (frost > 0 && !this.glass) this.glass = new GlassFrost(this);
     this.glass?.show(frost);
@@ -4572,6 +4806,10 @@ class EnergyFlowView {
     this.snow = null;
     this.svg.classList.remove("ef-gl-snow");
   }
+
+  // The blizzard's blown snow has faded away, or the GPU took its context back (then none again).
+  blizzardGone() { this.blizzard?.destroy(); this.blizzard = null; }
+  blizzardLost() { this.blizzard = null; this.blizzardFailed = true; }
 
   // The GPU took the snow's context back: the svg's flakes again, for good.
   snowLost() {
@@ -4592,7 +4830,7 @@ class EnergyFlowView {
       if (clouds.failed) this.cloudsFailed = true;
       else this.clouds = clouds;
     }
-    this.clouds?.show(cloudy, this.level, this.lastSkyWeather);
+    this.clouds?.show(cloudy, this.level, this.lastSkyWeather, this.wind);
     // the svg's own clouds go (and their drift with them) while the canvas draws the sky's
     this.svg.classList.toggle("ef-gl-clouds", !!this.clouds && cloudy);
     const raining = this.level !== "low" && ["drizzle", "rain", "heavy", "storm"].includes(weather);
@@ -4636,8 +4874,9 @@ class EnergyFlowView {
   // A layer over the picture lined up with its drawing area (see fitCanvas).
   fit(el, cap, maxWidth, part) { return fitCanvas(el, this.svg, cap, maxWidth, part); }
 
-  // Layers over the picture, in order: the pulses' canvas, the clouds (depth .5), the sun's glare (.6), the snow and rain (depth 1),
-  // the drops on the glass (1.5), the frost on the glass (depth 2).
+  // Layers over the picture, in order: the pulses' canvas, the clouds (depth .5), the sun's glare (.6), a blizzard's
+  // blown snow (.9), the snow and rain (depth 1), the drops on the glass (1.5), the frost on the glass (depth 2) and
+  // the labels over everything (3).
   overlay(el, depth) {
     positioned(this.svg.parentNode);
     positioned(this.svg);
@@ -4654,6 +4893,7 @@ class EnergyFlowView {
     this.shimmer?.sync();
     this.pulses?.sync();
     this.snow?.sync();
+    this.blizzard?.sync();
     this.clouds?.sync();
     this.rain?.sync();
     this.glare?.sync();
@@ -7884,16 +8124,19 @@ class EnergyFlowCard extends HTMLElement {
     };
   }
 
-  // The weather entity's wind: its speed in m/s and the bearing it blows from (degrees), or null.
+  // The weather entity's wind: its speed in m/s, the bearing it blows from (degrees) and its gusts (m/s, when the
+  // entity gives them), or null.
   wind() {
     const attrs = this.config.weather && this._hass.states[this.config.weather]?.attributes;
     const speed = parseFloat(attrs?.wind_speed);
     if (!Number.isFinite(speed)) return null;
     const unit = String(attrs.wind_speed_unit || this._hass.config?.unit_system?.wind_speed || "km/h").toLowerCase();
-    const ms = unit.includes("m/s") ? speed : unit.includes("mph") ? speed * .44704 : unit.includes("kn") ? speed * .514444
-      : unit.includes("ft/s") ? speed * .3048 : speed / 3.6;
-    const from = parseFloat(attrs.wind_bearing);
-    return { speed: ms, from: Number.isFinite(from) ? from : 270 };
+    const ms = (v) => unit.includes("m/s") ? v : unit.includes("mph") ? v * .44704 : unit.includes("kn") ? v * .514444
+      : unit.includes("ft/s") ? v * .3048 : v / 3.6;
+    const from = parseFloat(attrs.wind_bearing), gust = parseFloat(attrs.wind_gust_speed);
+    const wind = { speed: ms(speed), from: Number.isFinite(from) ? from : 270 };
+    if (Number.isFinite(gust)) wind.gust = ms(gust);
+    return wind;
   }
 
   // A temperature sensor if one is set, else the weather entity's own temperature; °F is converted.
