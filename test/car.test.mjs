@@ -4,9 +4,9 @@ import { readFileSync, existsSync } from "node:fs";
 
 const svg = readFileSync(new URL("../src/energy-flow.svg", import.meta.url), "utf8");
 
-test("the built card carries both cars inline: its snapshots draw the svg as an image, which loads nothing", () => {
+test("the built card carries its pictures inline (both cars, the festive window): its snapshots draw the svg as an image, which loads nothing", () => {
   const bundle = readFileSync(new URL("../dist/energy-flow-card.js", import.meta.url), "utf8");
-  assert.equal(bundle.match(/href=\\"data:image\/webp;base64,/g)?.length, 4);
+  assert.equal(bundle.match(/href=\\"data:image\/webp;base64,/g)?.length, 5);
   assert.ok(!/href=\\"[\w-]+\.webp/.test(bundle));
 });
 

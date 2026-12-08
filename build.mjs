@@ -12,9 +12,10 @@ const svg = readText("src/energy-flow.svg")
   .replace(/<!--[\s\S]*?-->/g, "")
   .replace(/<style><!\[CDATA\[[\s\S]*?\]\]><\/style>/, (css) => css.replace(/\/\*[\s\S]*?\*\//g, ""))
   .replace(/\n\s*\n/g, "\n")
-  // The garage car's pictures (src/cars, made by tools/car-pictures.py) go in as data URIs: the card's snapshots draw
-  // the svg as an image, and an image loads nothing from outside.
-  .replace(/href="([\w-]+\.webp)"/g, (m, file) => `href="data:image/webp;base64,${readFileSync(`src/cars/${file}`).toString("base64")}"`);
+  // The pictures (the garage car's in src/cars, made by tools/car-pictures.py, and the festive window's in src/festive)
+  // go in as data URIs: the card's snapshots draw the svg as an image, and an image loads nothing from outside.
+  .replace(/href="((?:festive\/)?[\w-]+\.webp)"/g, (m, file) =>
+    `href="data:image/webp;base64,${readFileSync(file.includes("/") ? `src/${file}` : `src/cars/${file}`).toString("base64")}"`);
 
 // WebGL uses the complete pulse profile. Only the four SVG fallback dashes need to be in the initial picture.
 const stops = [...svg.matchAll(/\.ef-p(\d+)\{--ef-length:([\d.]+);opacity:([\d.]+)\}/g)];
