@@ -115,7 +115,9 @@
   // With pretend sensors (demo-hass.js), so a tap on a reading opens the details popover with its charts.
   const withSensors = window.EnergyFlowDemoHass?.withSensors ?? ((c) => c);
   function cardConfig() {
-    return withSensors({ preview: true, ...clone(state.config), effects: state.effects, theme: state.theme });
+    // the car is chosen with the EV: without it the garage holds the default saloon
+    return withSensors({ preview: true, ...clone(state.config), car: state.config.ev.show ? state.config.car : "sedan",
+      effects: state.effects, theme: state.theme });
   }
   if (window.EnergyFlowDemoHass) {
     card.hass = window.EnergyFlowDemoHass.create({
@@ -479,7 +481,7 @@
     { key: "battery2", sliders: [["b2", -5, 5], ["b2soc", 0, 100, "Charge"]], show: "show", colors: [["color", "Flow"], ["face", "Glass"]] },
     { key: "grid", sliders: [["grid", -20, 30]], colors: [["color", "Flow"]], toggle: ["offgrid", "Off-grid", true, false] },
     { key: "home", sliders: [["home", 0, 12]], colors: [], toggle: ["lights", "Lights", "on", "off"] },
-    { key: "ev", sliders: [["ev", -3, 7], ["evsoc", 0, 100, "Charge"]], show: "show", toggle: ["garage", "Garage", "open", "closed"], toggle2: ["car", "SUV", "suv", "sedan"], colors: [["color", "Flow"]] },
+    { key: "ev", sliders: [["ev", -3, 7], ["evsoc", 0, 100, "Charge"]], show: "show", toggle: ["garage", "Garage", "open", "closed"], choice: ["car", "Car", [["sedan", "Saloon"], ["suv", "SUV"]]], colors: [["color", "Flow"]] },
   ];
   function buildPower() {
     const box = $("power"), c = state.config;
@@ -509,10 +511,9 @@
         });
         head.prepend(sw);
       }
-      for (const toggle of [row.toggle2, row.toggle].filter(Boolean)) {
-        // the garage and the car (before the car's own switch) and the house lights: a tap on the shutter or window
-        // does it too
-        const [key, label, yes, no] = toggle;
+      if (row.toggle) {
+        // the garage (before the car's own switch) and the house lights: a tap on the shutter or window does it too
+        const [key, label, yes, no] = row.toggle;
         const g = document.createElement("label");
         g.className = "switch-text";
         g.innerHTML = `<span class="switch"><input type="checkbox" role="switch" aria-label="${label}"><span></span></span>${label}`;
@@ -546,6 +547,18 @@
           line.append(track);
           el.append(line);
         } else el.append(track);
+      }
+      if (row.choice && on()) {
+        // which car is in the garage: offered only while the EV is on (the rows are built again when it switches)
+        const [key, label, options] = row.choice;
+        const line = document.createElement("div");
+        line.className = "prow-sub";
+        line.innerHTML = `<span>${label}</span><select aria-label="${label}"></select>`;
+        const select = line.querySelector("select");
+        for (const [value, text] of options) select.add(new Option(text, value));
+        select.value = c[key];
+        select.addEventListener("change", () => { c[key] = select.value; applyConfig(); });
+        el.append(line);
       }
       el.classList.toggle("off", !on());
       box.append(el);
@@ -597,7 +610,7 @@
     if (c.battery2.show) block("battery2", [["power", "sensor.battery_2_power"], ["soc", "sensor.battery_2_charge"]]);
     else lines.push("battery2: false");
     if (c.garage === "open") lines.push("garage: on");
-    if (c.car === "suv") lines.push("car: suv");
+    if (c.ev.show && c.car === "suv") lines.push("car: suv");
     if (c.offgrid) lines.push("offgrid: yes");
     if (c.lights === "off") lines.push("lights: off");
     if (c.ev.show) {

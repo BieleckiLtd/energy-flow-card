@@ -7624,7 +7624,7 @@ function normalizeConfig(config = {}) {
     // tap on the shutter or the window toggles. Without one a tap toggles the picture alone.
     garage: [true, 1, "1", "open", "on"].includes(config.garage) ? "open" : "closed",
     garageEntity: isEntity(config.garage) ? config.garage.trim() : "",
-    // The car parked in it: a sedan (default) or an SUV.
+    // The car parked in it: a sedan, or saloon (the default), or an SUV.
     car: String(config.car ?? "").trim().toLowerCase() === "suv" ? "suv" : "sedan",
     lights: [false, 0, "0", "off", "closed"].includes(config.lights) ? "off" : "on",
     lightsEntity: isEntity(config.lights) ? config.lights.trim() : "" };
@@ -8287,7 +8287,7 @@ class EnergyFlowCard extends HTMLElement {
         { name: "garage", selector: { select: { mode: "dropdown", custom_value: true, options: [
           { value: "closed", label: "Off: shutter down" }, { value: "open", label: "On: the car and its wall charger" }] } } },
         { name: "car", default: "sedan", selector: { select: { mode: "dropdown", options: [
-          { value: "sedan", label: "Sedan" }, { value: "suv", label: "SUV" }] } } },
+          { value: "sedan", label: "Saloon (sedan)" }, { value: "suv", label: "SUV" }] } } },
         { name: "lights", default: "on", selector: { select: { mode: "dropdown", custom_value: true, options: [
           { value: "on", label: "On" }, { value: "off", label: "Off" }] } } },
         { name: "effects", selector: { select: { mode: "dropdown", options: [
