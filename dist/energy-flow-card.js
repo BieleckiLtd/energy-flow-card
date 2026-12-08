@@ -4059,9 +4059,11 @@ class EnergyFlowView {
     svg.classList.toggle("ef-no-b1", !cfg.battery1.show);
     svg.classList.toggle("ef-no-b2", !cfg.battery2.show);
     svg.classList.toggle("ef-light", !!cfg.light);  // changes seldom: restyling the whole picture once is fine
-    // the car in the garage, a sedan or an SUV: one picture shows (an attribute, written only when it changes)
+    // the car in the garage, a sedan or an SUV: one picture shows (an attribute, written only when it changes);
+    // a config without a car, such as one a page builds for the view itself, gets the sedan
+    const car = cfg.car === "suv" ? "suv" : "sedan";
     for (const g of svg.querySelectorAll("#ef-car > [data-car]")) {
-      const display = g.dataset.car === cfg.car ? "inline" : "none";
+      const display = g.dataset.car === car ? "inline" : "none";
       if (g.getAttribute("display") !== display) g.setAttribute("display", display);
     }
     this.placeLabels(cfg.battery1.show && cfg.battery2.show);
