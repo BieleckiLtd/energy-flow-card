@@ -482,7 +482,9 @@ class PulseRenderer {
     canvas.setAttribute("aria-hidden", "true");
     canvas.style.cssText = "position:absolute;pointer-events:none;visibility:hidden";
     this.width = this.height = 0;
-    if (view.level === "low" && !view.workerFailed && canvas.transferControlToOffscreen && typeof Worker === "function" && typeof createImageBitmap === "function") {
+    // Drawn by a worker on its own clock wherever it can, at every detail: on the page's thread each reading (the
+    // restyle and repaint of the picture behind it) held the pulses up, and they stuttered with every poll.
+    if (!view.workerFailed && canvas.transferControlToOffscreen && typeof Worker === "function" && typeof createImageBitmap === "function") {
       let url;
       try {
         url = URL.createObjectURL(new Blob([view.pulseWorkerSource], { type: "text/javascript" }));
@@ -1531,20 +1533,14 @@ export class EnergyFlowView {
   setLevel(level, density) {
     const prev = this.level;
     this.level = level;
-    const changeRenderer = this.pulses && prev !== level && (level === "low" || prev === "low")
-      && !this.workerFailed && typeof Worker === "function" && typeof createImageBitmap === "function"
-      && typeof HTMLCanvasElement.prototype.transferControlToOffscreen === "function";
     const cap = level === "high" && density ? density : LEVELS[level].cap;
     this.svg.classList.toggle("ef-lite", level !== "high");
     this.svg.classList.toggle("ef-low", level === "low");
     if (cap !== this.densityCap || prev !== level) {
       this.densityCap = cap;
       this.shimmer?.place();
-      if (changeRenderer) {
-        this.pulses.destroy();
-        this.pulses = null;
-        if (this.svg.isConnected && !this.suspended) this.updatePulses();
-      } else this.pulses?.place();
+      this.pulses?.place();
+      this.pulses?.sync();  // the frame rate goes with the detail
     }
     this.syncFallbackDashes();
     if ("celsius" in this) this.temperature(this.celsius);
