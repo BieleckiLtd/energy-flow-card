@@ -3714,6 +3714,9 @@ const EFFECTS_KEY = "energy-flow-card.effects";
 const WATCH_TIME = 60000;  // ms of moving picture per verdict
 const LOW_DENSITY = 1.5;
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
+// The readings that roll when they change (power, and the charge beside a battery's or the car's power)
+const ROLLING = /^ef-(solar|home|grid|ev|b1|b2)(-soc)?$/;
+const ROLL_MS = 400, ROLL_SHIFT = 0.8, ROLL_BLUR = 4;  // ms; share of the line's height; SVG units
 
 // Where the system's Reduce Motion switch lives, for the hint shown while it keeps the pulses still.
 function motionSettingsPath(userAgent = "", platform = "", touchPoints = 0) {
@@ -4047,8 +4050,109 @@ class EnergyFlowView {
 
   text(id, value, idle = false) {
     const el = this.part(id);
-    if (el.textContent !== value) el.textContent = value;
+    if (el.textContent !== value) {
+      if (ROLLING.test(id)) this.roll(el, id, el.textContent);
+      el.textContent = value;
+    }
     if (idle !== null) el.classList.toggle("ef-idle", idle);
+  }
+
+  // A reading that changes rolls like an odometer at medium and high detail: only the characters that changed move,
+  // the old ones sliding out with a blur as the new ones slide in, up when the number grew and down when it fell,
+  // inside the window of their own line, so nothing crosses the caption above. A battery's or the car's power and
+  // charge share a line and each rolls on its own. At low detail, with Reduce Motion or with the picture still, the
+  // value just changes. The line is copied before the update's first change; the rolls start once the update has
+  // written the rest of it.
+  roll(el, id, before) {
+    const rolls = (this.rolls ??= new Map());
+    rolls.get(id)?.stop();  // changed again mid-roll: it rolls on from what it shows now
+    const line = el.closest("text");
+    if (this.level === "low" || !this.pulsesRun() || this.suspended || !line?.isConnected
+      || this.svg.classList.contains("ef-still")) return;
+    const batches = (this.rollBatches ??= new Map());
+    let batch = batches.get(line);
+    if (!batch) {
+      batch = { before: line.cloneNode(true), changes: new Map() };
+      batches.set(line, batch);
+      queueMicrotask(() => { batches.delete(line); this.startRolls(line, batch); });
+    }
+    if (!batch.changes.has(id)) batch.changes.set(id, before);
+  }
+
+  startRolls(line, batch) {
+    if (!line.isConnected) return;
+    let box;
+    try { box = line.getBBox(); } catch { return; }
+    if (!box.height) return;
+    const ns = "http://www.w3.org/2000/svg", rolls = (this.rolls ??= new Map());
+    const number = (s) => parseFloat(String(s).replace(/[^\d.-]+/g, " ").trim());
+    // The value as three runs: what stays before, what changed, what stays after (shown or hidden).
+    const runs = (target, text, keep, mid, show) => {
+      target.textContent = "";
+      [text.slice(0, keep), text.slice(keep, keep + mid), text.slice(keep + mid)].forEach((t, i) => {
+        if (!t) return;
+        const run = document.createElementNS(ns, "tspan");
+        run.textContent = t;
+        run.style.visibility = show[i] ? "visible" : "hidden";
+        target.append(run);
+      });
+    };
+    for (const [id, before] of batch.changes) {
+      const el = this.part(id), after = el.textContent;
+      if (before === after) continue;
+      let keep = 0, tail = 0;
+      while (keep < before.length && keep < after.length && before[keep] === after[keep]) keep++;
+      while (tail < before.length - keep && tail < after.length - keep
+        && before[before.length - 1 - tail] === after[after.length - 1 - tail]) tail++;
+      const sign = number(after) < number(before) ? -1 : 1;  // grew (or not a number): rolls up
+      // Copies of the line with only this value's changed characters showing: the old ones and the new ones.
+      const copy = (source, text, mid) => {
+        const c = source.cloneNode(true);
+        const part = c.id === id ? c : c.querySelector(`#${id}`);
+        for (const n of c.querySelectorAll("*")) n.style.visibility = "";  // another value's roll may be under way
+        c.style.visibility = "hidden";
+        for (const n of [c, ...c.querySelectorAll("[id]")]) n.removeAttribute("id");
+        runs(part, text, keep, mid, [false, true, false]);
+        return c;
+      };
+      const wrap = document.createElementNS(ns, "g"), clip = document.createElementNS(ns, "clipPath");
+      const rect = document.createElementNS(ns, "rect"), frame = document.createElementNS(ns, "g");
+      // The window: the digits' height, clear of the caption above
+      const clipId = `ef-roll-${(this.rollCount = (this.rollCount || 0) + 1)}`;
+      clip.id = clipId;
+      for (const [k, v] of Object.entries({ x: box.x - 40, y: box.y + box.height * 0.15, width: box.width + 80, height: box.height * 0.85 })) rect.setAttribute(k, v);
+      clip.append(rect);
+      frame.setAttribute("clip-path", `url(#${clipId})`);
+      const out = copy(batch.before, before, before.length - keep - tail), into = copy(line, after, after.length - keep - tail);
+      frame.append(out, into);
+      wrap.append(clip, frame);
+      wrap.setAttribute("aria-hidden", "true");
+      wrap.style.pointerEvents = "none";
+      line.after(wrap);
+      runs(el, after, keep, after.length - keep - tail, [true, false, true]);  // the line itself keeps what stayed
+      const shift = box.height * ROLL_SHIFT, timing = { duration: ROLL_MS, easing: "cubic-bezier(.4,0,.2,1)" };
+      const slides = [
+        out.animate([
+          { translate: "0 0", opacity: 1, filter: "blur(0)" },
+          { translate: `0 ${-sign * shift}px`, opacity: 0, filter: `blur(${ROLL_BLUR}px)` },
+        ], timing),
+        into.animate([
+          { translate: `0 ${sign * shift}px`, opacity: 0, filter: `blur(${ROLL_BLUR}px)` },
+          { translate: "0 0", opacity: 1, filter: "blur(0)" },
+        ], timing),
+      ];
+      const entry = {
+        stop: () => {
+          if (rolls.get(id) !== entry) return;
+          rolls.delete(id);
+          for (const a of slides) a.cancel();
+          wrap.remove();
+          el.textContent = el.textContent;  // one plain run again
+        },
+      };
+      rolls.set(id, entry);
+      slides[1].finished.then(entry.stop, () => {});
+    }
   }
 
   // Names, colours and which parts are there. Takes the card's config, filled in from DEFAULTS.
