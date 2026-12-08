@@ -734,13 +734,13 @@ class PulseRenderer {
 
   // The masks: for each depth, the alpha of everything the svg draws over its pulses (except other pulses, rain,
   // snow and the labels, which never cover a pipe), over the area the pulses can reach. Drawn again only when an
-  // occluder changes (theme, parts, shutter, fog or canvas size); never on a timer.
+  // occluder changes (theme, parts, shutter, the car, fog or canvas size); never on a timer.
   scheduleMasks() {
     const svg = this.svg;
     const fog = svg.getAttribute("data-weather") === "fog";
     const occluders = ["ef-light", "ef-no-solar", "ef-no-b1", "ef-no-b2", "ef-garage-open", "ef-offgrid"]
       .filter((c) => svg.classList.contains(c)).join(" ");
-    const key = `${occluders}|${fog}|${this.width}`;
+    const key = `${occluders}|${this.view.cfg?.car}|${fog}|${this.width}`;
     if (key === this.maskKey) return;
     this.maskKey = key;
     // One redraw waits or runs at a time and draws the picture as it is when it runs: readings coming in meanwhile
@@ -783,7 +783,7 @@ class PulseRenderer {
       + ".ef-frost, .ef-xmas, .ef-reflection, .ef-garage-spill, .ef-pane-spill, #ef-window-spill, #ef-b1-spill, #ef-b2-spill, .ef-tap, "
       + '[fill="url(#ef-stucco-relief)"], [fill="url(#ef-render-grain)"], [fill="url(#ef-polished-grain)"], '
       + '[filter="url(#ef-wall-shadow)"], [filter="url(#ef-eave-penumbra)"], [filter="url(#ef-ao-blur)"], [filter="url(#ef-rim-shadow)"], '
-      + '[filter="url(#ef-contact-shadow)"], [filter="url(#ef-car-fall-blur)"], [filter="url(#ef-car-shade-blur)"], [filter="url(#ef-car-touch)"], '
+      + '[filter="url(#ef-contact-shadow)"], .ef-car-shadow, '
       + '[filter="url(#ef-pane-inner-shade)"]' + (fog ? "" : ", #ef-fog");
     const never = all.map((el) => el.matches(neverSel));
     const pulse = all.map((el) => el.matches(".ef-flow, .ef-pulse"));
@@ -1320,6 +1320,11 @@ export class EnergyFlowView {
     svg.classList.toggle("ef-no-b1", !cfg.battery1.show);
     svg.classList.toggle("ef-no-b2", !cfg.battery2.show);
     svg.classList.toggle("ef-light", !!cfg.light);  // changes seldom: restyling the whole picture once is fine
+    // the car in the garage, a sedan or an SUV: one picture shows (an attribute, written only when it changes)
+    for (const g of svg.querySelectorAll("#ef-car > [data-car]")) {
+      const display = g.dataset.car === cfg.car ? "inline" : "none";
+      if (g.getAttribute("display") !== display) g.setAttribute("display", display);
+    }
     this.placeLabels(cfg.battery1.show && cfg.battery2.show);
     const name = (id, value) => this.text(id, String(value ?? "").toUpperCase(), null);
     name("ef-solar-name", cfg.solar.name);

@@ -343,21 +343,14 @@
 /* Direct light moves over the painted roof and glass; these colours describe diffuse material only. */
 .ef-light{--ef-slab-near:#c5cbd8;--ef-slab-mid:#e0e6f3;--ef-slab-far:#dfe6f5}
 .ef-light[data-time=night]{--ef-slab-near:#90a0cf;--ef-slab-mid:#b4c4eb;--ef-slab-far:#a9bce8}
-#ef-car [fill="url(#ef-car-shade)"]{opacity:.95}
-#ef-car [stroke="#d3262f"]{stroke:#ff2d24;stroke-width:1.0;filter:drop-shadow(0 0 .7px rgb(255 45 36/.55))}
-#ef-car [stroke="#7b8084"]{stroke-opacity:.04}
-#ef-car-lip stop:nth-child(1){stop-color:#0d0e11}
-#ef-car-lip stop:nth-child(2){stop-color:#16171c}
-#ef-car-lip stop:nth-child(3){stop-color:#08090c}
-#ef-car-recess stop:nth-child(1){stop-color:#0b0c0f}
-#ef-car-recess stop:nth-child(2){stop-color:#14151a}
-#ef-car-recess stop:nth-child(3){stop-color:#1d1e24}
 .ef-light.ef-lights-off [fill="url(#ef-pane)"]{fill:#30323a}
 .ef-light.ef-lights-off[data-time=night] [fill="url(#ef-pane)"]{fill:#101216}
+/* The car is a picture: a little dim in the garage's shade by day, darker at night, warmed by the garage lamp unless
+   the lights are off. Its floor shadow (a picture too) is fainter on light mode's pale floor. */
 .ef:not(.ef-lights-off){--ef-cabin-tint:calc(var(--ef-darkness,0)*100%)}
-#ef-painted-hatch{stroke-opacity:.58}
-#ef-back-windscreen{stroke-opacity:.28}
-#ef-car [fill="#fff"][opacity=".06"]{opacity:.085}
+.ef-car-pic{filter:brightness(calc(var(--ef-car-light,.95)*(1 - .5*var(--ef-darkness,0)))) sepia(calc(var(--ef-cabin-tint,0%)*.45)) saturate(calc(1 + .2*var(--ef-darkness,0)))}
+.ef-light{--ef-car-light:1}
+.ef-light .ef-car-shadow{opacity:.55}
 /* Light meter box. */
 .ef-light #ef-meter-face stop:nth-child(1){stop-color:#d9dbde}
 .ef-light #ef-meter-face stop:nth-child(2){stop-color:#c9cbce}
@@ -369,19 +362,10 @@
 .ef-light[data-time=night]:not(.ef-lights-off) #ef-ev-face stop:first-child{stop-color:#f6e2c8}
 .ef-light[data-time=night]:not(.ef-lights-off) #ef-ev-face stop:last-child{stop-color:#d0b89c}
 .ef-light #ef-garage-lintel-shade stop:nth-child(1){stop-opacity:.22}
-#ef-car-plate stop:first-child{stop-color:#b8bdc6}
-#ef-car-plate stop:last-child{stop-color:#9ea3ac}
-.ef[data-time=night]:not(.ef-lights-off) #ef-car-plate stop:first-child{stop-color:#b8b1a9}
-.ef[data-time=night]:not(.ef-lights-off) #ef-car-plate stop:last-child{stop-color:#9e9790}
-#ef-car [stroke="#7d8286"]{stroke-opacity:.32}
-#ef-car [stroke="#16181a"][stroke-width=".55"]{stroke:#2b2e3a}
-#ef-car [fill="url(#ef-car-glow)"]{opacity:.95}
-#ef-car [stroke="#16181a"][stroke-width=".55"]{stroke-opacity:.22}
 .ef-light #ef-ev-charger{transform:matrix(.96,-.213,0,.92,46,789.5)}
 .ef-light #ef-ev-body stop:first-child{stop-color:#3a3c44}
 .ef-light[data-time=night]:not(.ef-lights-off) #ef-ev-body stop:first-child{stop-color:#4a3b2f}
 .ef-light[data-time=night]:not(.ef-lights-off) #ef-ev-body stop:nth-child(2){stop-color:#2b221a}
-.ef-light .ef-jamb-l{fill:#7b7d84}
 .ef-light .ef-jamb-r{fill:#5d606a}
 .ef-light #ef-garage-side stop:nth-child(1){stop-color:#848284}
 .ef-light #ef-garage-side stop:nth-child(2){stop-color:#6d6c71}
@@ -599,84 +583,15 @@
 #ef-reflected-light stop:nth-child(2){stop-color:color-mix(in srgb,#f2eae0,#f8dcba calc(var(--ef-darkness,0)*100%))}
 #ef-reflected-light stop:nth-child(3){stop-color:color-mix(in srgb,#e6e0da,#e9c6a4 calc(var(--ef-darkness,0)*100%))}
 #ef-reflected-light stop:nth-child(4){stop-color:color-mix(in srgb,#dfe2ec,#dfb998 calc(var(--ef-darkness,0)*100%))}
-#ef-bumper-left stop:nth-child(1){stop-color:color-mix(in srgb,#646770,#786a5f var(--ef-cabin-tint,0%))}
-#ef-bumper-left stop:nth-child(2){stop-color:color-mix(in srgb,#8b8f99,#a89688 var(--ef-cabin-tint,0%))}
-#ef-bumper-left stop:nth-child(3){stop-color:color-mix(in srgb,#b8bcc8,#dfcbb7 var(--ef-cabin-tint,0%))}
-#ef-bumper-left stop:nth-child(4){stop-color:color-mix(in srgb,#eaedf5,#fff4e2 var(--ef-cabin-tint,0%))}
-#ef-bumper-left stop:nth-child(5){stop-color:color-mix(in srgb,#9ca0ac,#cfb9a6 var(--ef-cabin-tint,0%))}
-#ef-bumper-left stop:nth-child(6){stop-color:color-mix(in srgb,#b8bcc8,#edd8c4 var(--ef-cabin-tint,0%))}
-#ef-bumper-left stop:nth-child(7){stop-color:color-mix(in srgb,#a2a6b2,#d8b89e var(--ef-cabin-tint,0%))}
-#ef-bumper-right stop:nth-child(1){stop-color:color-mix(in srgb,#52545b,#4f4b4e var(--ef-cabin-tint,0%))}
-#ef-bumper-right stop:nth-child(2){stop-color:color-mix(in srgb,#4b4d54,#474447 var(--ef-cabin-tint,0%))}
-#ef-bumper-right stop:nth-child(3){stop-color:color-mix(in srgb,#54565e,#4d4a4e var(--ef-cabin-tint,0%))}
-#ef-bumper-right stop:nth-child(4){stop-color:color-mix(in srgb,#4b4d54,#434146 var(--ef-cabin-tint,0%))}
-#ef-bumper-right stop:nth-child(5){stop-color:color-mix(in srgb,#52545c,#47464b var(--ef-cabin-tint,0%))}
-#ef-bumper-right stop:nth-child(6){stop-color:color-mix(in srgb,#494b52,#403f44 var(--ef-cabin-tint,0%))}
-#ef-bumper-right stop:nth-child(7){stop-color:color-mix(in srgb,#42444a,#3a393e var(--ef-cabin-tint,0%))}
-#ef-hatch-left stop:nth-child(1){stop-color:color-mix(in srgb,#6b6d75,#846954 var(--ef-cabin-tint,0%))}
-#ef-hatch-left stop:nth-child(2){stop-color:color-mix(in srgb,#c6cad6,#f5d8b8 var(--ef-cabin-tint,0%))}
-#ef-hatch-left stop:nth-child(3){stop-color:color-mix(in srgb,#ffffff,#fffbef var(--ef-cabin-tint,0%))}
-#ef-hatch-left stop:nth-child(4){stop-color:color-mix(in srgb,#848894,#c4ad98 var(--ef-cabin-tint,0%))}
-#ef-hatch-left stop:nth-child(5){stop-color:color-mix(in srgb,#747884,#b09884 var(--ef-cabin-tint,0%))}
-#ef-hatch-left stop:nth-child(6){stop-color:color-mix(in srgb,#7c808c,#b69f8c var(--ef-cabin-tint,0%))}
-#ef-hatch-right stop:nth-child(1){stop-color:color-mix(in srgb,#8b8e98,#a88e7a var(--ef-cabin-tint,0%))}
-#ef-hatch-right stop:nth-child(2){stop-color:color-mix(in srgb,#969cad,#92868c var(--ef-cabin-tint,0%))}
-#ef-hatch-right stop:nth-child(3){stop-color:color-mix(in srgb,#c2cbde,#b8b6c8 var(--ef-cabin-tint,0%))}
-#ef-hatch-right stop:nth-child(4){stop-color:color-mix(in srgb,#949eb0,#7c8aa8 var(--ef-cabin-tint,0%))}
-#ef-hatch-right stop:nth-child(5){stop-color:color-mix(in srgb,#757c8d,#5e6c88 var(--ef-cabin-tint,0%))}
-#ef-hatch-right stop:nth-child(6){stop-color:color-mix(in srgb,#787f8f,#66738c var(--ef-cabin-tint,0%))}
-#ef-deck-left stop:nth-child(1){stop-color:color-mix(in srgb,#42444a,#786250 var(--ef-cabin-tint,0%))}
-#ef-deck-left stop:nth-child(2){stop-color:color-mix(in srgb,#abaab0,#eccfb0 var(--ef-cabin-tint,0%))}
-#ef-deck-left stop:nth-child(3){stop-color:color-mix(in srgb,#b8b7bc,#f2d4b2 var(--ef-cabin-tint,0%))}
-#ef-deck-left stop:nth-child(4){stop-color:color-mix(in srgb,#c6c5cb,#f6d9b6 var(--ef-cabin-tint,0%))}
-#ef-deck-left stop:nth-child(5){stop-color:color-mix(in srgb,#d5d5dc,#fce2c2 var(--ef-cabin-tint,0%))}
-#ef-deck-left stop:nth-child(6){stop-color:color-mix(in srgb,#dce0e8,#ffe8c8 var(--ef-cabin-tint,0%))}
-#ef-deck-left stop:nth-child(7){stop-color:color-mix(in srgb,#e1e4ee,#ffefd0 var(--ef-cabin-tint,0%))}
-#ef-deck-left stop:nth-child(8){stop-color:color-mix(in srgb,#e8ecf5,#fff4d8 var(--ef-cabin-tint,0%))}
-#ef-deck-left stop:nth-child(9){stop-color:color-mix(in srgb,#f0f3fa,#fff8e0 var(--ef-cabin-tint,0%))}
-#ef-deck-right stop:nth-child(1){stop-color:color-mix(in srgb,#333338,#685442 var(--ef-cabin-tint,0%))}
-#ef-deck-right stop:nth-child(2){stop-color:color-mix(in srgb,#a2a1a6,#edcca6 var(--ef-cabin-tint,0%))}
-#ef-deck-right stop:nth-child(3){stop-color:color-mix(in srgb,#aeafb6,#f3d3ad var(--ef-cabin-tint,0%))}
-#ef-deck-right stop:nth-child(4){stop-color:color-mix(in srgb,#b8bcc7,#e8ccb0 var(--ef-cabin-tint,0%))}
-#ef-deck-right stop:nth-child(5){stop-color:color-mix(in srgb,#c6d0e2,#cebfb5 var(--ef-cabin-tint,0%))}
-#ef-deck-right stop:nth-child(6){stop-color:color-mix(in srgb,#b0bdd4,#9d9eaf var(--ef-cabin-tint,0%))}
-#ef-deck-right stop:nth-child(7){stop-color:color-mix(in srgb,#8d99b0,#7a849f var(--ef-cabin-tint,0%))}
-#ef-deck-right stop:nth-child(8){stop-color:color-mix(in srgb,#79869e,#6d799b var(--ef-cabin-tint,0%))}
-#ef-deck-right stop:nth-child(9){stop-color:color-mix(in srgb,#747e90,#787796 var(--ef-cabin-tint,0%))}
-#ef-glass-left stop:nth-child(1){stop-color:color-mix(in srgb,#3c3d42,#6e5946 var(--ef-cabin-tint,0%))}
-#ef-glass-left stop:nth-child(2){stop-color:color-mix(in srgb,#25272c,#46392f var(--ef-cabin-tint,0%))}
-#ef-glass-left stop:nth-child(3){stop-color:color-mix(in srgb,#14161a,#26201c var(--ef-cabin-tint,0%))}
-#ef-glass-left stop:nth-child(4){stop-color:color-mix(in srgb,#0b0c0f,#15120f var(--ef-cabin-tint,0%))}
-#ef-glass-left stop:nth-child(5){stop-color:color-mix(in srgb,#040507,#0a0807 var(--ef-cabin-tint,0%))}
-#ef-glass-right stop:nth-child(1){stop-color:color-mix(in srgb,#050608,#0f0d0b var(--ef-cabin-tint,0%))}
-#ef-glass-right stop:nth-child(2){stop-color:color-mix(in srgb,#0b0c0f,#161311 var(--ef-cabin-tint,0%))}
-#ef-glass-right stop:nth-child(3){stop-color:color-mix(in srgb,#0e1014,#181513 var(--ef-cabin-tint,0%))}
-#ef-glass-right stop:nth-child(4){stop-color:color-mix(in srgb,#14161b,#201c1a var(--ef-cabin-tint,0%))}
-#ef-glass-right stop:nth-child(5){stop-color:color-mix(in srgb,#22242b,#2c2826 var(--ef-cabin-tint,0%))}
-#ef-quarter-left stop:nth-child(1){stop-color:color-mix(in srgb,#61656f,#656269 var(--ef-cabin-tint,0%))}
-#ef-quarter-left stop:nth-child(2){stop-color:color-mix(in srgb,#787d8a,#7c7a85 var(--ef-cabin-tint,0%))}
-#ef-quarter-left stop:nth-child(3){stop-color:color-mix(in srgb,#939aab,#9b9caa var(--ef-cabin-tint,0%))}
-#ef-quarter-left stop:nth-child(4){stop-color:color-mix(in srgb,#aab3ca,#bfc1d3 var(--ef-cabin-tint,0%))}
-#ef-quarter-left stop:nth-child(5){stop-color:color-mix(in srgb,#b1bdda,#e8dfef var(--ef-cabin-tint,0%))}
-#ef-quarter-right stop:nth-child(1){stop-color:color-mix(in srgb,#4e5057,#5a585d var(--ef-cabin-tint,0%))}
-#ef-quarter-right stop:nth-child(2){stop-color:color-mix(in srgb,#53565c,#565559 var(--ef-cabin-tint,0%))}
-#ef-quarter-right stop:nth-child(3){stop-color:color-mix(in srgb,#696d79,#676771 var(--ef-cabin-tint,0%))}
-#ef-quarter-right stop:nth-child(4){stop-color:color-mix(in srgb,#666b77,#656971 var(--ef-cabin-tint,0%))}
-#ef-quarter-right stop:nth-child(5){stop-color:color-mix(in srgb,#484c53,#675456 var(--ef-cabin-tint,0%))}
-#ef-clearcoat-roll stop:nth-child(1){stop-color:color-mix(in srgb,#f7f9ff,#fff5e0 var(--ef-cabin-tint,0%))}
-#ef-clearcoat-roll stop:nth-child(2){stop-color:color-mix(in srgb,#dce1ee,#f4dfc6 var(--ef-cabin-tint,0%))}
-#ef-clearcoat-roll stop:nth-child(3){stop-color:color-mix(in srgb,#b0b6c4,#cfa888 var(--ef-cabin-tint,0%))}
-.ef-car-hi-a{stroke:color-mix(in srgb,#dce1ec,#ffe8c8 var(--ef-cabin-tint,0%))}
-.ef-car-hi-b{stroke:color-mix(in srgb,#b6bcc8,#e4c4a2 var(--ef-cabin-tint,0%))}
 .ef-sash1{stroke:color-mix(in srgb,#babec6,#ffe3ae calc(var(--ef-darkness,0)*100%))}
 .ef-sash2{stroke:color-mix(in srgb,#cfc8bc,#ffe8b8 calc(var(--ef-darkness,0)*100%))}
 }
 /* Low detail: skip expensive procedural noise (feTurbulence), frost, blurred floor reflections, and large-radius SVG
    blurs that stall HiDPI integrated/software rasterizers on scroll and repaint. Placed after .ef-light rules so it wins. */
 .ef.ef-low :is([fill="url(#ef-stucco-relief)"],[fill="url(#ef-render-grain)"],[fill="url(#ef-polished-grain)"],.ef-frost,.ef-reflection,.ef-garage-spill,.ef-pane-spill){display:none}
-.ef.ef-low :is([filter="url(#ef-floor-soft)"],[filter="url(#ef-cast-shadow)"],[filter="url(#ef-eave-penumbra)"],[filter="url(#ef-wall-shadow)"],[filter="url(#ef-ao-blur)"],[filter="url(#ef-rim-shadow)"],[filter="url(#ef-car-fall-blur)"],[filter="url(#ef-car-shade-blur)"],[filter="url(#ef-pane-inner-shade)"]){display:none}
-.ef.ef-low :is([filter="url(#ef-contact-shadow)"],[filter="url(#ef-array-shadow)"],[filter="url(#ef-car-touch)"],[filter="url(#ef-optical-blur)"],[filter="url(#ef-xmas-frost)"]){filter:none}
-.ef.ef-low :is(#ef-b1-battery,#ef-b2-battery,#ef-ev-charger,#ef-car [stroke="#d3262f"]){filter:none}
+.ef.ef-low :is([filter="url(#ef-floor-soft)"],[filter="url(#ef-cast-shadow)"],[filter="url(#ef-eave-penumbra)"],[filter="url(#ef-wall-shadow)"],[filter="url(#ef-ao-blur)"],[filter="url(#ef-rim-shadow)"],[filter="url(#ef-pane-inner-shade)"]){display:none}
+.ef.ef-low :is([filter="url(#ef-contact-shadow)"],[filter="url(#ef-array-shadow)"],[filter="url(#ef-xmas-frost)"]){filter:none}
+.ef.ef-low :is(#ef-b1-battery,#ef-b2-battery,#ef-ev-charger){filter:none}
 /* On low detail, hold rain streaks and snowflakes at their staggered mid-air positions instead of repainting the whole
    SVG at 60 fps on every frame. Important: the rules that start them are more specific (view.js LOW_STILL). */
 .ef.ef-low #ef-rain .ef-streaks path,.ef.ef-low #ef-snow circle{animation-play-state:paused!important}
@@ -878,7 +793,6 @@
 <g id="ef-pv-snowfall-back" transform="matrix(1 -.215 1 1.33 147 522) scale(0.995 0.2675)"><use href="#ef-pv-residue-back"/><use href="#ef-pv-snow" transform="matrix(-1 0 0 1 600 0)"/></g>
 <!-- The live cable and its pulses emerge at the underside of the lower frame, even when the array is on the shimmer canvas. -->
 <clipPath id="ef-solar-exit"><path d="M313.92 748.6036 910.92 620.2486 910.92 1000 313.92 1000Z"/></clipPath>
-<filter id="ef-optical-blur" x="-2%" y="-2%" width="104%" height="104%"><feGaussianBlur stdDeviation=".42"/></filter>
 <radialGradient id="ef-sun-coating">
   <stop stop-color="#fffef9" stop-opacity=".94"/><stop offset=".24" stop-color="#f2f2f7" stop-opacity=".72"/>
   <stop offset=".54" stop-color="#dce2f0" stop-opacity=".36"/><stop offset=".80" stop-color="#cbd4e6" stop-opacity=".12"/><stop offset="1" stop-color="#c8d2e6" stop-opacity="0"/>
@@ -1119,10 +1033,6 @@
 <radialGradient id="ef-frost-dot"><stop offset="0" stop-color="#fff"/><stop offset=".45" stop-color="#fff" stop-opacity=".75"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
 <radialGradient id="ef-frost-sheet" cx=".5" cy=".42" r=".62"><stop offset="0" stop-color="#fff" stop-opacity=".12"/><stop offset=".72" stop-color="#fff" stop-opacity=".18"/><stop offset="1" stop-color="#fff" stop-opacity=".5"/></radialGradient>
 <!-- the open garage: its doorway, walls, lamp light, shutter and charger -->
-<clipPath id="ef-quarter-clip"><use href="#ef-painted-quarter"/></clipPath>
-<clipPath id="ef-painted-bumper-clip"><use href="#ef-painted-bumper"/></clipPath>
-<clipPath id="ef-painted-hatch-clip"><use href="#ef-painted-hatch"/></clipPath>
-<clipPath id="ef-back-windscreen-clip"><use href="#ef-back-windscreen"/></clipPath>
 <clipPath id="ef-garage-opening"><path d="M0 714 235 797.5 235 1047.5 0 964Z"/></clipPath>
 <!-- the car's route: up its charging cable from behind the car, through the wall box, up the pipe to the ceiling -->
 <path id="ef-route-ev" d="M89 905.45C79 906.77 72.5 904.77 68 898.32C62.5 889.59 60.7 872.01 60.7 845.01L60.7 834.01L60 815V740"/>
@@ -1139,123 +1049,12 @@
 <linearGradient id="ef-garage-slat" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#46484c"/><stop offset=".6" stop-color="#36383b"/><stop offset="1" stop-color="#202124"/></linearGradient>
 <linearGradient id="ef-ev-body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a3a7ad"/><stop offset=".18" stop-color="#7c8086"/><stop offset=".6" stop-color="#55595e"/><stop offset="1" stop-color="#2f3236"/></linearGradient>
 <linearGradient id="ef-ev-face" x1="0" y1="0" x2=".5" y2="1"><stop offset="0" stop-color="#eceef0"/><stop offset="1" stop-color="#b9bcc1"/></linearGradient>
-<!-- Bodywork changes curvature across each panel. The left and right gradients describe
-     that roll, sharing a widthwise mask and the silhouette of the original drawn part. -->
-<linearGradient id="ef-coat-width" gradientUnits="userSpaceOnUse" x1="25" y1="0" x2="197" y2="0">
-  <stop stop-color="black"/><stop offset="1" stop-color="white"/>
-</linearGradient>
-<mask id="ef-coat-right" maskUnits="userSpaceOnUse" x="0" y="-245" width="320" height="280">
-  <rect x="0" y="-245" width="320" height="280" fill="url(#ef-coat-width)"/>
-</mask>
-<linearGradient id="ef-bumper-left" gradientUnits="userSpaceOnUse" x1="0" y1="-136.5" x2="0" y2="-62.2" gradientTransform="matrix(1 0.075 0 1 0 0)">
-  <stop offset="0.00" stop-color="#646770"/>
-  <stop offset="0.17" stop-color="#8b8f99"/>
-  <stop offset="0.33" stop-color="#b8bcc8"/>
-  <stop offset="0.48" stop-color="#eaedf5"/>
-  <stop offset="0.64" stop-color="#9ca0ac"/>
-  <stop offset="0.82" stop-color="#b8bcc8"/>
-  <stop offset="1.00" stop-color="#a2a6b2"/>
-</linearGradient>
-<linearGradient id="ef-bumper-right" gradientUnits="userSpaceOnUse" x1="0" y1="-85.4" x2="0" y2="-20.6" gradientTransform="matrix(1 -0.195 0 1 0 0)">
-  <stop offset="0.00" stop-color="#52545b"/>
-  <stop offset="0.17" stop-color="#4b4d54"/>
-  <stop offset="0.33" stop-color="#54565e"/>
-  <stop offset="0.50" stop-color="#4b4d54"/>
-  <stop offset="0.67" stop-color="#52545c"/>
-  <stop offset="0.83" stop-color="#494b52"/>
-  <stop offset="1.00" stop-color="#42444a"/>
-</linearGradient>
-<linearGradient id="ef-hatch-left" gradientUnits="userSpaceOnUse" x1="0" y1="-106.6" x2="0" y2="-73.8" gradientTransform="matrix(1 0.035 0 1 0 0)">
-  <stop offset="0.00" stop-color="#6b6d75"/>
-  <stop offset="0.20" stop-color="#c6cad6"/>
-  <stop offset="0.38" stop-color="#ffffff"/>
-  <stop offset="0.58" stop-color="#848894"/>
-  <stop offset="0.80" stop-color="#747884"/>
-  <stop offset="1.00" stop-color="#7c808c"/>
-</linearGradient>
-<linearGradient id="ef-hatch-right" gradientUnits="userSpaceOnUse" x1="0" y1="-86.9" x2="0" y2="-47.4" gradientTransform="matrix(1 -0.225 0 1 0 0)">
-  <stop offset="0.00" stop-color="#8b8e98"/>
-  <stop offset="0.20" stop-color="#969cad"/>
-  <stop offset="0.40" stop-color="#c2cbde"/>
-  <stop offset="0.60" stop-color="#949eb0"/>
-  <stop offset="0.80" stop-color="#757c8d"/>
-  <stop offset="1.00" stop-color="#787f8f"/>
-</linearGradient>
-<linearGradient id="ef-deck-left" gradientUnits="userSpaceOnUse" x1="0" y1="-219" x2="0" y2="-105.9" gradientTransform="matrix(1 -0.005 0 1 0 0)">
-  <stop stop-color="#42444a"/>
-  <stop offset="0.673" stop-color="#abaab0"/>
-  <stop offset="0.719" stop-color="#b8b7bc"/>
-  <stop offset="0.768" stop-color="#c6c5cb"/>
-  <stop offset="0.814" stop-color="#d5d5dc"/>
-  <stop offset="0.859" stop-color="#dce0e8"/>
-  <stop offset="0.905" stop-color="#e1e4ee"/>
-  <stop offset="0.954" stop-color="#e8ecf5"/>
-  <stop offset="1.000" stop-color="#f0f3fa"/>
-</linearGradient>
-<linearGradient id="ef-deck-right" gradientUnits="userSpaceOnUse" x1="0" y1="-184" x2="0" y2="-79.4" gradientTransform="matrix(1 -0.245 0 1 0 0)">
-  <stop stop-color="#333338"/>
-  <stop offset="0.595" stop-color="#a2a1a6"/>
-  <stop offset="0.651" stop-color="#aeafb6"/>
-  <stop offset="0.712" stop-color="#b8bcc7"/>
-  <stop offset="0.769" stop-color="#c6d0e2"/>
-  <stop offset="0.826" stop-color="#b0bdd4"/>
-  <stop offset="0.882" stop-color="#8d99b0"/>
-  <stop offset="0.943" stop-color="#79869e"/>
-  <stop offset="1.000" stop-color="#747e90"/>
-</linearGradient>
-<clipPath id="ef-painted-deck-clip"><use href="#ef-painted-deck"/></clipPath>
-<linearGradient id="ef-glass-left" gradientUnits="userSpaceOnUse" x1="0" y1="-82.3" x2="0" y2="-14.8" gradientTransform="matrix(1 -0.775 0 1 0 0)">
-  <stop offset="0.00" stop-color="#3c3d42"/>
-  <stop offset="0.24" stop-color="#25272c"/>
-  <stop offset="0.50" stop-color="#14161a"/>
-  <stop offset="0.76" stop-color="#0b0c0f"/>
-  <stop offset="1.00" stop-color="#040507"/>
-</linearGradient>
-<linearGradient id="ef-glass-right" gradientUnits="userSpaceOnUse" x1="0" y1="-168.0" x2="0" y2="-110.0" gradientTransform="matrix(1 -0.165 0 1 0 0)">
-  <stop offset="0.00" stop-color="#050608"/>
-  <stop offset="0.25" stop-color="#0b0c0f"/>
-  <stop offset="0.50" stop-color="#0e1014"/>
-  <stop offset="0.75" stop-color="#14161b"/>
-  <stop offset="1.00" stop-color="#22242b"/>
-</linearGradient>
-<linearGradient id="ef-quarter-left" gradientUnits="userSpaceOnUse" x1="0" y1="-147.0" x2="0" y2="-103.1" gradientTransform="matrix(1 -0.075 0 1 0 0)">
-  <stop offset="0.00" stop-color="#61656f"/>
-  <stop offset="0.25" stop-color="#787d8a"/>
-  <stop offset="0.50" stop-color="#939aab"/>
-  <stop offset="0.75" stop-color="#aab3ca"/>
-  <stop offset="1.00" stop-color="#b1bdda"/>
-</linearGradient>
-<linearGradient id="ef-quarter-right" gradientUnits="userSpaceOnUse" x1="0" y1="-116.3" x2="0" y2="-79.9" gradientTransform="matrix(1 -0.235 0 1 0 0)">
-  <stop offset="0.00" stop-color="#4e5057"/>
-  <stop offset="0.25" stop-color="#53565c"/>
-  <stop offset="0.50" stop-color="#696d79"/>
-  <stop offset="0.75" stop-color="#666b77"/>
-  <stop offset="1.00" stop-color="#484c53"/>
-</linearGradient>
-<linearGradient id="ef-car-glow" gradientUnits="userSpaceOnUse" x1="156.7" y1="-106.8" x2="159.5" y2="-97.6"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="0.3" stop-color="#fff" stop-opacity="0.28"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
-<linearGradient id="ef-car-recess" gradientUnits="userSpaceOnUse" x1="0" y1="-52.6" x2="0" y2="-31.4"><stop offset="0" stop-color="#121315"/><stop offset="0.3" stop-color="#1e2022"/><stop offset="1" stop-color="#2a2c2e"/></linearGradient>
-<linearGradient id="ef-car-lip" gradientUnits="userSpaceOnUse" x1="156.7" y1="-48.4" x2="159.4" y2="-37.8"><stop offset="0" stop-color="#17181a"/><stop offset="0.55" stop-color="#2b2d30"/><stop offset="1" stop-color="#111214"/></linearGradient>
-<linearGradient id="ef-car-plate" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e2e4e7"/><stop offset="1" stop-color="#c3c6ca"/></linearGradient>
 <linearGradient id="ef-ev-glass" x1="0" y1="0" x2=".4" y2="1"><stop offset="0" stop-color="#2a2d33"/><stop offset="1" stop-color="#15161a"/></linearGradient>
 <!-- light mode shading and ground reflections (here in defs so the heat-shimmer snapshot keeps them) -->
 <linearGradient id="ef-window-reflection-fade" gradientUnits="userSpaceOnUse" x1="844" y1="935" x2="844" y2="1195"><stop offset="0" stop-color="#fff" stop-opacity=".16"/><stop offset=".20" stop-color="#fff"/><stop offset=".62" stop-color="#fff" stop-opacity=".46"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
 <mask id="ef-window-reflection-mask" maskUnits="userSpaceOnUse" x="720" y="890" width="250" height="320"><rect x="720" y="890" width="250" height="320" fill="url(#ef-window-reflection-fade)"/></mask>
 <linearGradient id="ef-lintel-shade" gradientUnits="userSpaceOnUse" x1="112" y1="756" x2="97.3" y2="797.5"><stop offset="0" stop-color="#151926" stop-opacity=".62"/><stop offset=".35" stop-color="#151926" stop-opacity=".2"/><stop offset="1" stop-color="#151926" stop-opacity="0"/></linearGradient>
 <linearGradient id="ef-corner-shade" gradientUnits="userSpaceOnUse" x1="290" y1="0" x2="345" y2="0"><stop offset="0" stop-color="#26241f" stop-opacity=".08"/><stop offset="1" stop-color="#26241f" stop-opacity="0"/></linearGradient>
-<radialGradient id="ef-clearcoat-roll">
-  <stop stop-color="#f7f9ff" stop-opacity=".95"/><stop offset=".34" stop-color="#dce1ee" stop-opacity=".68"/>
-  <stop offset=".72" stop-color="#b0b6c4" stop-opacity=".22"/><stop offset="1" stop-color="#a0a4b1" stop-opacity="0"/>
-</radialGradient>
-<linearGradient id="ef-diffuser-blade" x1="0" y1="0" x2=".69" y2="1">
-  <stop stop-color="#52535c"/><stop offset=".46" stop-color="#3c3d45"/><stop offset=".64" stop-color="#2e2f36"/>
-  <stop offset=".9" stop-color="#202126"/><stop offset="1" stop-color="#18191d"/>
-</linearGradient>
-<linearGradient id="ef-car-floor-fall" gradientUnits="userSpaceOnUse" x1="0" y1="-72" x2="0" y2="58"><stop offset="0" stop-color="#0c0d10" stop-opacity=".97"/><stop offset=".5" stop-color="#0e0f12" stop-opacity=".74"/><stop offset="1" stop-color="#16171a" stop-opacity="0"/></linearGradient>
-<radialGradient id="ef-tyre-shadow"><stop stop-color="#141416" stop-opacity=".86"/><stop offset=".55" stop-color="#1e1e20" stop-opacity=".55"/><stop offset="1" stop-color="#28282b" stop-opacity="0"/></radialGradient>
-<linearGradient id="ef-car-shade" gradientUnits="userSpaceOnUse" x1="36" y1="0" x2="215" y2="0"><stop offset="0" stop-color="#141416" stop-opacity="0.32"/><stop offset="0.12" stop-color="#141416" stop-opacity="0.58"/><stop offset="0.35" stop-color="#141416" stop-opacity="0.72"/><stop offset="1" stop-color="#141416" stop-opacity="0.76"/></linearGradient>
-<filter id="ef-car-fall-blur" filterUnits="userSpaceOnUse" x="-50" y="-130" width="320" height="260" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="11"/></filter>
-<filter id="ef-car-shade-blur" filterUnits="userSpaceOnUse" x="10" y="-130" width="260" height="170" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="4.8"/></filter>
-<filter id="ef-car-touch" x="-20%" y="-80%" width="140%" height="260%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="1.6"/></filter>
 <filter id="ef-array-shadow" x="-.1" y="-.1" width="1.2" height="1.2"><feGaussianBlur stdDeviation="2.25"/></filter>
 <!-- Procedural relief of the painted masonry and polished concrete. -->
 <filter id="ef-material-noise" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
@@ -1486,34 +1285,36 @@
   <rect x="0" y="248.5" width="235" height="1.6" fill="#0d0d0e"/>
 </g>
 </g>
-<!-- The garage open (garage: open): the shutter rolled up under the lintel, and through the opening the garage's far
-     side wall running back into the house from the left jamb, with a wall-box charger on it, and the floor. The garage
+<!-- The garage open (garage: open): the shutter rolled up under the lintel, and through the opening the garage's
+     side wall running back into the house, with a wall-box charger on it, and the floor. The doorway runs on past the
+     card's left edge (no left jamb shows) and the wall stands about 0.8 m beyond its edge, clear of the car. The garage
      is deeper than the opening shows, so its back wall stays out of sight. The side wall faces the same way as the
-     front wall, so it recedes along the front wall's lines (its foot from the jamb at 0,964 heads for the same
-     vanishing point) and the charger is drawn like the batteries: in a frame skewed by the wall's slope, its depth
-     coming out towards the viewer, its left side and top showing. -->
+     front wall, so it recedes along the front wall's lines (its foot, from 60 units left of the doorway's corner at
+     0,964, heads for the same vanishing point: 0.587 higher for every unit the wall stands out) and the charger is
+     drawn like the batteries: in a frame skewed by the wall's slope, its depth coming out towards the viewer, its left
+     side and top showing. -->
 <g id="ef-garage" clip-path="url(#ef-garage-opening)">
   <rect x="-5" y="700" width="250" height="360" fill="url(#ef-garage-side)"/>
   <rect class="ef-light-only" x="-5" y="700" width="250" height="270" fill="url(#ef-garage-wall-down)"/>
-  <path d="M-5 965.2 245 907.2V1060H-5Z" fill="url(#ef-garage-floor)"/>
+  <path d="M-5 930 245 872V1060H-5Z" fill="url(#ef-garage-floor)"/>
   <rect class="ef-light-only" x="-5" y="700" width="250" height="360" fill="url(#ef-garage-vignette)" opacity="0.38" style="opacity:calc(.38 + .22 * var(--ef-darkness,0))"/>
   <rect class="ef-light-only" x="-5" y="700" width="250" height="160" fill="url(#ef-garage-ceiling)"/>
   <ellipse class="ef-garage-lamp" cx="95" cy="830" rx="150" ry="115" fill="url(#ef-garage-lamp)"/>
   <ellipse class="ef-garage-lamp" cx="140" cy="985" rx="125" ry="32" fill="url(#ef-garage-lamp)" opacity=".5"/>
-  <path d="M-5 965.2 245 907.2" stroke="#0b0b0c" stroke-width="2"/>
-  <path d="M-5 962.8 245 904.8" stroke="#fff" stroke-opacity=".05" stroke-width="1"/>
+  <path d="M-5 930 245 872" stroke="#0b0b0c" stroke-width="2"/>
+  <path d="M-5 927.6 245 869.6" stroke="#fff" stroke-opacity=".05" stroke-width="1"/>
   <g class="ef-light-only">
-    <path d="M6 963.5L235 909.5" fill="none" stroke="#2a272a" stroke-width="2.4" opacity=".42"/>
-    <path d="M6 961.2L140 929.8" fill="none" stroke="#d8d6dc" stroke-width=".9" opacity=".26"/>
+    <path d="M-5 930.9L235 874.3" fill="none" stroke="#2a272a" stroke-width="2.4" opacity=".42"/>
+    <path d="M-5 928.6L140 894.6" fill="none" stroke="#d8d6dc" stroke-width=".9" opacity=".26"/>
     <g class="ef-garage-wash" fill="url(#ef-garage-light)">
       <ellipse cx="62" cy="792" rx="124" ry="138"/>
       <ellipse cx="90" cy="984" rx="130" ry="44" opacity=".55"/>
     </g>
-    <path d="M96 700 245 700 245 907.2 96 941.8Z" fill="url(#ef-garage-wall-right)"/>
-    <path d="M0 965 235 910V1050L0 967Z" fill="url(#ef-polished-grain)" opacity=".072"/>
+    <path d="M96 700 245 700 245 872 96 906.6Z" fill="url(#ef-garage-wall-right)"/>
+    <path d="M-5 931 235 874.8V1050L-5 965.2Z" fill="url(#ef-polished-grain)" opacity=".072"/>
     <path d="M0 964 235 1047.5" stroke="#b9bac1" stroke-width=".7"/>
   </g>
-  <!-- The charger: a wall box about 0.3 by 0.45 m, about 0.9 to 1.35 m up the side wall and 0.4 to 0.75 m into the
+  <!-- The charger: a wall box about 0.3 by 0.45 m, about 0.6 to 1 m up the side wall and 1.1 to 1.4 m into the
        garage, just above the car's left rear corner; its cable hangs from a gland under the front and drops behind the car. Drawn in the side wall's frame (x along the wall, y down), its 0.12 m
        depth coming out towards the viewer as (8.7, 5.1): its body is the rounded outline swept from the wall out to the
        front face, one shape, with the front face on top. -->
@@ -1990,86 +1791,25 @@
       <rect x="16.6" y="40.1" width="14.2" height="1.3" rx=".65" fill="#a2f4ae" opacity=".52"/>
     </g>
   </g>
-  <!-- The car, parked nose in on the right of the garage so only its tail and a sliver of its flanks show: a low, pale
-       silver fastback in the picture's own projection (a metre across the car is 72.1 units, along it 89.3, up 110),
-       drawn in the doorway's skewed frame from its left side, its tail and the floor. The jamb hides its right side and
-       the rolled-up shutter its roof; the charger's cable runs in behind its far corner. -->
-  <g id="ef-car" transform="matrix(1 .3649 0 1.027 33 961.2)">
-    <!-- The car casts a contact shadow under its body and a long
-         soft fall-off towards the doorway, darker and longer under the right flank. A band under the car's lower edge
-         (measured in this frame), thicker and darker to the right, blurred; the contact line under the bumper is crisp -->
-    <g>
-      <ellipse cx="128" cy="-35" rx="84" ry="11" transform="rotate(-11 128 -35)" fill="url(#ef-tyre-shadow)" opacity=".58"/>
-      <path d="M36 -45 45 -40.5 60 -36 80 -32 100 -32.5 120 -34.5 140 -37 160 -42.5 180 -53.5 200 -70 215 -83.5 L215 -49 200 -36 180 -21 160 -12 140 -9 120 -11 100 -14 80 -18 60 -24 45 -30 36 -34Z" fill="url(#ef-car-shade)" filter="url(#ef-car-shade-blur)"/>
-      <path d="M34 -38 L60 -31 L100 -27.5 L140 -32 L180 -48.5 L206 -70 L206 -26 L190 10 L150 40 L96 52 L50 44 L26 20Z" fill="url(#ef-car-floor-fall)" filter="url(#ef-car-fall-blur)"/>
-      <path d="M40 -37.5 L45 -35 L50 -33.5 L55 -32 L60 -30.5 L65 -29 L70 -28 L75 -27 L80 -26.5 L85 -26.5 L90 -26.5 L95 -26.5 L100 -27 L105 -27.5 L110 -28 L115 -28.5 L120 -29 L125 -29.5 L130 -30 L135 -31 L140 -31.5 L145 -32.5 L150 -34 L155 -35.5 L160 -37 L165 -39 L170 -41.5 L175 -44.5 L180 -48 L185 -52 L190 -56 L195 -60 L200 -64.5 L205 -69" fill="none" stroke="#0d0d10" stroke-opacity=".86" stroke-width="6.2" stroke-linecap="round" stroke-linejoin="round" filter="url(#ef-car-touch)"/>
-      <path d="M44 -41C44 -34 48 -31 55 -31L66 -31C64 -35 62 -39 60 -42Z" fill="#0f1013"/>
+  <!-- The car, parked nose in on the right of the garage so only its tail and a sliver of its right flank show. It is a
+       picture, one of two (the card's car option: sedan or suv), keyed off its studio backdrop, 2 px a unit, sheared a
+       little to the doorway's slope and cut at the right jamb, which hides the rest. Each has its own floor shadow, a
+       soft picture too, traced from the car's lower edge: the dark floor under the body and a softer fall-off around it.
+       The files are src/cars/*.webp, made by tools/car-pictures.py, which prints these elements; build.mjs inlines them
+       as data URIs, which the picture's snapshots (the svg drawn as an image) need. -->
+  <g id="ef-car">
+    <g data-car="sedan">
+      <image class="ef-car-shadow" href="sedan-shadow.webp" x="52" y="903.44" width="192" height="138"/>
+      <image class="ef-car-pic" href="sedan.webp" width="334" height="340" transform="matrix(.5 .06 0 .5 69 793.88)"/>
     </g>
-    <path id="ef-painted-bumper" d="M50 -110.5c-.2 1.6-.1 3.4-.7 4.9c-.8 1.9-2.5 3.5-3.6 5.3c-1.1 1.8-2.3 3.5-3 5.4c-.9 2.5-1.3 5.2-1.7 7.9c-.5 3.4-.8 6.9-1.2 10.4c-.4 2.9-.6 5.9-1.1 8.8c-.4 2.1-1 4.1-1.5 6.2c-.4 1.8-.8 3.5-1 5.3c-.2 1.1-.1 2.3-.2 3.4l15.3 10.6l55.4 .3l29.6 .1c2.3-.8 4.7-1.5 7-2.3c2.5-.8 4.9-1.8 7.4-2.6c6.4-2.2 12.9-4.1 19.3-6.5c4.3-1.6 8.7-3.3 12.7-5.5c2.7-1.5 5.1-3.5 7.3-5.5c2-1.8 3.6-3.9 5.3-5.9c1.9-2.3 3.6-4.8 5.4-7.2l0-58l-44 2.3l-53.4 5.6l-33.3 2.5Z" fill="url(#ef-bumper-left)"/>
-    <g clip-path="url(#ef-painted-bumper-clip)"><rect x="0" y="-245" width="320" height="280" fill="url(#ef-bumper-right)" mask="url(#ef-coat-right)"/></g>
-    <g clip-path="url(#ef-painted-bumper-clip)" fill="url(#ef-clearcoat-roll)">
-      <ellipse cx="0" cy="0" rx="41" ry="8" transform="matrix(1 -.27 0 1 136 -97)" opacity=".76"/>
-      <ellipse cx="0" cy="0" rx="31" ry="8" transform="matrix(1 -.37 0 1 173 -58)" opacity=".31"/>
-      <ellipse cx="0" cy="0" rx="65" ry="9" transform="matrix(1 -.07 0 1 95 -65)" opacity=".41"/>
+    <g data-car="suv" display="none">
+      <image class="ef-car-shadow" href="suv-shadow.webp" x="52" y="902.03" width="192" height="145"/>
+      <image class="ef-car-pic" href="suv.webp" width="334" height="345" transform="matrix(.5 .06 0 .5 69 791.31)"/>
     </g>
-            <path id="ef-painted-hatch" d="M135 -103.4c-1.2 1.5-2.5 3-3.7 4.6c-1.4 1.8-2.8 3.7-4 5.6c-1.2 1.8-2.4 3.7-3.3 5.7c-.9 1.9-1.6 3.8-2.2 5.8c-.5 1.5-.7 3.1-1.1 4.7c-.3 1-.4 2.1-.9 3c-.4 .8-.9 1.6-1.6 2.1c-.7 .5-1.6 .7-2.5 .9c-1.9 .5-3.8 .9-5.7 1.1c-3.3 .4-6.7 .7-10 .9c-3.3 .2-6.7 .1-10 .1c-3.3 0-6.7 0-10 0c-3.3 0-6.7 0-10-.1c-3.3-.1-6.7-.1-10-.3c-2.2-.2-4.5-.5-6.7-.9c-1.4-.3-2.8-.5-4-1.1c-.8-.4-1.6-1.1-2.1-1.9c-.6-1-.8-2.2-1-3.3c-.4-2.1-.6-4.3-.7-6.4c-.1-2.2-.2-4.5 0-6.7c.2-1.9 .4-3.9 1-5.7c.5-1.7 1.5-3.2 2.2-4.8l1.4-6.2c4.5 1.5 8.9 3.6 13.5 4.4c6.1 1.1 12.4 1.5 18.6 1.5c7.9 0 15.9-.6 23.8-1.5c9.6-1.1 19.1-3 28.7-4.5Z" fill="url(#ef-hatch-left)" stroke="#1d2023" stroke-opacity=".7" stroke-width=".5"/>
-    <g clip-path="url(#ef-painted-hatch-clip)"><rect x="0" y="-245" width="320" height="280" fill="url(#ef-hatch-right)" mask="url(#ef-coat-right)"/></g>
-    <g clip-path="url(#ef-painted-hatch-clip)" fill="none">
-      <path d="M135 -103.4c-1.2 1.5-2.5 3-3.7 4.6c-1.4 1.8-2.8 3.7-4 5.6c-1.2 1.8-2.4 3.7-3.3 5.7c-.9 1.9-1.6 3.8-2.2 5.8c-.5 1.5-.7 3.1-1.1 4.7c-.3 1-.4 2.1-.9 3c-.4 .8-.9 1.6-1.6 2.1c-.7 .5-1.6 .7-2.5 .9c-1.9 .5-3.8 .9-5.7 1.1c-3.3 .4-6.7 .7-10 .9c-3.3 .2-6.7 .1-10 .1c-3.3 0-6.7 0-10 0c-3.3 0-6.7 0-10-.1c-3.3-.1-6.7-.1-10-.3c-2.2-.2-4.5-.5-6.7-.9c-1.4-.3-2.8-.5-4-1.1c-.8-.4-1.6-1.1-2.1-1.9c-.6-1-.8-2.2-1-3.3c-.4-2.1-.6-4.3-.7-6.4c-.1-2.2-.2-4.5 0-6.7c.2-1.9 .4-3.9 1-5.7c.5-1.7 1.5-3.2 2.2-4.8l1.4-6.2c4.5 1.5 8.9 3.6 13.5 4.4c6.1 1.1 12.4 1.5 18.6 1.5c7.9 0 15.9-.6 23.8-1.5c9.6-1.1 19.1-3 28.7-4.5Z" fill="none" stroke="#343340" stroke-width="1.35" opacity=".76"/>
-      <path d="M43 -98C64 -86 98 -86 124 -94" stroke="#e0e3ee" stroke-width="2.5" opacity=".27" filter="url(#ef-rim-shadow)"/>
-    </g>
-        <path d="M145 -105.1c3.3-.7 6.7-1.3 10-2.2c3.4-.9 6.7-1.9 10-3.1c3.1-1.1 6.1-2.3 9-3.7c2.3-1 4.6-2.1 6.7-3.5c1.1-.8 2-1.9 3-2.9c-.5 2.4-.2 5.3-1.4 7.3c-2 3.3-5 6.5-8.3 8.6c-5.2 3.4-11.3 5.8-17.3 7.8c-5.9 2-12.2 3.4-18.4 4.2c-3.6 .4-7.3-.4-11-.6c1.3-1.9 2.6-3.8 4-5.6c1.2-1.6 2.5-3.1 3.7-4.6Z" fill="url(#ef-car-glow)"/>
-    <path d="M36.3 -43.7c5 1.9 9.9 4.2 15 5.7c6.1 1.8 12.4 3 18.7 4c6.6 1 13.3 1.6 20 1.9c5.6 .3 11.2 .6 16.7-.2c5.1-.7 10-2.8 15-4.4c4.9-1.6 9.7-3.5 14.6-5.2c2.3-.8 4.7-1.5 7-2.3c2.5-.8 4.9-1.8 7.4-2.6c6.4-2.2 12.9-4.1 19.3-6.5c4.3-1.6 8.7-3.3 12.7-5.5c2.7-1.5 5.1-3.5 7.3-5.5c2-1.8 3.6-3.9 5.3-5.9c1.9-2.3 3.6-4.8 5.4-7.2L200.0 -65.8C198.0 -64.1 192.2 -58.9 188.0 -55.5C183.8 -52.2 179.7 -48.7 175.0 -45.8C170.3 -43.0 165.3 -40.4 160.0 -38.3C154.7 -36.2 148.8 -34.6 143.0 -33.4C137.2 -32.1 131.3 -31.6 125.0 -30.8C118.7 -30.0 111.2 -29.2 105.0 -28.7C98.8 -28.1 93.8 -27.5 88.0 -27.6C82.2 -27.7 75.8 -28.2 70.0 -29.2C64.2 -30.3 57.6 -32.7 53.0 -34.0C48.4 -35.4 45.1 -36.3 42.5 -37.4C39.9 -38.5 38.6 -39.5 37.6 -40.5C36.6 -41.6 36.5 -43.2 36.3 -43.7Z" fill="url(#ef-car-lip)"/>
-    <path d="M90 -28.4c12.2-1.6 24.5-2.7 36.7-4.7c10.1-1.6 20.3-3.2 30-6.2c7.6-2.4 14.7-6.7 22-10" fill="none" stroke="#7b8084" stroke-opacity=".4" stroke-width=".5" stroke-linecap="round"/>
-    <path d="M36 -54.2c.8 .1 1.7 .2 2.5 .3c2.9 .3 5.7 .7 8.6 1c3.1 .3 6.1 .5 9.2 .6c3.3 .2 6.5 .3 9.8 .3c3.4 .1 6.9 0 10.3 0c3.6-.1 7.3-.2 10.9-.3c3.8-.2 7.6-.3 11.4-.6c4-.3 8-1.1 12-1c3.8 .1 7.6 .9 11.3 1.5c1.5 .2 2.9 .6 4.3 1.1c1.4 .5 2.8 1.1 4 1.9c1.1 .7 2.1 1.7 3 2.6c.8 .8 1.4 1.7 2 2.6c.4 .7 .7 1.5 1 2.3c-4.9 1.7-9.7 3.6-14.6 5.2c-5 1.6-9.9 3.7-15 4.4c-5.5 .8-11.1 .5-16.7 .2c-6.7-.3-13.4-.9-20-1.9c-6.3-1-12.6-2.2-18.7-4c-5.1-1.5-10-3.8-15-5.7Z" fill="url(#ef-car-recess)"/>
-    <path d="M36.5 -49.9H129M36.6 -47.9H131.8M36.6 -45.9H133.7M36.7 -43.9H135.1M41.2 -41.9H135.9M46.2 -39.9H130.4M52.2 -37.9H124.8M60.3 -35.9H118.8" fill="none" stroke="#7d8286" stroke-opacity=".6" stroke-width=".4"/>
-    <path d="M36 -53.3c.8 .1 1.7 .1 2.5 .2c2.9 .3 5.7 .7 8.6 1c3.1 .3 6.1 .5 9.2 .7c3.3 .2 6.5 .3 9.8 .3c3.4 .1 6.9 .1 10.3 0c3.6-.1 7.3-.2 10.9-.4c3.8-.2 7.6-.3 11.4-.6c4-.3 8-1.1 12-1c3.8 .1 7.6 .9 11.3 1.5c1.5 .2 2.9 .6 4.3 1.1c1.4 .5 2.8 1.1 4 1.9c1.1 .7 2 1.7 3 2.6" fill="none" stroke="#000" stroke-opacity=".55" stroke-width="1" stroke-linecap="round"/>
-    <path d="M37.1 -61.9c.3 0 .6 .1 .9 .1c2.9 .4 5.8 .8 8.7 1.1c3.1 .3 6.2 .5 9.3 .7c3.3 .2 6.5 .3 9.8 .3c3.5 .1 7 0 10.5 0c3.7-.1 7.4-.1 11.1-.3c3.9-.2 7.8-.4 11.7-.7c4.1-.3 8.2-1 12.3-1.1c5.1-.2 10.2-.1 15.3 .2c2 .1 4 .4 6 .9c1.4 .3 2.8 .8 4 1.5c1.3 .7 2.5 1.7 3.6 2.6c1.4 1.2 2.7 2.5 4 3.7c1.1 1.1 2.3 2.1 3.4 3.2c1 1 2 1.9 3 2.9l-14.4 4.9c-.3-.8-.6-1.6-1-2.3c-.6-.9-1.2-1.8-2-2.6c-.9-.9-1.9-1.9-3-2.6c-1.2-.8-2.6-1.4-4-1.9c-1.4-.5-2.8-.9-4.3-1.1c-3.7-.6-7.5-1.4-11.3-1.5c-4-.1-8 .7-12 1c-3.8 .3-7.6 .4-11.4 .6c-3.6 .1-7.3 .2-10.9 .3c-3.4 0-6.9 .1-10.3 0c-3.3 0-6.5-.1-9.8-.3c-3.1-.1-6.1-.3-9.2-.6c-2.9-.3-5.7-.7-8.6-1c-.8-.1-1.7-.2-2.5-.3l.2-2.1l1-5.3Z" fill="url(#ef-diffuser-blade)"/>
-    <path d="M37.1 -61.9c.3 0 .6 .1 .9 .1c2.9 .4 5.8 .8 8.7 1.1c3.1 .3 6.2 .5 9.3 .7c3.3 .2 6.5 .3 9.8 .3c3.5 .1 7 0 10.5 0c3.7-.1 7.4-.1 11.1-.3c3.9-.2 7.8-.4 11.7-.7c4.1-.3 8.2-1 12.3-1.1c5.1-.2 10.2-.1 15.3 .2c2 .1 4 .4 6 .9c1.4 .3 2.8 .8 4 1.5c1.3 .7 2.5 1.7 3.6 2.6c1.4 1.2 2.7 2.5 4 3.7c1.1 1.1 2.3 2.1 3.4 3.2c1 1 2 1.9 3 2.9" fill="none" stroke="#16181a" stroke-opacity=".8" stroke-width=".6" stroke-linecap="round"/>
-    <path d="M37.1 -62.6c.3 0 .6 .1 .9 .1c2.9 .4 5.8 .8 8.7 1.1c3.1 .3 6.2 .5 9.3 .7c3.3 .2 6.5 .3 9.8 .3c3.5 .1 7 0 10.5 0c3.7-.1 7.4-.1 11.1-.3c3.9-.2 7.8-.4 11.7-.7c4.1-.3 8.2-1 12.3-1.1c5.1-.2 10.2 .1 15.3 .2" fill="none" stroke="#fff" stroke-opacity=".6" stroke-width=".55" stroke-linecap="round"/>
-    <path d="M36 -54.7c.8 .1 1.7 .2 2.5 .3c2.9 .3 5.7 .7 8.6 1c3.1 .3 6.1 .5 9.2 .6c3.3 .2 6.5 .3 9.8 .3c3.4 .1 6.9 0 10.3 0c3.6-.1 7.3-.2 10.9-.3c3.8-.2 7.6-.3 11.4-.6c4-.3 8-1.1 12-1c3.8 .1 7.6 .9 11.3 1.5c1.5 .2 2.9 .6 4.3 1.1c1.4 .5 2.8 1.1 4 1.9c1.1 .7 2.1 1.7 3 2.6c.8 .8 1.4 1.7 2 2.6c.4 .7 .7 1.5 1 2.3" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width=".55" stroke-linecap="round"/>
-    <path d="M143.3 -44.7c2.5-.9 4.9-1.7 7.4-2.6c6.4-2.2 12.9-4.2 19.3-6.6c4.3-1.6 8.7-3.3 12.7-5.5c2.6-1.4 4.9-3.6 7.3-5.4" fill="none" stroke="#fff" stroke-opacity=".14" stroke-width=".6" stroke-linecap="round"/>
-    <path d="M38.5 -51.7c.5-.2 1-.4 1.5-.5c.5-.1 .9-.1 1.4-.1c.5 0 .9 .1 1.4 .1c.5 0 1 0 1.5 .1c.5 .1 1 .1 1.4 .3c.5 .3 .9 .7 1.4 1.1c-.5 .2-.9 .6-1.4 .7c-.4 .1-.9 0-1.4 0c-.5 0-1 0-1.5-.1c-.5-.1-.9-.2-1.4-.3c-.5-.1-1-.2-1.4-.4c-.5-.2-1-.6-1.5-.9Z" fill="#c2141d"/>
-    <path d="M40 -51.8c.5 0 .9 .1 1.4 .1c.5 0 .9 .1 1.4 .1c.5 0 1 0 1.5 .1c.5 .1 .9 .2 1.4 .3" fill="none" stroke="#ff7c84" stroke-opacity=".7" stroke-width=".4" stroke-linecap="round"/>
-    <path d="M98.3 -50.7c.7-.4 1.3-.9 2-1.1c.7-.2 1.4-.2 2.1-.3c.7-.1 1.3-.2 2-.2c.7 0 1.3 0 2 0c.7 0 1.3-.1 2 0c.7 .1 1.3 .4 2 .6c-.7 .3-1.3 .7-2 .9c-.6 .2-1.3 .3-2 .4c-.7 .1-1.3 .1-2 .2c-.7 .1-1.3 .2-2 .2c-.7 0-1.4 .1-2.1 0c-.7-.1-1.3-.5-2-.7Z" fill="#c2141d"/>
-    <path d="M100.3 -51.2c.7-.1 1.4-.2 2.1-.3c.7-.1 1.3-.1 2-.1c.7-.1 1.3-.2 2-.2c.7 0 1.3 0 2 0" fill="none" stroke="#ff7c84" stroke-opacity=".7" stroke-width=".4" stroke-linecap="round"/>
-    <path d="M51.9 -51.1l39.1 0l-.5 14l-37.5 0Z" fill="#23252a"/>
-    <path d="M52.4 -50.3l37.6 0l-.4 12.7l-36.2 0Z" fill="url(#ef-car-plate)"/>
-    <g>
-      <path d="M49 -51.6 93.5 -51.6 90.8 -36.4 51.4 -36.4Z" fill="#121318"/>
-      <path d="M52.8 -50 89.2 -50 88.6 -37.8 53.6 -37.8Z" fill="url(#ef-car-plate)"/>
-      <path d="M52.8 -50 89.2 -50 89.1 -48.2 52.9 -48.2Z" fill="#0d0e11" opacity=".34"/>
-      <path d="M37.5 -61.8C60 -59 95 -59 125 -60.5C136 -59 144 -54 150 -48" fill="none" stroke="#dce0ec" stroke-opacity=".42" stroke-width=".95"/>
-    </g>
-    <path id="ef-painted-deck" d="M49.4 -110.2c2.1 .9 4.1 2 6.2 2.7c2.4 .8 5 1.4 7.5 1.9c2.9 .6 5.9 1 8.8 1.2c3.4 .3 6.8 .4 10.2 .4c3.8 0 7.7-.1 11.5-.4c4.2-.3 8.5-.7 12.7-1.2c4.7-.5 9.4-1.2 14.1-1.9c5.2-.8 10.4-1.7 15.5-2.7c5.3-1 10.5-2.3 15.8-3.5c5.5-1.2 11.1-2.4 16.6-3.7c5.1-1.2 10.3-2.4 15.4-3.6c1.5-.8 3-1.7 4.6-2.5c1.9-.9 3.8-1.7 5.7-2.5c2.2-.9 4.5-1.7 6.7-2.6l18.1-19.8l41.8-29.5l93.1-110.1l-86.6 0l-38.9 23.1l-78 61.7c-3.7 3-7.5 5.9-11.1 9c-3.3 2.9-6.4 6-9.5 9.1c-3.2 3.2-6.4 6.4-9.5 9.6c-2.6 2.6-5.2 5.1-7.6 7.9c-3.4 3.9-6.2 8.5-9.8 12.2c-2.2 2.2-5.1 3.7-7.7 5.5c-2.8 2-5.5 4-8.3 6c-2.8 2-5.6 4-8.4 6c-2.8 2-5.6 4-8.3 6.1c-2 1.5-4 3-6 4.6c-1.8 1.4-3.6 2.8-5.3 4.3c-1.4 1.2-2.8 2.4-4 3.7c-1.1 1.3-2.2 2.6-3 4.1c-.8 1.4-1.1 3.1-1.7 4.6Z" fill="url(#ef-deck-left)"/>
-    <g clip-path="url(#ef-painted-deck-clip)"><rect x="0" y="-245" width="320" height="280" fill="url(#ef-deck-right)" mask="url(#ef-coat-right)"/></g>
-    <path id="ef-painted-quarter" d="M136.5 -108.9c.6-1 1.1-2.1 1.8-3c.9-1.1 1.9-2.1 3-3.1c1.4-1.3 2.9-2.5 4.4-3.7c1.7-1.4 3.5-2.8 5.3-4.2c1.9-1.5 3.8-3 5.7-4.5c1.9-1.5 3.9-2.8 5.6-4.4c1.5-1.4 2.9-2.9 4-4.6c.9-1.4 1.7-3 2.2-4.6c.5-1.4 .5-2.9 .8-4.3l-2.7 9.7c3.7-4.2 7.4-8.5 11.1-12.7c4.1-4.7 8.2-9.3 12.4-13.9c4.5-4.9 9-9.7 13.5-14.6l-2.9 21.4l0 26.8c-2.2 .9-4.5 1.7-6.7 2.6c-1.9 .8-3.8 1.6-5.7 2.5c-1.6 .8-3.1 1.7-4.6 2.5c-5.1 1.2-10.3 2.4-15.4 3.6c-5.5 1.3-11.1 2.5-16.6 3.7c-5.3 1.2-10.5 2.3-15.8 3.5Z" fill="url(#ef-quarter-left)"/>
-    <g clip-path="url(#ef-quarter-clip)"><rect x="0" y="-245" width="320" height="280" fill="url(#ef-quarter-right)" mask="url(#ef-coat-right)"/></g>
-    <path d="M183.7 -120.8c1.5-.8 3-1.7 4.6-2.5c1.9-.9 3.8-1.7 5.7-2.5c2.2-.9 4.5-1.7 6.7-2.6" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width=".6" stroke-linecap="round"/>
-    <path d="M50.7 -110.8c1-1.3 1.9-2.7 3-3.9c1.6-1.7 3.3-3.2 5-4.7c1.7-1.5 3.5-2.9 5.3-4.3c1.3-1 2.6-1.9 4-2.7c.7-.4 1.5-1 2.2-1.1c.4-.1 1 .2 1.3 .5c.7 .6 1 1.6 1.7 2.2c.9 .7 2 1.3 3.1 1.7c1.7 .5 3.6 .7 5.4 1c2.8 .4 5.5 .8 8.3 .9c4.4 .2 8.9 .4 13.3 .2c5.6-.3 11.1-1.1 16.7-1.7c5.6-.6 11.1-1.3 16.7-2c3.9-.5 7.7-1.1 11.6-1.6c2.8-.4 5.6-.7 8.4-1.1c-1.9 1.5-3.8 3-5.7 4.5c-1.8 1.4-3.6 2.8-5.3 4.2c-1.5 1.2-3 2.4-4.4 3.7c-1.1 1-2.1 2-3 3.1c-.7 .9-1.2 2-1.8 3" fill="none" stroke="#16181a" stroke-opacity=".5" stroke-width=".55" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M156.7 -127.4c1.9-1.5 3.9-2.8 5.6-4.4c1.5-1.4 2.9-2.9 4-4.6c.9-1.4 1.7-3 2.2-4.6c.5-1.4 .5-2.9 .8-4.3" fill="none" stroke="#16181a" stroke-opacity=".5" stroke-width=".55" stroke-linecap="round"/>
-    <path d="M76.1 -122.3c1.8 .3 3.6 .7 5.4 1c2.8 .4 5.5 .8 8.3 .9c4.4 .2 8.9 .4 13.3 .2c5.6-.3 11.1-1.1 16.7-1.7c5.6-.6 11.1-1.3 16.7-2c3.9-.5 7.7-1.1 11.6-1.6c2.8-.4 5.6-.7 8.4-1.1" fill="none" stroke="#fff" stroke-opacity=".45" stroke-width=".55" stroke-linecap="round"/>
-    <path id="ef-back-windscreen" d="M194.5 -168.7c6.2-6.6 12.5-13 18.6-19.6c1.3-1.4 2.6-2.9 3.7-4.5c.6-.8 1.1-1.9 1.2-2.8c.1-.6-.2-1.5-.6-1.9c-.6-.6-1.5-1-2.4-1.2c-1.6-.4-3.4-.6-5.1-.7c-7.9-.2-15.8-.2-23.7-.2c-8.1 0-16.2 0-24.3 .2c-2.3 .1-4.6 .3-6.9 .7c-1.8 .3-3.6 .7-5.4 1.2c-1.6 .5-3.3 1.1-4.8 1.9c-1.7 .8-3.3 1.8-4.8 2.8c-2 1.4-4 2.8-5.8 4.5c-6.7 6.4-13.3 12.9-19.7 19.6c-6.6 6.8-13 13.8-19.3 20.9c-1.6 1.8-3 3.8-4.5 5.7c-.9 1.3-1.9 2.5-2.7 3.9c-.6 1-1 2.1-1.3 3.2c-.2 .8-.4 1.8-.1 2.5c.3 .9 1 2.1 1.9 2.3c5.8 1.4 12.1 2.5 18.2 2.5c10.2 0 20.5-1.3 30.7-2.5c3.5-.4 6.9-1.4 10.3-2.3c2.7-.7 5.3-1.5 7.9-2.5c2.3-.9 4.5-2 6.7-3.2c2.1-1.2 4.3-2.4 6.2-3.9c2.3-1.7 4.5-3.6 6.5-5.7c6.7-6.8 13-14 19.5-20.9Z" fill="url(#ef-glass-left)" stroke="#dfe4e6" stroke-opacity=".5" stroke-width="2.2" paint-order="stroke"/>
-    <g clip-path="url(#ef-back-windscreen-clip)"><rect x="0" y="-245" width="320" height="280" fill="url(#ef-glass-right)" mask="url(#ef-coat-right)"/></g>
-    <g clip-path="url(#ef-back-windscreen-clip)">
-      <path class="ef-car-hi-a" d="M84 -146C108 -176 150 -203 182 -204" fill="none" stroke="#dce1ec" stroke-opacity=".56" stroke-width="2.1" filter="url(#ef-optical-blur)"/>
-      <path class="ef-car-hi-b" d="M81 -139C106 -169 148 -199 188 -201" fill="none" stroke="#b6bcc8" stroke-opacity=".22" stroke-width="5.5" filter="url(#ef-rim-shadow)"/>
-    </g>
-        <path d="M89.5 -140.4l6.2 3l102.3-57.5l-14.2 .1Z" fill="#fff" opacity=".06"/>
-    <path d="M55.6 -107.5c2.5 .6 5 1.4 7.5 1.9c2.9 .6 5.9 1 8.8 1.2c3.4 .3 6.8 .4 10.2 .4c3.8 0 7.7-.1 11.5-.4c4.2-.3 8.5-.7 12.7-1.2c4.7-.5 9.4-1.2 14.1-1.9c5.2-.8 10.4-1.7 15.5-2.7c5.3-1 10.5-2.3 15.8-3.5c5.5-1.2 11.1-2.4 16.6-3.7c5.1-1.2 10.3-2.4 15.4-3.6" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width=".8" stroke-linecap="round"/>
-    <path d="M136.1 -109.5c-4.5 .8-9 1.7-13.5 2.4c-4.2 .7-8.5 1.3-12.7 1.8c-3.9 .5-7.7 1-11.6 1.3c-3.5 .3-7.1 .5-10.6 .6c-3.2 .1-6.3 .1-9.5 0c-2.8-.1-5.7-.3-8.5-.6c-2.5-.3-5-.7-7.5-1.2c-2.2-.5-4.3-1.1-6.4-1.9c-1.8-.7-3.6-1.6-5.4-2.4l-.5 2.6l-.6-.3l.5 4.9c1.8 .8 3.5 1.9 5.4 2.3c2.1 .4 4.4 .1 6.6 .2c2.5 .1 4.9 .3 7.4 .4c2.8 .2 5.6 .4 8.4 .5c3.1 .1 6.2 .1 9.3 0c3.4-.1 6.8-.3 10.2-.6c3.8-.3 7.5-.7 11.3-1.2c4.1-.5 8.1-1.1 12.2-1.7c4.4-.7 8.7-1.8 13.1-2.3c3.7-.4 7.6 .1 11.3-.4c3.4-.4 6.7-1.3 10-2.2c3.4-.9 6.7-1.9 10-3.1c3.1-1.1 6.1-2.3 9-3.7c2.3-1 4.6-2.1 6.7-3.5c1.1-.8 2-1.9 3-2.9l-47.6 11c5.2-1.2 10.4-2.3 15.6-3.5c5.5-1.3 11.1-2.6 16.6-3.9c4.8-1.1 9.6-2.2 14.4-3.3c.3-.1 .7-.2 1-.3Z" fill="#0e0f11"/>
-    <path d="M50.2 -104.8c1.8 .8 3.5 1.9 5.4 2.3c2.1 .5 4.4 .2 6.6 .3c2.5 .1 5.1 .2 7.6 .4c2.8 .2 5.6 .5 8.4 .6c3.1 .1 6.3 0 9.4-.1c3.5-.1 6.9-.3 10.4-.6c3.8-.3 7.7-.7 11.5-1.2c4.1-.5 8.3-1.1 12.4-1.8c4.4-.7 8.8-2 13.3-2.4c3.2-.3 6.6 .5 9.8 .2c3.4-.3 6.7-1.3 10-2.2c3.4-.9 6.7-1.9 10-3.1c3.1-1.1 6.1-2.3 9-3.7c2.3-1 4.5-2.3 6.7-3.5l0 2c-2.2 1.2-4.4 2.5-6.7 3.5c-2.9 1.4-5.9 2.6-9 3.7c-3.3 1.2-6.6 2.2-10 3.1c-3.3 .9-6.6 1.8-10 2.2c-3.7 .5-7.6 0-11.3 .4c-4.4 .5-8.7 1.6-13.1 2.3c-4.1 .6-8.1 1.2-12.2 1.7c-3.8 .5-7.5 .9-11.3 1.2c-3.4 .3-6.8 .5-10.2 .6c-3.1 .1-6.2 .1-9.3 0c-2.8-.1-5.6-.3-8.4-.5c-2.5-.1-4.9-.3-7.4-.4c-2.2-.1-4.5 .2-6.6-.2c-1.9-.4-3.6-1.5-5.4-2.3l-.5-4.9Z" fill="#2b2e32"/>
-    <path d="M49.8 -103.5c1.8 .8 3.4 1.9 5.3 2.3c2.1 .5 4.4 .2 6.6 .3c2.5 .1 5 .2 7.5 .4c2.8 .2 5.6 .5 8.4 .6c3.1 .1 6.3 .1 9.4 0c3.5-.1 6.9-.4 10.4-.7c3.8-.3 7.6-.6 11.4-1.1c4.1-.5 8.2-1.1 12.3-1.8c4.4-.7 8.8-1.9 13.3-2.4c3.5-.4 7.1 .3 10.6-.1c3.4-.4 6.7-1.3 10-2.2c3.4-.9 6.7-1.9 10-3.1c3.1-1.1 6-2.5 9-3.7" fill="none" stroke="#a9b0b4" stroke-opacity=".5" stroke-width=".55" stroke-linecap="round"/>
-    <path d="M50.3 -109.1c1.8 .8 3.5 1.8 5.3 2.4c2.1 .8 4.3 1.3 6.5 1.8c2.4 .5 4.9 .9 7.4 1.2c2.8 .3 5.7 .5 8.5 .6c3.2 .1 6.4 .1 9.6 0c3.5-.1 7.1-.3 10.6-.6c3.9-.3 7.7-.7 11.6-1.2c4.2-.5 8.5-1.1 12.7-1.8c4.5-.7 9-1.5 13.5-2.4c5.3-1.1 10.5-2.3 15.7-3.5c5.5-1.3 11.1-2.6 16.6-3.9c4.8-1.1 9.6-2.2 14.4-3.3" fill="none" stroke="#d3262f" stroke-opacity="1" stroke-width="1" stroke-linecap="round"/>
-    <path d="M53 -108.2c4.5 1.7 9.8 2.8 15.5 3.4c8.5 .9 17.5 .5 26.8-.3c12.2-1.1 24.8-3.1 37.8-5.6c12.8-2.5 25.5-5.4 37.5-8.2" fill="none" stroke="#ffe4da" stroke-opacity=".86" stroke-width=".4" stroke-linecap="round"/>
-    <path d="M50.3 -109.5c1.8 .8 3.5 1.8 5.3 2.4c2.1 .8 4.3 1.3 6.5 1.8c2.4 .5 4.9 1 7.4 1.3c2.8 .3 5.7 .5 8.5 .6c3.2 .1 6.4 .1 9.6 0c3.5-.1 7.1-.3 10.6-.6c3.9-.3 7.7-.8 11.6-1.3c4.2-.5 8.5-1.1 12.7-1.8c4.5-.7 9-1.5 13.5-2.4c5.3-1.1 10.5-2.3 15.7-3.5c5.5-1.3 11.1-2.6 16.6-3.9c4.8-1.1 9.6-2.2 14.4-3.3" fill="none" stroke="#ff9096" stroke-opacity=".5" stroke-width=".35" stroke-linecap="round"/>
-    <path d="M168.7 -116.6c2.3-.5 4.7-1.1 7-1.6c1.9-.4 3.7-.9 5.6-1.3" fill="none" stroke="#ff5a62" stroke-opacity="1" stroke-width="1.1" stroke-linecap="round"/>
-    <path d="M133.7 -104.2c3.8-.1 7.6 .1 11.3-.4c3.4-.4 6.7-1.3 10-2.2c3.4-.9 6.7-1.9 10-3.1c3.1-1.1 6.1-2.3 9-3.7c2.3-1 4.6-2.1 6.7-3.5c1.1-.8 2-1.9 3-2.9" fill="none" stroke="#fff" stroke-opacity=".5" stroke-width=".5" stroke-linecap="round"/>
   </g>
   <g transform="matrix(1 .35532 0 1 0 714)">
-    <rect class="ef-jamb-l" x="0" y="0" width="5.5" height="250" fill="#232528"/>
     <rect class="ef-jamb-r" x="230.5" y="0" width="4.5" height="250" fill="#232528"/>
-    <path d="M231.2 0V250M4.8 0V250" stroke="#fff" stroke-opacity=".18" stroke-width="1"/>
+    <path d="M231.2 0V250" stroke="#fff" stroke-opacity=".18" stroke-width="1"/>
     <rect x="0" y="0" width="235" height="62" fill="url(#ef-garage-lintel-shade)"/>
   </g>
 </g>
@@ -2080,9 +1820,8 @@
      only goes up with the last slat, once the bottom bar reaches it (its own timing above, matched to the shutter's) -->
 <g class="ef-light-only"><path id="ef-shutter-shade" d="M0 714 235 797.5 235 857.5 0 774Z" fill="url(#ef-lintel-shade)"/></g></g>
 <path d="M235 797.5 244 788 244 1055 235 1047.5Z" style="fill:var(--ef-jamb,#0f0f0f)"/>
-<!-- light mode, garage open: the left jamb's return and the sill, plain surfaces as in the dark theme (no rim lines) -->
+<!-- light mode, garage open: the sill, a plain surface as in the dark theme (no rim lines) -->
 <g class="ef-light-only">
-  <path class="ef-open-jamb" d="M0 711 5.5 713 5.5 961 0 964Z" fill="url(#ef-jamb-return)" clip-path="url(#ef-garage-opening)"/>
   <path class="ef-open-jamb" d="M0 963.2 235 1046.7V1050.4L0 966.9Z" fill="url(#ef-garage-sill)"/>
 </g>
 
