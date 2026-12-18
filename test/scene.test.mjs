@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { ANCHORS, orient, pace, project, RAIN_SLANT, SNOW_DRIFT, windAim, windDrive } from "../src/scene/scene.js";
 import { windPush, windStorm } from "../src/gpu-layer.js";
+import { shadowVertex } from "../src/scene/shaders.js";
+import { finishes } from "../src/scene/model.js";
 import { LEADS_3D, leadPath } from "../src/view.js";
 
 const svg = readFileSync(new URL("../src/energy-flow.svg", import.meta.url), "utf8");
@@ -132,4 +134,13 @@ test("the leaders' ends follow the pointer's orbit, a little", () => {
     }
     assert.ok(most > 10, `the orbit moves the ends (${most.toFixed(1)} units at most)`);
   }
+});
+
+test("the power lines cast no sun shadow, the house and the batteries do", () => {
+  const names = Object.keys(finishes), first = names.indexOf("solar");
+  const lines = ["solar", "home", "grid", "pack1", "pack2"].map((name) => names.indexOf(name));
+  assert.ok(first > 0 && lines.every((id) => id >= first), "every power line comes from \"solar\" on");
+  const cut = Number(shadowVertex.match(/id>([\d.]+)/)[1]);
+  assert.ok(lines.every((id) => id > cut), "every power line is clipped from the shadow map");
+  assert.ok(names.slice(0, first).every((_, id) => id < cut), "the house, roof and batteries still cast");
 });

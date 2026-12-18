@@ -1,3 +1,5 @@
+import { finishes } from "./model.js";
+
 // The sky arc, shared by the Sun and Moon discs (scene.js) and the sky the glass reflects. Azimuth sweeps east to west
 // across the whole frame: a body rises at the left edge and sets at the right. Height eases with altitude, so even a
 // low winter Sun climbs and comes down again. In picture units: x across the frame, y down from the top in frame
@@ -25,10 +27,14 @@ vec3 fromSun(vec3 p) {
 }
 `;
 
+// The power lines (every finish from "solar" on, see model.js) cast no sun shadow: they are put beyond the map's far
+// side, where they are clipped away. Their soft contact shade on the wall and the ground is painted (surfaces.js).
+const firstLine = Object.keys(finishes).indexOf("solar");
 export const shadowVertex = `#version 300 es
 layout(location=0) in vec3 position;
+layout(location=3) in float id;
 ${solarProjection}
-void main() { gl_Position = vec4(fromSun(position),1.); }`;
+void main() { gl_Position = id>${firstLine-.5} ? vec4(0.,0.,2.,1.) : vec4(fromSun(position),1.); }`;
 export const depthOnly = `#version 300 es
 precision highp float;
 void main() {}`;

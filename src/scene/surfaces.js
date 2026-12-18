@@ -135,7 +135,10 @@ const vec3 mint = vec3(.48,.915,.634);
 const vec3 blue = vec3(.436,.675,1.);
 const vec3 gold = vec3(1.,.782,.24);
 const vec3 white = vec3(.96,.98,1.);
-vec3 conduit(vec3 col, vec3 n, vec3 view, float beam) {
+// The power lines are translucent tubes: the wall and the ground show through the faces turned to the eye, the sides
+// read denser, and each pulse glows inside with a light of its own, whatever the daylight, solid at its head (as the
+// picture's lanes). Nothing of it spills onto the wall.
+vec4 conduit(vec3 col, vec3 n, vec3 view, float beam) {
   float watts = mat==M_solar ? power.x : mat==M_grid ? -power.z :
     mat==M_pack1 ? -storage.x : mat==M_pack2 ? -storage.y : power.y;
   vec3 colour = mat==M_solar ? gold : mat==M_grid ? white : mat==M_pack1 ? mint :
@@ -144,7 +147,10 @@ vec3 conduit(vec3 col, vec3 n, vec3 view, float beam) {
   // a pulse every 3.1 m, running 1.52 m/s along the line
   float phase = fract((uv.x*sign(watts)-clock*1.515)/3.1+.832);
   float pulse = step(50.,abs(watts)) * smoothstep(.59,.964,phase)*(1.-smoothstep(.964,.99,phase));
-  return col*(.74+.38*dot(n,view))+beam*specular(n,view,source,.38)+colour*pulse*.68;
+  float facing = clamp(dot(n,view),0.,1.);
+  vec3 tube = col*(.74+.38*facing)+beam*specular(n,view,source,.38);
+  vec3 glow = colour*(1.+.35*pulse)+.1*pulse*pulse;
+  return vec4(mix(tube,glow,pulse),mix(mix(.78,.4,facing),1.,sqrt(pulse)));
 }
 
 void main() {
@@ -199,8 +205,9 @@ void main() {
     vec3 env = mix(vec3(.094),environmentAt(ray),smoothstep(-.55,.33,ray.y));
     col = mix(col,env,mat==M_nickel?.49:.14)+beam*specular(n,view,source,.32);
   } else if (mat>=M_solar) {
-    col = conduit(col,n,view,beam);
-    if (mat==M_grid) alpha = 1.-smoothstep(3.42,5.07,world.z);
+    vec4 line = conduit(col,n,view,beam);
+    col = line.rgb;
+    alpha = line.a;
   }
   // Illumination from the strip under the porch, evaluated in metres.
   if (world.z< -6.2 && world.x<.585 && world.y<2.206 && mat!=M_window) {
@@ -212,7 +219,9 @@ void main() {
     float dust = cloud(world.xz*vec2(1.4,3.2));
     float layer = mat==M_glass ? .76*smoothstep(.59,.81,dust+.22*pow(uv.y,4.)) : .76;
     col = mix(col,vec3(.81,.857,.93)*skyTint*(.81+.24*dust),layer*snow);
+    alpha = max(alpha,layer*snow);  // snow lies solid on a power line
   }
+  if (mat==M_grid) alpha *= 1.-smoothstep(3.42,5.07,world.z);  // the grid's pipe runs off into the distance
   col = mix(col,vec3(.38,.414,.49)+light*.32,fog*(.12+.28*smoothstep(0.,6.,-world.z)));
   pixel = vec4(mat==M_window || mat==M_door ? col : col+grain()*.012,alpha);
 }`;
