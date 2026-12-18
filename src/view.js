@@ -62,6 +62,55 @@ export function housePlaces(fed, b2Alone) {
   return { places, share };
 }
 
+// Who feeds what. The house is supplied first so readings that do not quite add up still show what powers it,
+// taking discharging batteries and V2H first, then the grid, then solar. That leaves solar for export and charging:
+// a battery powers the house while solar exports to the street, and while the grid imports it powers the house and
+// solar charges the batteries. With no home reading, the house gets whatever is left over at the end.
+export function allocateFlows({ solar = 0, b1 = 0, b2 = 0, grid = 0, ev = 0, home = null }, color = {
+  solar: DEFAULTS.solar.color, grid: DEFAULTS.grid.color, b1: DEFAULTS.battery1.color, b2: DEFAULTS.battery2.color, ev: DEFAULTS.ev.color,
+}) {
+  const left = { solar, b1: Math.max(0, b1), b2: Math.max(0, b2), grid: Math.max(0, grid), ev: Math.max(0, -ev) };
+  // Takes what `need` asks for from the sources in order: the colour of the one that gave most (`own`, the taker's
+  // colour, when none could: readings that do not add up), and every source that gave at least FLOW_MIN, in order.
+  const feed = (need, order, own) => {
+    let most = null, best = 0;
+    const from = [];
+    for (const k of order) {
+      const got = Math.min(need, left[k]);
+      if (got <= 0) continue;
+      left[k] -= got;
+      need -= got;
+      if (got > best) [most, best] = [k, got];
+      if (got >= FLOW_MIN) from.push(k);
+    }
+    return { color: most ? color[most] : own, from };
+  };
+  const house = { solar: 0, b1: 0, b2: 0, ev: 0, grid: 0 };
+  if (!missing(home)) {
+    let need = Math.max(0, home);
+    for (const k of ["b1", "b2", "ev", "grid", "solar"]) {
+      const got = Math.min(need, left[k]);
+      left[k] -= got;
+      need -= got;
+      house[k] = got;
+    }
+  }
+  const before = { ...left };
+  const toGrid = feed(Math.max(0, -grid), ["solar", "b2", "b1", "ev"], color.grid).color;
+  // Every source that sends at least FLOW_MIN out to the street gets its own grid lane (the biggest always does),
+  // up to the four the grid pipe can carry.
+  const exporters = grid < 0 ? ["solar", "b1", "b2", "ev"].filter((k) => before[k] - left[k] >= FLOW_MIN) : [];
+  const toB1 = feed(Math.max(0, -b1), ["solar", "ev", "grid", "b2"], color.b1);
+  const toB2 = feed(Math.max(0, -b2), ["solar", "ev", "grid", "b1"], color.b2);
+  // The car, apart from the house: charging, it takes solar first, then the batteries, then the grid; giving power
+  // out, its pulses are its own colour.
+  const toEv = ev > 0 ? feed(ev, ["solar", "b1", "b2", "grid"], color.ev) : null;
+  const used = missing(home) || home >= FLOW_MIN;
+  const feeds = (k) => used && (missing(home) ? left[k] : house[k]) >= FLOW_MIN;
+  const fed = Object.fromEntries(["solar", "b1", "b2", "grid", "ev"].map((k) => [k, feeds(k)]));
+  return { fed, exporters, toGrid, toB1, toB2, toEv };
+}
+
 // 6 December to 6 January
 export function christmasSeason(time) {
   const day = new Date(time ?? Date.now()), md = (day.getMonth() + 1) * 100 + day.getDate();
@@ -1969,50 +2018,11 @@ export class EnergyFlowView {
     this.battery("b2", b2.power, b2.soc);
     this.extras(state.extras || []);
 
-    // Who feeds what: the street takes solar first, then the batteries; a charging battery takes solar first, then
-    // the grid, then the other battery; the house gets what is left. A charging battery or the street takes the
-    // colour of what feeds it most.
-    // The car is a source too while it gives power out (vehicle-to-home or -grid).
+    // Who feeds what (see allocateFlows): the house takes discharging batteries, V2H and the grid before solar so
+    // solar goes to export and charging first.
     const evOn = !missing(state.ev) && ev !== 0;
-    const left = { solar, b1: Math.max(0, b1w), b2: Math.max(0, b2w), grid: Math.max(0, grid), ev: evOn ? Math.max(0, -ev) : 0 };
-    // Takes what `need` asks for from the sources in order: the colour of the one that gave most (`own`, the taker's
-    // colour, when none could: readings that do not add up), and every source that gave at least FLOW_MIN, in order.
-    const feed = (need, order, own) => {
-      let most = null, best = 0;
-      const from = [];
-      for (const k of order) {
-        const got = Math.min(need, left[k]);
-        if (got <= 0) continue;
-        left[k] -= got;
-        need -= got;
-        if (got > best) [most, best] = [k, got];
-        if (got >= FLOW_MIN) from.push(k);
-      }
-      return { color: most ? color[most] : own, from };
-    };
-    // The house is supplied first, as a home's own loads are: solar, then the batteries, the car, the grid. Batteries
-    // charging and the street then share what is left, so a picture whose readings do not quite add up still shows
-    // what feeds the house. With no home reading the house gets whatever is left over at the end, as before.
-    const house = { solar: 0, b1: 0, b2: 0, ev: 0, grid: 0 };
-    if (!missing(home)) {
-      let need = Math.max(0, home);
-      for (const k of ["solar", "b1", "b2", "ev", "grid"]) {
-        const got = Math.min(need, left[k]);
-        left[k] -= got;
-        need -= got;
-        house[k] = got;
-      }
-    }
-    const before = { ...left };
-    const toGrid = feed(Math.max(0, -grid), ["solar", "b2", "b1", "ev"], color.grid).color;
-    // Every source that sends at least FLOW_MIN out to the street gets its own grid lane (the biggest always does),
-    // up to the four the grid pipe can carry.
-    const exporters = grid < 0 ? ["solar", "b1", "b2", "ev"].filter((k) => before[k] - left[k] >= FLOW_MIN) : [];
-    const toB1 = feed(Math.max(0, -b1w), ["solar", "ev", "grid", "b2"], color.b1);
-    const toB2 = feed(Math.max(0, -b2w), ["solar", "ev", "grid", "b1"], color.b2);
-    // The car, apart from the house: charging, it takes solar first, then the batteries, then the grid; giving power
-    // out, its pulses are its own colour.
-    const toEv = evOn && ev > 0 ? feed(ev, ["solar", "b1", "b2", "grid"], color.ev) : null;
+    const { fed, exporters, toGrid, toB1, toB2, toEv } = allocateFlows(
+      { solar, b1: b1w, b2: b2w, grid, ev: evOn ? ev : 0, home }, color);
     // Charging from several sources, their pulses take turns on the line, as on the grid pipe; giving power out, its
     // own colour.
     const mix = (fed) => (fed.from.length > 1 ? fed.from.map((k) => color[k]) : [fed.color]);
@@ -2031,9 +2041,6 @@ export class EnergyFlowView {
     // each that feeds it, in places -1 (above battery 1's pipe) to 2 (the lowest the box's face covers). The
     // batteries' lanes run straight through the box (battery 1 place 0, battery 2 place 1), the others stack on
     // them. With nothing feeding the house its line still shows: the grid's lane, idle.
-    const used = missing(home) || home >= FLOW_MIN;
-    const feeds = (k) => used && (missing(home) ? left[k] : house[k]) >= FLOW_MIN;
-    const fed = Object.fromEntries(["solar", "b1", "b2", "grid", "ev"].map((k) => [k, feeds(k)]));
     const count = Object.values(fed).filter(Boolean).length;
     const { places, share } = housePlaces(fed, !b1w && !!b2w);
     // Idle and one source feeding the house swap with no fade or slide, either way.
