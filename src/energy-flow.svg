@@ -3809,8 +3809,10 @@
 <text x="540.5" y="174" class="ef-cap" text-anchor="middle" id="ef-solar-name">SOLAR</text>
 <text x="540.5" y="228" class="ef-val" text-anchor="middle" id="ef-solar">0.3 kW</text>
 </g>
+<g id="ef-home-label">
 <text x="844.5" y="299.5" class="ef-cap" text-anchor="middle" id="ef-home-name">HOME</text>
 <text x="844.5" y="353" class="ef-val" text-anchor="middle" id="ef-home">1.0 kW</text>
+</g>
 <foreignObject id="ef-extras" x="534" y="252" width="621" height="0" display="none"><div xmlns="http://www.w3.org/1999/xhtml" class="ef-extras"></div></foreignObject>
 <g id="ef-ev-label">
 <text x="98.5" y="299.5" class="ef-cap" id="ef-ev-name">EV</text>

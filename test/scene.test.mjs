@@ -5,7 +5,7 @@ import { ANCHORS, orient, pace, project, RAIN_SLANT, SNOW_DRIFT, windAim, windDr
 import { windPush, windStorm } from "../src/gpu-layer.js";
 import { shadowVertex } from "../src/scene/shaders.js";
 import { finishes } from "../src/scene/model.js";
-import { LEADS_3D, leadPath } from "../src/view.js";
+import { LEADS_3D, leadPath, leadPlace } from "../src/view.js";
 
 const svg = readFileSync(new URL("../src/energy-flow.svg", import.meta.url), "utf8");
 const degrees = (lean) => Math.atan(Math.abs(lean)) * 180 / Math.PI;
@@ -133,6 +133,20 @@ test("the leaders' ends follow the pointer's orbit, a little", () => {
       assert.ok(Math.hypot(dx, dy) < 40, `${name} moves with the model, not away from it`);
     }
     assert.ok(most > 10, `the orbit moves the ends (${most.toFixed(1)} units at most)`);
+  }
+});
+
+test("under the orbit each leader stays upright and its label slides across with its part", () => {
+  const placed = { contains: () => false };
+  for (const [yaw, pitch] of [[3.2, 1.65], [-3.2, -1.65]]) {
+    const moved = anchorsFor(camera(yaw, pitch));
+    for (const [id, lead] of Object.entries(LEADS_3D)) {
+      const [ax, ay, bx] = ends(leadPath(lead, moved, placed)), { shift } = leadPlace(lead, moved, placed);
+      assert.equal(ax, bx, `${id} is upright`);
+      assert.equal(ay, lead.from[1], `${id} still starts at its label's height`);
+      assert.ok(Math.abs(lead.from[0] + shift - ax) < .2, `${id}: its label slid as far as the leader (${shift})`);
+      assert.ok(lead.label.every((label) => svg.includes(`<g id="${label}">`)), `${id}: its label is a group`);
+    }
   }
 });
 

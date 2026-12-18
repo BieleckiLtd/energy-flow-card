@@ -491,23 +491,33 @@ const LABEL_LAYER = "position:absolute;left:0;top:0;width:100%;height:100%;displ
   + "fill:#000;stroke:none;stroke-width:1;stroke-linecap:butt;stroke-linejoin:miter;letter-spacing:normal";
 
 // The leaders over the 3D scene: each from its label's end of the picture's own leader (picture units) to its part
-// of the model (one of the scene's ANCHORS). A label the svg slides aside (by `by` units, when `slid` says so) takes
-// its leader along: the leader's other end is then written as far the other way, so it meets its part there (the
-// `aside` anchor).
+// of the model (one of the scene's ANCHORS). A leader stays upright: as the pointer's orbit swings the house, its
+// label slides across with its part (`label`, the label's parts), so the labels drift with the house over the sky
+// behind it. A label the svg slides aside (by `by` units, when `slid` says so) takes its leader along: the leader is
+// then written as far the other way, so it meets its part there (the `aside` anchor).
 export const LEADS_3D = {
-  "ef-solar-lead": { from: [540, 244], to: "solar", aside: "solarSlid", by: -99, slid: (c) => !c.contains("ef-ev-on") },
-  "ef-home-lead": { from: [844.5, 369], to: "home" },
-  "ef-b1-lead": { from: [388, 1132], to: "battery1" },
-  "ef-b2-lead": { from: [495, 1132], to: "battery2" },
-  "ef-grid-lead": { from: [895, 1132], to: "grid", aside: "gridSlid", by: -135, slid: (c) => c.contains("ef-no-b1") },
-  "ef-ev-lead": { from: [102, 369], to: "ev" },
+  "ef-solar-lead": { from: [540, 244], to: "solar", label: ["ef-solar-label"], aside: "solarSlid", by: -99,
+    slid: (c) => !c.contains("ef-ev-on") },
+  "ef-home-lead": { from: [844.5, 369], to: "home", label: ["ef-home-label"] },
+  "ef-b1-lead": { from: [388, 1132], to: "battery1", label: ["ef-b1-label"] },
+  "ef-b2-lead": { from: [495, 1132], to: "battery2", label: ["ef-b2-label"] },
+  "ef-grid-lead": { from: [895, 1132], to: "grid", label: ["ef-grid-label"], aside: "gridSlid", by: -135,
+    slid: (c) => c.contains("ef-no-b1") },
+  "ef-ev-lead": { from: [102, 369], to: "ev", label: ["ef-ev-label"] },
 };
 
-// A leader's path over the 3D scene: anchors are the scene's (shares of the frame), classes the picture's root's.
-export function leadPath(lead, anchors, classes) {
+// Where a leader meets its part over the 3D scene (picture units, before the svg's slide aside) and how far its
+// label slides across with it (`shift`): anchors are the scene's (shares of the frame), classes the picture's root's.
+export function leadPlace(lead, anchors, classes) {
   const aside = !!lead.slid?.(classes), [u, v] = anchors[aside ? lead.aside : lead.to];
-  const x = 1170 * u - (aside ? lead.by : 0), y = 1408 * v;
-  return `M${lead.from[0]} ${lead.from[1]}L${Math.round(x * 10) / 10} ${Math.round(y * 10) / 10}`;
+  const x = Math.round((1170 * u - (aside ? lead.by : 0)) * 10) / 10, y = Math.round(1408 * v * 10) / 10;
+  return { x, y, shift: Math.round((x - lead.from[0]) * 10) / 10 };
+}
+
+// A leader's path over the 3D scene: straight down (or up) from its label, slid across, to its part.
+export function leadPath(lead, anchors, classes) {
+  const { x, y } = leadPlace(lead, anchors, classes);
+  return `M${x} ${lead.from[1]}L${x} ${y}`;
 }
 
 function positioned(el) {
@@ -1678,6 +1688,7 @@ export class EnergyFlowView {
       if (!el.getAttribute("style")) el.removeAttribute("style");
       this.leadsHome.parent.insertBefore(el, this.leadsHome.before);
       el.setAttribute("d", d);
+      for (const id of LEADS_3D[el.id]?.label || []) { const label = this.part(id); if (label) label.style.translate = ""; }
     }
     this.placeLeads();
   }
@@ -1687,7 +1698,14 @@ export class EnergyFlowView {
     if (!anchors) return;
     for (const { el } of this.leads) {
       const lead = LEADS_3D[el.id];
-      if (lead) this.attr(el, "d", leadPath(lead, anchors, this.svg.classList));
+      if (!lead) continue;
+      const { x, y, shift } = leadPlace(lead, anchors, this.svg.classList);
+      this.attr(el, "d", `M${x} ${lead.from[1]}L${x} ${y}`);
+      // the label slides with its part (`translate`, apart from the svg's own slide aside in `transform`)
+      for (const id of lead.label) {
+        const label = this.part(id), across = shift ? `${shift}px 0` : "";
+        if (label && label.style.translate !== across) label.style.translate = across;
+      }
     }
   }
 
