@@ -1,5 +1,5 @@
 import { houseMesh, finishes } from "./model.js";
-import { ARC, screenVertex, environment, optics, shadowVertex, depthOnly } from "./shaders.js";
+import { ARC, GHOSTS, screenVertex, environment, optics, shadowVertex, depthOnly } from "./shaders.js";
 import { vertex, surface } from "./surfaces.js";
 import { catalogue, starView, starVertex, starFragment } from "./stars.js";
 import { windPush, windStorm, WIND_EASE } from "../gpu-layer.js";
@@ -30,6 +30,18 @@ const looks = { // cloud cover, direct visibility, rain
   fog: [.89,0,0], drizzle: [.95,.02,.22], rain: [1,0,.52],
   heavy: [1,0,.86], storm: [1,0,1], snow: [.97,.09,0],
 };
+
+// What each detail level (the card's) draws, how sharp and how often. density: the share of the device's pixel ratio
+// the picture is drawn at, up to cap and to about pixels in all. mirror: the floor's mirrored pass, as a share of
+// High's size (0: none, the floor reflects nothing). Their shaders also differ (DETAIL in shaders.js): fewer cloud
+// octaves on Medium and Low. fps: while power flows or rain or snow falls, on a starry night, otherwise; orbit:
+// while the camera follows the pointer. ghosts: the lens ghosts under a clear Sun.
+export const DETAILS = {
+  high:   { level: 0, density: 1,  cap: 2.5,  pixels: 2.2e6, mirror: 1,  fps: [24,15,8], orbit: Infinity, ghosts: true },
+  medium: { level: 1, density: .8, cap: 2,    pixels: 1.3e6, mirror: .5, fps: [20,12,8], orbit: 30,       ghosts: true },
+  low:    { level: 2, density: .6, cap: 1.25, pixels: 5e5,   mirror: 0,  fps: [15,10,5], orbit: 20,       ghosts: false },
+};
+const detailOf = state => DETAILS[state.detail] ?? DETAILS.high;
 
 const defaults = {
   weather: "cloudy", light: false, solar: 1000, grid: 500, home: 400,
@@ -93,10 +105,10 @@ export function pace(values, detail) {
   const flowing = values.power.some(w => Math.abs(w)>=50) || values.storage.some(w => Math.abs(w)>=50);
   const starry = !!values.horizon && values.day<.52 && values.twinkle>0;
   const falling = values.wet>0 || values.snow*values.snowfall>0;
-  const low = detail==="low";
+  const low = detail==="low", fps = (DETAILS[detail] ?? DETAILS.high).fps;  // [flowing or falling, starry, otherwise]
   return {
     moving: flowing || falling || !low && (values.cover>0 || starry),
-    fps: low ? 15 : flowing || values.wet || values.snow ? 24 : starry ? 15 : 8,
+    fps: flowing || values.wet || values.snow ? fps[0] : starry ? fps[1] : fps[2],
   };
 }
 
@@ -176,19 +188,74 @@ function program(gl, vs, fs) {
   };
 }
 
+// The span of the house's indices that holds the power lines (every finish from "solar" on, model.js), [from, to).
+// They may be see-through (alpha in surfaces.js: the grid's fades out towards the front), so they are drawn after the
+// sky and the floor, over them; the rest is opaque and is drawn first.
+export function linesSpan({ vertices, indices }) {
+  const lines = Object.keys(finishes).indexOf("solar");
+  let from = indices.length, to = indices.length;
+  for (let i=0; i<indices.length; i+=3) if (vertices[indices[i]*9+8]>=lines) {
+    from = Math.min(from,i);
+    to = i+3;
+  }
+  return [from,to];
+}
+
+// The parts whose depth goes down before the house's colours (depthFirst): the arrays' glass and the frames, the
+// nearest surfaces over most of what lies behind (roof, recesses). Any opaque parts give the same picture; these few
+// spare most of the hidden shading for a quarter of the depth pass that all of them would cost.
+const OCCLUDERS = ["glass","frame"];
+export function occluders({ vertices, indices }) {
+  const near = [], ids = OCCLUDERS.map(name => Object.keys(finishes).indexOf(name));
+  for (let i=0; i<indices.length; i+=3)
+    if (ids.includes(vertices[indices[i]*9+8])) near.push(indices[i],indices[i+1],indices[i+2]);
+  return near;
+}
+
+// Where the lens ghosts (GHOSTS, optics) can show, in the frame's pixels: [x, y from the foot, width, height]. Each
+// pass adds all of them, so boxes that overlap are merged, or their overlap would be lit twice.
+export function ghostBoxes({ size: [w,h], disc, skyShift }) {
+  const across = 1.204*w/h;  // a picture unit across, in picture units down
+  const ox = disc[0]+skyShift[0], oy = disc[1]+skyShift[1];
+  const boxes = [];  // [left, top, right, bottom]
+  for (const [at,r] of GHOSTS) {
+    const x = ox+at*(.5-ox), y = oy+at*(.548-oy);
+    let box = [Math.floor((x-r/across)*w)-2,Math.floor((y-r)*h/1.204)-2,Math.ceil((x+r/across)*w)+2,Math.ceil((y+r)*h/1.204)+2];
+    for (let i=boxes.length; i--;) {
+      const b = boxes[i];
+      if (b[0]<box[2] && box[0]<b[2] && b[1]<box[3] && box[1]<b[3]) {
+        boxes.splice(i,1);
+        box = [Math.min(b[0],box[0]),Math.min(b[1],box[1]),Math.max(b[2],box[2]),Math.max(b[3],box[3])];
+        i = boxes.length;  // the larger box may now meet one already passed
+      }
+    }
+    boxes.push(box);
+  }
+  return boxes.map(([left,top,right,bottom]) => [left,h-bottom,right-left,bottom-top]);
+}
+
 function renderer(gl, { lunar, stars }) {
-  const house = program(gl,vertex,surface);
-  const sky = program(gl,screenVertex,environment);
+  // Each detail level's own shaders (DETAIL and MIRROR in them), made the first time it draws.
+  const variants = [];
+  function programs({ level, mirror }) {
+    const define = code => code.replace("#version 300 es",`#version 300 es\n#define DETAIL ${level}\n#define MIRROR ${mirror.toFixed(3)}`);
+    return variants[level] ??= {
+      house: program(gl,vertex,define(surface)),
+      sky: program(gl,screenVertex,define(environment)),
+      overlay: program(gl,screenVertex,define(optics)),
+    };
+  }
   const starlight = program(gl,starVertex,starFragment);
-  const overlay = program(gl,screenVertex,optics);
   const shadow = program(gl,shadowVertex,depthOnly);
+  const depthPass = program(gl,vertex,depthOnly);
   const mesh = houseMesh();
+  const all = mesh.indices.length, [from,to] = linesSpan(mesh), near = occluders(mesh);
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
   gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
   gl.bufferData(gl.ARRAY_BUFFER,mesh.vertices,gl.STATIC_DRAW);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,mesh.indices,gl.STATIC_DRAW);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,Uint16Array.from([...mesh.indices,...near]),gl.STATIC_DRAW);  // the occluders after
   for (const [i,count,offset] of [[0,3,0],[1,3,3],[2,2,6],[3,1,8]]) {
     gl.enableVertexAttribArray(i);
     gl.vertexAttribPointer(i,count,gl.FLOAT,false,36,offset*4);
@@ -265,45 +332,71 @@ function renderer(gl, { lunar, stars }) {
   gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,depth);
   gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
   let rw, rh;
-  function drawHouse(values,pass) {
+  // spans: [from, to) of the indices, drawn in turn
+  function drawHouse(house,values,pass,...spans) {
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.CULL_FACE);
     gl.frontFace(pass>0 ? gl.CCW : gl.CW);
     gl.bindVertexArray(vao);
     values.pass = pass;
     house(values);
-    gl.drawElements(gl.TRIANGLES,mesh.indices.length,gl.UNSIGNED_SHORT,0);
+    for (const [start,end] of spans)
+      if (end>start) gl.drawElements(gl.TRIANGLES,end-start,gl.UNSIGNED_SHORT,start*2);
     gl.bindVertexArray(null);
     gl.disable(gl.CULL_FACE);
     gl.disable(gl.DEPTH_TEST);
   }
-  return values => {
+  // The occluders' depth alone first, a little further off. The mesh lies some three deep where the arrays are, and
+  // what they hide is then not worked out; the nearest surface still passes, and of equally near ones the first drawn,
+  // as before.
+  function depthFirst(values,pass) {
+    gl.colorMask(false,false,false,false);
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(0,16);
+    drawHouse(depthPass,values,pass,[all,all+near.length]);
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+    gl.colorMask(true,true,true,true);
+  }
+  return (values, detail) => {
     const [w,h] = values.size;
+    const { house, sky, overlay } = programs(detail);
     updateShadow(values);
-    gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
-    // Whole 8-texel blocks keep the first three mip levels aligned.
-    const scale = Math.min(.65,512/w,384/h);
-    const aligned = n => 8*Math.ceil(n*scale/8);
-    if (rw!==aligned(w) || rh!==aligned(h)) {
-      rw = aligned(w);
-      rh = aligned(h);
-      gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,rw,rh,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
-      gl.bindRenderbuffer(gl.RENDERBUFFER,colour);
-      gl.renderbufferStorageMultisample(gl.RENDERBUFFER,samples,gl.RGBA8,rw,rh);
-      gl.bindRenderbuffer(gl.RENDERBUFFER,depth);
-      gl.renderbufferStorageMultisample(gl.RENDERBUFFER,samples,gl.DEPTH_COMPONENT16,rw,rh);
+    if (detail.mirror) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+      // Whole 8-texel blocks keep the first three mip levels aligned.
+      const scale = Math.min(.65,512/w,384/h)*detail.mirror;
+      const aligned = n => 8*Math.ceil(n*scale/8);
+      if (rw!==aligned(w) || rh!==aligned(h)) {
+        rw = aligned(w);
+        rh = aligned(h);
+        gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,rw,rh,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+        gl.bindRenderbuffer(gl.RENDERBUFFER,colour);
+        gl.renderbufferStorageMultisample(gl.RENDERBUFFER,samples,gl.RGBA8,rw,rh);
+        gl.bindRenderbuffer(gl.RENDERBUFFER,depth);
+        gl.renderbufferStorageMultisample(gl.RENDERBUFFER,samples,gl.DEPTH_COMPONENT16,rw,rh);
+      }
+      gl.viewport(0,0,rw,rh);
+      gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.BLEND);
+      drawHouse(house,values,-1,[0,all]);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolved);
+      gl.blitFramebuffer(0,0,rw,rh,0,0,rw,rh,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+      gl.generateMipmap(gl.TEXTURE_2D);
     }
-    gl.viewport(0,0,rw,rh);
-    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
-    gl.enable(gl.BLEND);
-    drawHouse(values,-1);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolved);
-    gl.blitFramebuffer(0,0,rw,rh,0,0,rw,rh,gl.COLOR_BUFFER_BIT,gl.NEAREST);
     gl.bindFramebuffer(gl.FRAMEBUFFER,null);
-    gl.generateMipmap(gl.TEXTURE_2D);
     gl.viewport(0,0,w,h);
     gl.clear(gl.DEPTH_BUFFER_BIT);
+    // The opaque house first, unblended (its alpha is 1). The sky and the stars then lie at the far plane, behind its
+    // depth, and are worked out only where it leaves them open: the same picture, with the sky's shading spared under
+    // the house.
+    depthFirst(values,1);
     gl.disable(gl.BLEND);
+    drawHouse(house,values,1,[0,from],[to,all]);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.depthMask(false);
+    gl.depthRange(1,1);
     sky(values);
     gl.drawArrays(gl.TRIANGLES,0,3);
     gl.enable(gl.BLEND);
@@ -315,12 +408,25 @@ function renderer(gl, { lunar, stars }) {
       gl.bindVertexArray(null);
       gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
     }
-    drawHouse(values,1);
-    if (values.wet || values.snow*values.snowfall || values.sun>.4) {
-      if (values.sun>.4) gl.blendFunc(gl.ONE,gl.ONE);
+    gl.depthRange(0,1);
+    gl.depthMask(true);
+    gl.depthFunc(gl.LESS);
+    gl.disable(gl.DEPTH_TEST);
+    drawHouse(house,values,1,[from,to]);
+    if (values.sun>.4) {
+      if (!detail.ghosts) return;
+      gl.blendFunc(gl.ONE,gl.ONE);
+      overlay(values);
+      gl.enable(gl.SCISSOR_TEST);
+      for (const box of ghostBoxes(values)) {
+        gl.scissor(...box);
+        gl.drawArrays(gl.TRIANGLES,0,3);
+      }
+      gl.disable(gl.SCISSOR_TEST);
+      gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+    } else if (values.wet || values.snow*values.snowfall) {
       overlay(values);
       gl.drawArrays(gl.TRIANGLES,0,3);
-      if (values.sun>.4) gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
     }
   };
 }
@@ -418,13 +524,14 @@ export function createEnergyScene(canvas, options={}) {
     const { moving: busy, fps } = pace(values,state.detail);
     const moving = !still.matches && busy;
     if (moving || lastMotion) frame = requestAnimationFrame(render);
-    if (!orbiting && last && now-last<1000/fps-1) return;
+    const detail = detailOf(state);
+    if (last && now-last<1000/(orbiting ? detail.orbit : fps)-1) return;
     const dt = moving && last ? Math.min(.2,(now-last)/1000) : 0;
     time += dt;
     windNow(dt,moving);
     last = now;
     frameValues();
-    draw(values);
+    draw(values,detail);
   }
   function refresh() {
     cancelAnimationFrame(frame);
@@ -434,7 +541,8 @@ export function createEnergyScene(canvas, options={}) {
   function resize() {
     const {width,height} = canvas.getBoundingClientRect();
     if (!width || !height) return;
-    const scale = Math.min(devicePixelRatio,2.5,Math.sqrt(2200000/(width*height)));
+    const { density, cap, pixels } = detailOf(state);
+    const scale = Math.min(devicePixelRatio*density,cap,Math.sqrt(pixels/(width*height)));
     canvas.width = Math.round(width*scale);
     canvas.height = Math.round(height*scale);
     sized = true;
@@ -459,7 +567,13 @@ export function createEnergyScene(canvas, options={}) {
   listen(canvas,"webglcontextrestored",() => { if (loaded) draw = renderer(gl,loaded); resize(); });
   return {
     get ready() { return !!draw; },
-    update(patch) { Object.assign(state,patch); values = uniforms(state); refresh(); },
+    update(patch) {
+      const detail = detailOf(state);
+      Object.assign(state,patch);
+      values = uniforms(state);
+      if (detailOf(state)!==detail) resize();  // drawn at the new level's resolution
+      refresh();
+    },
     // Where the leader lines' parts of the model (ANCHORS) are in the frame now, orbit and all: [across, down] as
     // shares of the canvas, by name. Null before the canvas has its size.
     anchors() {
@@ -472,7 +586,7 @@ export function createEnergyScene(canvas, options={}) {
     capture(context, width, height) {
       if (!draw || gl.isContextLost() || !canvas.width) return false;
       frameValues();
-      draw(values);
+      draw(values,detailOf(state));
       context.drawImage(canvas,0,0,width,height);
       return true;
     },
