@@ -5712,7 +5712,7 @@ class EnergyFlowView {
       canvas.setAttribute("aria-hidden", "true");
       canvas.style.cssText = "position:absolute;pointer-events:none";
       try {
-        this.scene = createEnergyScene(canvas, { light: !!this.cfg.light, pointer: this.svg.parentNode, detail: this.level, ...this.sceneState });
+        this.scene = createEnergyScene(canvas, { light: !!this.cfg.light, pointer: this.svg.parentNode, ...this.sceneState });
       } catch {
         this.sceneFailed = true;
         return;
@@ -5727,7 +5727,7 @@ class EnergyFlowView {
       this.sceneGone();
       this.sceneSwap();
     }
-    this.scene?.update({ light: !!this.cfg.light, animate: this.level !== "low", detail: this.level });
+    this.scene?.update({ light: !!this.cfg.light, detail: this.level });
   }
 
   // The picture's own layers make way for the scene, or come back after it.
