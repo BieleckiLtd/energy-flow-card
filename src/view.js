@@ -3,6 +3,7 @@ import { compileProgram, fadeLevel, PULSE_BOX, PULSE_FADE, PULSE_SPEED, PulsePai
 import { Blizzard, GlassFrost, WinterSnow } from "./winter.js";
 import { CloudSky, GlassDrops, RainFall, SunGlare } from "./skies.js";
 import { windStorm } from "./gpu-layer.js";
+import { createEnergyScene } from "./scene/scene.js";
 // The picture of the house and what it does: readings in, moving pulses, labels, sky and weather out.
 // One view per card. It owns the inlined SVG and updates it in place, so its animations run on between updates.
 
@@ -1081,6 +1082,7 @@ export function parseDevicePrefs(raw) {
   if (DEVICE_THEMES.includes(raw.theme)) out.theme = raw.theme;
   if (typeof raw.weather === "boolean") out.weather = raw.weather;
   if (typeof raw.festive === "boolean") out.festive = raw.festive;
+  if (raw.scene === "2d" || raw.scene === "3d") out.scene = raw.scene;
   return out;
 }
 
@@ -1279,6 +1281,7 @@ export class EnergyFlowView {
     this.glare?.destroy();
     this.drops?.destroy();
     this.glass?.destroy();
+    this.sceneGone();
   }
 
   // Whether anything in the picture may move now.
@@ -1290,7 +1293,7 @@ export class EnergyFlowView {
   // rule for every element did this before, and toggling it restyled the whole picture (30-60 ms on a fast PC, far
   // more on a tablet) each time the card scrolled in or out of view (issue #3). force: also animations started since.
   syncAnimations(force = false) {
-    const run = this.pulsesRun();
+    const run = this.pulsesRun() && !this.scene;  // under the 3D scene the picture is unseen
     if (!force && run === this.animationsRun) return;
     this.animationsRun = run;
     // Without the API, the old rule on every element (slow to switch, but nothing keeps running off screen).
@@ -1516,6 +1519,7 @@ export class EnergyFlowView {
   // them. Should the picture come back after all, the renderers are made again with the next readings.
   release() {
     clearTimeout(this.settle);
+    this.sceneGone();
     this.shimmer?.destroy();
     this.shimmer = null;
     this.pulses?.destroy();
@@ -1576,6 +1580,62 @@ export class EnergyFlowView {
     const level = this.trial ?? this.chosen;
     this.setLevel(level ?? "high", level ? 0 : kept.density);
     this.watchFrames();
+    this.stage3d();
+  }
+
+  // ---- The 3D scene (beta)
+  // With cfg.scene "3d" a WebGL 2 model of the house, under the same sky and weather, takes the picture's place. The
+  // card's labels, its snow (crystals and all), a blizzard, the drops and the frost on the glass stay laid over it;
+  // the picture's own pulses, clouds, rain, glare and heat shimmer give way to the scene's. The svg stays underneath,
+  // unseen and still: it keeps the layout, the labels' places and the taps.
+  stage3d() {
+    const want = this.cfg?.scene === "3d" && !this.sceneFailed && typeof WebGL2RenderingContext === "function";
+    if (want && !this.scene) {
+      const canvas = document.createElement("canvas");
+      canvas.className = "ef-scene";
+      canvas.setAttribute("aria-hidden", "true");
+      canvas.style.cssText = "position:absolute;pointer-events:none";
+      try {
+        this.scene = createEnergyScene(canvas, { light: !!this.cfg.light, pointer: this.svg.parentNode, ...this.sceneState });
+      } catch {
+        this.sceneFailed = true;
+        return;
+      }
+      this.sceneCanvas = canvas;
+      this.overlay(canvas, .1);
+      this.sceneResizer = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.fit(canvas)) : null;
+      this.sceneResizer?.observe(this.svg);
+      this.fit(canvas);
+      this.sceneSwap();
+    } else if (!want && this.scene) {
+      this.sceneGone();
+      this.sceneSwap();
+    }
+    this.scene?.update({ light: !!this.cfg.light, animate: this.level !== "low" });
+  }
+
+  // The picture's own layers make way for the scene, or come back after it.
+  sceneSwap() {
+    this.attr(this.svg, "opacity", this.scene ? 0 : 1);
+    this.syncAnimations(true);
+    if (this.svg.isConnected) this.updatePulses();
+    if ("celsius" in this) this.temperature(this.celsius);
+    this.drops?.retake();
+  }
+
+  sceneGone() {
+    if (!this.scene) return;
+    this.scene.destroy();
+    this.sceneResizer?.disconnect();
+    this.sceneCanvas.remove();
+    this.scene = this.sceneCanvas = this.sceneResizer = null;
+  }
+
+  // The readings, the weather and the sky, for the scene (kept for one made later). Watts; positive battery power
+  // gives out, positive grid power comes in. The snow falls from the card's own layer when it can.
+  sceneUpdate(patch) {
+    this.sceneState = { ...this.sceneState, ...patch };
+    this.scene?.update(patch);
   }
 
   // density: the lower density "auto" settled on before asking, if any
@@ -2072,7 +2132,12 @@ export class EnergyFlowView {
     this.svg.classList.toggle("ef-xmas-off", state.decorations === false);  // fades away (see the svg)
 
     const weather = WEATHERS.includes(state.weather) ? state.weather : "cloudy";
+    this.rawWeather = weather;
     this.attr(this.svg, "data-weather", PICTURE_WEATHER[weather]);
+    this.sceneUpdate({
+      weather, sky: state.sky || undefined, solar, home: missing(home) ? 0 : home, grid: offgrid ? 0 : grid,
+      battery1: { soc: b1.soc ?? 0, power: b1w }, battery2: { soc: b2.soc ?? 0, power: b2w },
+    });
     // { speed (m/s), from (degrees), gust (m/s, if given) }: leans the rain, blows the drops on the glass, drives the
     // snow and the clouds; past a gale, snow is a blizzard that hides the sun and the moon
     this.wind = state.wind || null;
@@ -2109,6 +2174,11 @@ export class EnergyFlowView {
   }
 
   updatePulses() {
+    if (this.scene) {  // the scene draws its own
+      this.pulses?.destroy();
+      this.pulses = null;
+      return;
+    }
     if (!this.pulses && typeof WebGLRenderingContext === "function") {
       this.svg.classList.remove("ef-no-gl");
       this.syncFallbackDashes();
@@ -2211,7 +2281,7 @@ export class EnergyFlowView {
   // Air temperature in °C, or nothing. The shimmer grows a little stronger with the heat.
   temperature(celsius) {
     this.celsius = celsius;
-    const hot = !missing(celsius) && celsius > HOT && LEVELS[this.level].shimmer && !matchMedia(REDUCED_MOTION).matches;
+    const hot = !missing(celsius) && celsius > HOT && LEVELS[this.level].shimmer && !matchMedia(REDUCED_MOTION).matches && !this.scene;
     this.svg.classList.toggle("ef-hot", hot);
     const frost = missing(celsius) ? 0 : Math.max(0, Math.min(1, (FROST_START - celsius) / (FROST_START - FROST_FULL)));
     this.svg.classList.toggle("ef-frosty", frost > 0);
@@ -2246,6 +2316,7 @@ export class EnergyFlowView {
       else this.snow = snow;
     }
     this.snow?.show(snowing, this.level, this.wind);
+    this.sceneUpdate({ snowfall: this.snow && snowing ? 0 : 1 });
     // the svg's own flakes stop (and their animations with them) while the canvas draws the snow
     this.svg.classList.toggle("ef-gl-snow", !!this.snow && snowing);
     // past a gale, the blown snow of a blizzard under the flakes
@@ -2286,7 +2357,7 @@ export class EnergyFlowView {
   skies() {
     if (!this.svg.isConnected) return;
     const weather = this.svg.getAttribute("data-weather"), gl = typeof WebGLRenderingContext === "function";
-    const cloudy = weather !== "clear";
+    const cloudy = weather !== "clear" && !this.scene;  // the scene has clouds, rain and a Sun of its own
     if (cloudy && !this.clouds && !this.cloudsFailed && gl) {
       const clouds = new CloudSky(this);
       if (clouds.failed) this.cloudsFailed = true;
@@ -2295,7 +2366,7 @@ export class EnergyFlowView {
     this.clouds?.show(cloudy, this.level, this.lastSkyWeather, this.wind);
     // the svg's own clouds go (and their drift with them) while the canvas draws the sky's
     this.svg.classList.toggle("ef-gl-clouds", !!this.clouds && cloudy);
-    const raining = this.level !== "low" && ["drizzle", "rain", "heavy", "storm"].includes(weather);
+    const raining = this.level !== "low" && ["drizzle", "rain", "heavy", "storm"].includes(weather) && !this.scene;
     if (this.level === "low" && this.rain) this.rainGone();
     if (raining && !this.rain && !this.rainFailed && gl) {
       const rain = new RainFall(this);
@@ -2305,7 +2376,7 @@ export class EnergyFlowView {
     this.rain?.show(raining, this.level, weather, this.wind);
     this.svg.classList.toggle("ef-gl-rain", !!this.rain && raining);
     // Low gets none of it: no canvas, no context, nothing held in memory
-    const sun = this.level === "low" ? null : this.sunGlare;
+    const sun = this.level === "low" || this.scene ? null : this.sunGlare;
     if (this.level === "low" && this.glare) this.glareGone();
     if (sun && !this.glare && !this.glareFailed && gl) {
       const glare = new SunGlare(this);
@@ -2313,14 +2384,15 @@ export class EnergyFlowView {
       else this.glare = glare;
     }
     this.glare?.show(!!sun, this.level, sun);
-    // drops on the glass in heavy rain, on High only
-    const drops = this.level === "high" && (weather === "heavy" || weather === "storm");
+    // drops on the glass in heavy rain, on High only; over the 3D scene in any rain but drizzle, on Medium too
+    const drops = this.scene ? this.level !== "low" && ["rain", "heavy", "storm"].includes(weather)
+      : this.level === "high" && (weather === "heavy" || weather === "storm");
     if (drops && !this.drops && !this.dropsFailed && gl) {
       const layer = new GlassDrops(this);
       if (layer.failed) this.dropsFailed = true;
       else this.drops = layer;
     }
-    this.drops?.show(drops, this.level, weather, this.wind);
+    this.drops?.show(drops, this.level, this.scene ? this.rawWeather : weather, this.wind);
   }
 
   // A GPU layer has faded away: its context goes with it. Or the GPU took it back: the svg's own weather, for good.

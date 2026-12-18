@@ -27,3 +27,25 @@ test("sun and moon follow Astronomy Engine closely", () => {
   assert.ok(worst.lit < 0.005, `moon phase off by ${worst.lit}`);
   assert.ok(worst.tilt < 1, `moon tilt off by ${worst.tilt}`);
 });
+
+// The starry sky of the 3D scene turns as one rigid sky about the celestial pole, at the sidereal rate: steadily.
+test("the star sky turns steadily about the pole", () => {
+  const at = (lat, ms) => energySky(lat, -0.1276, ms).horizon;
+  const col = (m, i) => m.slice(i * 3, i * 3 + 3);
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const start = Date.UTC(2026, 11, 18, 16);
+  for (const lat of [51.5, -33.9]) {
+    const m = at(lat, start);
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) assert.ok(Math.abs(dot(col(m, i), col(m, j)) - (i === j)) < 1e-4);
+    // the celestial pole (J2000 z) stands as high as the latitude, due north (or south below the equator)
+    assert.ok(Math.abs(Math.asin(m[8]) * 180 / Math.PI - lat) < .01);
+    // the vernal point turns 15.04 degrees about the pole every hour, whatever the hour
+    let before = col(m, 0);
+    for (let h = 1; h <= 8; h++) {
+      const now = col(at(lat, start + h * 3600e3), 0);
+      const turn = Math.acos(Math.min(1, dot(before, now))) * 180 / Math.PI;
+      assert.ok(Math.abs(turn - 15.041) < .02, `turned ${turn} degrees in hour ${h}`);
+      before = now;
+    }
+  }
+});

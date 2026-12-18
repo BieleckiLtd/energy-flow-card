@@ -24,6 +24,16 @@ const pulseProfile = { lengths: stops.map((m) => Number(m[2])), opacities: stops
 const compactSvg = svg.replace(/<use class="ef-pulse ef-p(\d+)" href="[^"]+"\/>/g,
   (tag, n) => [10, 25, 40, 51].includes(Number(n)) ? tag : "");
 
+// The 3D scene (beta) in a closure of its own, so its shaders and helpers keep their short names apart from the
+// card's. The Moon's picture and the star catalogue go in as base64.
+const sceneAsset = (file) => JSON.stringify(readFileSync(`src/scene/${file}`).toString("base64"));
+const scene = `const createEnergyScene = (() => {
+const SCENE_LUNAR = ${sceneAsset("lroc.webp")};
+const SCENE_STARS = ${sceneAsset("bright-stars.bin")};
+${["model.js", "shaders.js", "surfaces.js", "stars.js", "scene.js"].map((file) => src(`scene/${file}`)).join("\n")}
+return createEnergyScene;
+})();`;
+
 const painter = src("pulse-painter.js");
 const worker = painter + "\n" + src("pulse-worker.js");
 const out = `/*! energy-flow-card ${pkg.version} | MIT License | https://github.com/BieleckiLtd/energy-flow-card */
@@ -39,6 +49,7 @@ ${src("solar.js")}
 ${src("gpu-layer.js")}
 ${src("winter.js")}
 ${src("skies.js")}
+${scene}
 ${src("view.js")}
 ${src("popup.js")}
 ${src("card.js")}

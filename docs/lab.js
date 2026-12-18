@@ -39,14 +39,14 @@
 
   const state = {
     place: "london", latitude: 51.5072, longitude: -0.1276, zone: "Europe/London",
-    date: today(), minute: 720, weather: "clear", temperature: 15, wind: 0, effects: "auto", theme: "auto",
+    date: today(), minute: 720, weather: "clear", temperature: 15, wind: 0, effects: "auto", theme: "auto", scene: "2d",
     power: { solar: 2.2, b1: 0, b2: 0, grid: 0, home: 2.2, b1soc: 64, b2soc: 48, ev: 1.5, evsoc: 62 }, derive: "grid",
     config: clone(DEFAULT_CONFIG),
   };
   try {
     const saved = JSON.parse(localStorage.getItem(STORE) || "null");
     if (saved) {
-      for (const k of ["place", "latitude", "longitude", "zone", "weather", "temperature", "wind", "derive", "effects", "theme"]) if (k in saved) state[k] = saved[k];
+      for (const k of ["place", "latitude", "longitude", "zone", "weather", "temperature", "wind", "derive", "effects", "theme", "scene"]) if (k in saved) state[k] = saved[k];
       if (state.derive !== "home") state.derive = "grid";
       Object.assign(state.power, saved.power || {});
       const fit = (k, lo, hi) => { state.power[k] = Math.min(hi, Math.max(lo, +state.power[k] || 0)); };
@@ -60,8 +60,8 @@
   } catch { /* a private window: start fresh */ }
   const save = () => {
     try {
-      const { place, latitude, longitude, zone, weather, temperature, wind, derive, power, config, effects, theme } = state;
-      localStorage.setItem(STORE, JSON.stringify({ place, latitude, longitude, zone, weather, temperature, wind, derive, power, config, effects, theme }));
+      const { place, latitude, longitude, zone, weather, temperature, wind, derive, power, config, effects, theme, scene } = state;
+      localStorage.setItem(STORE, JSON.stringify({ place, latitude, longitude, zone, weather, temperature, wind, derive, power, config, effects, theme, scene }));
     } catch { /* not kept, still works */ }
   };
 
@@ -117,7 +117,7 @@
   function cardConfig() {
     // the car is chosen with the EV: without it the garage holds the default saloon
     return withSensors({ preview: true, ...clone(state.config), car: state.config.ev.show ? state.config.car : "sedan",
-      effects: state.effects, theme: state.theme });
+      effects: state.effects, theme: state.theme, scene: state.scene });
   }
   if (window.EnergyFlowDemoHass) {
     card.hass = window.EnergyFlowDemoHass.create({
@@ -179,6 +179,7 @@
     for (const b of $("weather").children) b.setAttribute("aria-pressed", b.dataset.key === state.weather);
     for (const b of $("effects").children) b.setAttribute("aria-pressed", b.dataset.key === state.effects);
     for (const b of $("theme").children) b.setAttribute("aria-pressed", b.dataset.key === state.theme);
+    for (const b of $("scene").children) b.setAttribute("aria-pressed", b.dataset.key === state.scene);
     $("temperature").value = state.temperature;
     $("temperature-out").textContent = `${state.temperature} °C`;
     $("wind").value = state.wind || 0;
@@ -267,6 +268,27 @@
     b.dataset.key = key;
     b.onclick = () => { state.theme = key; card.setConfig(cardConfig()); render(); };
     $("theme").append(b);
+  }
+  // The scene chips set the card's `scene`; a device's own choice in the ⚙ menu outranks it, so it is dropped here.
+  for (const [key, label] of [["2d", "Picture"], ["3d", "3D (beta)"]]) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.dataset.key = key;
+    b.onclick = () => {
+      state.scene = key;
+      try {
+        const prefs = JSON.parse(localStorage.getItem("energy-flow-card.prefs") || "{}");
+        if ("scene" in prefs) {
+          delete prefs.scene;
+          localStorage.setItem("energy-flow-card.prefs", JSON.stringify(prefs));
+          window.dispatchEvent(new Event("energy-flow-card.prefs"));
+        }
+      } catch { /* nothing kept */ }
+      card.setConfig(cardConfig());
+      render();
+    };
+    $("scene").append(b);
   }
   $("temperature").addEventListener("input", () => { state.temperature = +$("temperature").value; render(); });
   $("wind").addEventListener("input", () => { state.wind = +$("wind").value; render(); });
@@ -593,6 +615,7 @@
     const lines = ["type: custom:energy-flow-card", "weather: weather.forecast_home"];
     if (state.effects !== "auto") lines.push(`effects: ${state.effects}`);
     if (state.theme !== "auto") lines.push(`theme: ${state.theme}`);
+    if (state.scene === "3d") lines.push("scene: 3d");
     const block = (key, entities) => {
       const out = [`${key}:`, ...entities.map(([k, v]) => `  ${k}: ${v}`)];
       for (const prop of ["name", "color", "face"]) {

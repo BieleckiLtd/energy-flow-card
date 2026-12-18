@@ -94,7 +94,12 @@ export function energySky(latitude, longitude, ms) {
   const elongation = Math.acos(cosD(moonEcl.lon - sunEcl.lon) * cosD(moonEcl.lat));
   const phaseAngle = Math.atan2(Math.sin(elongation), moonEcl.dist / 23455 - Math.cos(elongation));
   const round = (x, n) => Math.round(x * 10 ** n) / 10 ** n;
+  // How the starry sky stands for the 3D scene: J2000 directions turned to the local horizon (north, west, up), nine
+  // numbers column by column. Precession, a fraction of a degree since 2000, is left out.
+  const L = sidereal * RAD, sl = Math.sin(L), cl = Math.cos(L), sp = sinD(latitude), cp = cosD(latitude);
+  const horizon = [-sp * cl, sl, cp * cl, -sp * sl, -cl, cp * sl, cp, 0, sp].map((v) => round(v, 5));
   return {
+    horizon,
     sun: { progress: round(sun.progress, 5), altitude: round(sun.altitude, 3) },
     moon: {
       progress: round(moon.progress, 5), altitude: round(moon.altitude, 3),

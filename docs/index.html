@@ -76,6 +76,13 @@
           <p class="hint">Auto follows Home Assistant's light or dark mode (here, this device's).</p>
         </div>
       </details>
+      <details open>
+        <summary>Scene</summary>
+        <div class="group">
+          <div class="chips" id="scene" role="group" aria-label="Scene"></div>
+          <p class="hint">The 3D house is in beta and needs WebGL 2. Each device can also switch it in the card's ⚙ menu.</p>
+        </div>
+      </details>
 
       <details open>
         <summary>Cases</summary>
@@ -95,7 +102,7 @@
           <ol class="steps">
             <li><b>With HACS</b>: HACS → ⋮ → <i>Custom repositories</i> → add
               <code>https://github.com/BieleckiLtd/energy-flow-card</code> as <i>Dashboard</i>, then download <i>Energy Flow Card</i>.</li>
-            <li><b>Or by hand</b>: <a href="energy-flow-card.js?v=6a5cf181db" download>download energy-flow-card.js</a>, put it in
+            <li><b>Or by hand</b>: <a href="energy-flow-card.js?v=3dffa6e2c5" download>download energy-flow-card.js</a>, put it in
               <code>/config/www/</code> and add <code>/local/energy-flow-card.js</code> under
               Settings → Dashboards → ⋮ → Resources as a <i>JavaScript module</i>.</li>
             <li>Edit a dashboard → Add card → <i>Energy Flow Card</i>, or paste the YAML below into a Manual card.
@@ -118,8 +125,8 @@
     </div>
   </main>
 
-  <script src="energy-flow-card.js?v=6a5cf181db"></script>
+  <script src="energy-flow-card.js?v=3dffa6e2c5"></script>
   <script src="demo-hass.js?v=e2ce60d8b0"></script>
-  <script src="lab.js?v=77cd930801"></script>
+  <script src="lab.js?v=ba674a5515"></script>
 </body>
 </html>

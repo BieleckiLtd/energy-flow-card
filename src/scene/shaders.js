@@ -1,0 +1,241 @@
+// The sky arc, shared by the Sun and Moon discs (scene.js) and the sky the glass reflects. Azimuth sweeps east to west
+// across the whole frame: a body rises at the left edge and sets at the right. Height eases with altitude, so even a
+// low winter Sun climbs and comes down again. In picture units: x across the frame, y down from the top in frame
+// widths (1.204 at the bottom of the card's 1170 x 1408 picture). The arc's horizon and height go with the frame,
+// [card, wide]: in the card's close crop the roofs fill the left of the sky, so a body rises from behind them and
+// arcs over them; a wide frame has open sky down to the haze.
+export const ARC = { across: .3, horizon: [.19, .36], rise: [.155, .3], ease: .5 };
+
+// Coordinates on film are measured down from the top left in frame widths.
+export const screenVertex = `#version 300 es
+out vec2 film;
+uniform vec2 size;
+void main() {
+  vec2 p = vec2(gl_VertexID == 1 ? 2. : 0., gl_VertexID == 2 ? 2. : 0.);
+  film = vec2(p.x, (1.-p.y)*size.y/size.x);
+  gl_Position = vec4(p*2.-1., 0., 1.);
+}`;
+
+// A single orthographic depth map of the two buildings from the sun's direction.
+export const solarProjection = `
+uniform vec3 source, east;
+vec3 fromSun(vec3 p) {
+  vec3 q = p-vec3(4.,2.,-4.);
+  return vec3(dot(q,east),dot(q,cross(source,east)),-dot(q,source))/11.;
+}
+`;
+
+export const shadowVertex = `#version 300 es
+layout(location=0) in vec3 position;
+${solarProjection}
+void main() { gl_Position = vec4(fromSun(position),1.); }`;
+export const depthOnly = `#version 300 es
+precision highp float;
+void main() {}`;
+
+export const common = `
+precision highp float;
+${solarProjection}
+uniform vec2 size;
+uniform vec3 right, up, eye, target;
+uniform float width, light, day, dusk, sun, clock, wet, snow, fog;
+uniform vec2 disc, skyShift;
+uniform sampler2D noiseMap;
+uniform highp sampler2DShadow shadowMap;
+out vec4 pixel;
+
+float daylightAt(vec3 point) {
+  if (sun<=0.) return 0.;
+  vec3 p = fromSun(point)*.5+.5;
+  float edge = max(abs(p.x-.5),abs(p.y-.5));
+  float visible = texture(shadowMap,p);
+  return sun*mix(visible,1.,smoothstep(.415,.5,edge));
+}
+
+float noiseAt(vec2 p) {
+  vec2 f = fract(p);
+  return textureLod(noiseMap,(floor(p)+f*f*(3.-2.*f)+.5)/128.,0.).r;
+}
+float cloud(vec2 p) {
+  return noiseAt(p)*.51 + noiseAt(p*2.1)*.255 + noiseAt(p*4.3)*.13
+    + noiseAt(p*8.7)*.07 + noiseAt(p*18.2)*.035;
+}
+float grain() {
+  return fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))) - .5;
+}
+float sq(float x) { return x*x; }
+float glow(vec2 p) { return exp(-dot(p,p)); }
+`;
+
+// A panoramic sky shared by the backdrop and the materials, on the sky arc (ARC
+// above). South lies 11 degrees behind the ridge.
+export const atmosphere = `
+uniform float cover, storm;
+uniform vec4 moon; // position, illumination, tilt (radians)
+uniform float moonlight;
+uniform sampler2D lunarMap;
+
+uniform vec3 arc; // the arc's horizon, height and easing for this frame (scene.js)
+vec2 skyUV(vec3 ray) {
+  return vec2(.5+${ARC.across}*(atan(ray.z,ray.x)+.19), arc.x-arc.y*sign(ray.y)*pow(abs(ray.y),arc.z));
+}
+
+// Resolve the Moon as a lit sphere. The phase and rotation of the terminator
+// follow the lab's illumination and tilt, including a little earthshine.
+vec3 moonDisc(vec3 background,vec2 q,float aa) {
+  float r = length(q);
+  vec3 halo = vec3(.125,.145,.195)*pow(moon.z,.75)*(.67*glow(q*.54)+.33*glow(q*.23));
+  if (r>1.+aa) return background+halo;
+  vec3 n = vec3(q,sqrt(max(0.,1.-r*r)));
+  float k = 2.*moon.z-1.;
+  vec3 lamp = vec3(vec2(cos(moon.w),sin(moon.w))*sqrt(max(0.,1.-k*k)),k);
+  float facing = dot(n,lamp);
+  float phase = smoothstep(-aa,aa,facing);
+  // NASA SVS, Ernie Wright, LRO / LROC WAC (ASU). Near hemisphere of
+  // lroc_color_poles_1k.jpg, https://science.nasa.gov/svs/cgi-moon-kit/
+  vec2 st = .5+vec2(atan(n.x,max(.0001,n.z)),asin(clamp(n.y,-1.,1.)))/3.14159265;
+  float lod = log2(max(1.,90.*aa))+.41*(1.-n.z);
+  float albedo = textureLod(lunarMap,st,lod).r;
+  float reflectance = clamp(1.13*albedo+.14,.24,1.);
+  float incidence = max(0.,facing);
+  float scattering = 2.*incidence/max(.002,incidence+n.z);
+  vec3 lit = vec3(.956,.972,1.)*reflectance*(.65+.22*scattering+.16*sqrt(incidence));
+  vec3 earthshine = background*.74+vec3(.044,.052,.068)*albedo;
+  return mix(background+halo,mix(earthshine,lit,phase),1.-smoothstep(1.-aa,1.+aa,r));
+}
+
+vec3 sky(vec2 p, float aspect, bool camera) {
+  if (camera) p -= skyShift;
+  vec3 zenith = mix(vec3(.078,.102,.182), mix(vec3(.293,.46,.689),vec3(.312,.352,.454),cover),day);
+  zenith += light*mix(vec3(.145,.165,.211),vec3(.275,.356,.397),day);
+  vec3 horizon = mix(vec3(.087,.106,.174),vec3(.193,.204,.25),day);
+  horizon += light*mix(vec3(.195,.232,.289),vec3(.544,.542,.545),day);
+  vec3 col = mix(zenith,horizon,smoothstep(0.,.63,p.y));
+  float warmth = glow((p-disc)*vec2(2.2,3.4));
+  col += dusk*(vec3(.21,.087,.076)+vec3(.73,.318,.069)*warmth);
+  col *= 1.-.26*wet-.23*storm;
+  col += .106*snow;
+  float blur = 1.204/size.y;
+  vec2 d = (p-disc)*vec2(aspect,1.);
+  float r = length(d);
+  vec3 beam = mix(vec3(1.,.712,.435),vec3(1.,.971,.926),smoothstep(.03,.46,source.y));
+  float clear = smoothstep(.4,1.,sun);
+  float core = exp(-sq(r/.032));
+  float bloom = .59*exp(-r*11.)+.235*exp(-r*4.);
+  // The sharp solar lobe on the glass is evaluated separately by its BRDF.
+  col += beam * (sun*(camera ? core+bloom : .43*bloom)+day*.248*cover*glow(d*vec2(5.,10.)));
+  if (camera && clear>0.) {
+    float angle = atan(d.y,d.x);
+    float rays = pow(abs(cos(angle*6.+.82)),28.)+.62*pow(abs(cos(angle*9.+1.9)),39.);
+    float ring = (r-.264)*81.;
+    vec3 spectrum = exp(-pow(abs(vec3(ring)+vec3(1.13,0.,-1.13)),vec3(2.)));
+    col += clear*(spectrum*.031+beam*(.192*rays*exp(-r*9.)+.062*exp(-r*2.)));
+  }
+  if (moonlight > 0.) {
+    vec2 q = (p-moon.xy)*vec2(aspect,1.)/.028;
+    if (camera) col = mix(col,moonDisc(col,q,blur/.028*.72),moonlight);
+    else col += vec3(.16,.18,.21)*glow(q*.4)*moonlight*moon.z;
+  }
+  if (cover > 0.) {
+    // Two wind-sheared strata flatten as they recede toward the horizon.
+    if (camera) p -= skyShift*.52;
+    float depth = .68/max(.68-p.y,.126);
+    vec2 q = vec2((p.x-.5)*depth,depth);
+    vec2 far = q*6.2 + vec2(17.-clock*.022,4.);
+    vec2 near = q*2.8 + vec2(3.-clock*.039,37.)-(camera ? skyShift*1.63 : vec2(0.));
+    near += .47*vec2(noiseAt(far*.33),noiseAt(far*.28));
+    float haze = cloud(far);
+    float n = cloud(near), top = cloud(near-vec2(.067,.18));
+    float edge = clamp(.49+2.7*(n-top)+.61*(haze-.5),0.,1.);
+    float amount = smoothstep(.64-.39*cover,.92-.30*cover,n*.79+haze*.21);
+    vec3 grey = mix(vec3(.114,.138,.194),vec3(.425,.454,.524),day) + light*(.17+.2*day);
+    vec3 lit = grey*(.54+edge*.89-.39*wet-.24*storm) + dusk*vec3(.36,.18,.084);
+    lit += (sun+.58*day*cover)*glow(d*vec2(5.,9.))*vec3(.38,.328,.26)+snow*.13;
+    col = mix(col,lit,(.09*haze+amount*.46)*(.69+.31*cover)*(1.-smoothstep(.23,.525,p.y)));
+  }
+  return mix(col,vec3(.46,.49,.56)+light*.31,fog*.61);
+}
+
+`;
+
+export const environment = `#version 300 es
+${common}
+${atmosphere}
+in vec2 film;
+uniform sampler2D mirror;
+
+// The mirror is rendered from below the floor. The cone of reflected light
+// widens away from the wall. Rain reduces the roughness and disturbs the normal.
+vec3 floorColour(vec3 p) {
+  vec3 base = mix(vec3(.092,.094,.103),vec3(.84,.852,.872),light);
+  float nearWall = min(length(max(abs(p.xz-vec2(3.61,-3.02))-vec2(3.61,3.02),0.)),
+                       length(max(abs(p.xz-vec2(3.95,-7.68))-vec2(3.61,3.02),0.)));
+  float occlusion = exp(-nearWall*1.15);
+  vec3 col = base*(1.-(.46-.18*light)*occlusion-.24*exp(-nearWall*7.));
+  col *= 1.-.28*(sun-daylightAt(p));
+  col += snow*vec3(.24,.266,.3)*exp(-nearWall*.56);
+  vec2 uv = gl_FragCoord.xy/size;
+  uv.x += wet*.009*(noiseAt(p.xz*vec2(4.,57.))-.5);
+  float footprint = (.063+.064*nearWall)*(1.-.51*wet);
+  float lod = log2(max(2.45-.42*wet,footprint*float(textureSize(mirror,0).x)/width));
+  vec4 reflected = textureLod(mirror,uv,lod);
+  float amount = (.35+.15*wet)*exp(-nearWall*(.36-.17*wet))*(1.-.84*snow);
+  col += (reflected.rgb-base*reflected.a)*amount;
+  if (p.z>.17 && p.x>2.7 && p.x<3.5)
+    col *= 1.-.47*exp(-sq((p.x-3.09)*11.))*(1.-smoothstep(3.,5.1,p.z));
+  return col;
+}
+
+void main() {
+  vec2 uv = vec2(film.x-.5,.5*size.y/size.x-film.y);
+  vec3 pos = target+width*(uv.x*right+uv.y*up);
+  vec3 ground = pos-eye*(pos.y/eye.y);
+  vec2 p = vec2(film.x,film.y*size.x/size.y*1.204);
+  float mist = smoothstep(.31,.724,p.y);
+  vec3 col = p.y<.724 ? sky(p,1.204*size.x/size.y,true) : vec3(0.);
+  if (mist>0.) col = mix(col,floorColour(ground),mist);
+  col *= 1.-.115*dot(p-vec2(.5,.602),p-vec2(.5,.602));
+  pixel = vec4(col+grain()/255.,1.);
+}`;
+
+// Optical ghosts lie along the lens axis, independently of what surface
+// is behind them. These are separate from the reflections on the geometry.
+export const optics = `#version 300 es
+${common}
+in vec2 film;
+uniform float snowfall; // 0 while the card's own snow (crystals and all) falls over the scene
+float ghost(vec2 q,float r) {
+  float d = length(q)/r;
+  return (1.-smoothstep(.69,1.,d))*(.33+.72*smoothstep(.41,.89,d));
+}
+float layer(vec2 p, float speed, float scale) {
+  vec2 cells = p*scale;
+  cells.y -= clock*speed;
+  vec2 cell = floor(cells);
+  float seed = noiseAt(cell);
+  vec2 q = fract(cells)-(.22+.56*fract(vec2(143.2,635.7)*seed));
+  if (snow>0.) {
+    q.x += sin(seed*100.+clock*1.23)*.091;
+    return exp(-dot(q,q)*363.)*smoothstep(.3,.95,seed);
+  }
+  return exp(-sq(q.x*46.)-sq(q.y*5.)) * smoothstep(.84-wet*.55,1.,seed);
+}
+void main() {
+  if (sun>.4) {
+    vec2 ratio = vec2(1.204*size.x/size.y,1.);
+    vec2 p = (vec2(film.x,film.y*ratio.x)-disc-skyShift)*ratio;
+    vec2 axis = (vec2(.5,.548)-disc-skyShift)*ratio;
+    vec3 c = vec3(.74,.88,1.)*ghost(p-.34*axis,.016)*.134
+           + vec3(.62,.81,1.)*ghost(p-.61*axis,.051)*.05
+           + vec3(.44,1.,.79)*ghost(p-.87*axis,.024)*.083
+           + vec3(1.,.77,.48)*ghost(p-1.19*axis,.065)*.043
+           + vec3(.84,.62,1.)*ghost(p-1.41*axis,.031)*.059;
+    pixel = vec4(c*smoothstep(.4,1.,sun),1.);
+    return;
+  }
+  vec2 p = film;
+  p.x += (snow>.5 ? -.21 : .165)*p.y;
+  float a = snow>.5 ? layer(p,1.36,24.)+.55*layer(p,1.16,38.) :
+    layer(p,32.,15.)+.59*layer(p,38.,24.);
+  pixel = vec4(.86,.915,1.,a*(snow>.5?.91*snowfall:.21+.21*wet));
+}`;

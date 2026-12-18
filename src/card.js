@@ -31,6 +31,8 @@ export function normalizeConfig(config = {}) {
     popup: config.popup !== false,
     // 12-hour or 24-hour clock in popups and charts, or auto (follows Home Assistant / device locale).
     time_format: tf === "12" || tf === "24" ? tf : "auto",
+    // The picture as a 3D scene (beta): a WebGL 2 model of the house under the same sky and weather. 2d by default.
+    scene: String(config.scene ?? "").trim().toLowerCase() === "3d" ? "3d" : "2d",
     // auto, high, medium or low — or an entity (input_select / select) whose state chooses the detail level.
     effectsEntity: isEntity(config.effects) ? config.effects.trim() : "",
     // light or dark, or auto: Home Assistant's own dark mode (outside it, the device's). Or an entity (an input_select,
@@ -148,6 +150,8 @@ export class EnergyFlowCard extends HTMLElement {
         .efc-sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%;
           background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .25); transition: transform .2s; }
         .efc-sw[aria-checked="true"] { background: var(--m-on); }
+        .efc-beta { margin-left: 3px; padding: 1px 5px; border: 1px solid var(--m-border); border-radius: 6px; color: var(--m-muted);
+          font-size: 10px; letter-spacing: .4px; text-transform: uppercase; vertical-align: 1px; }
         .efc-sw[aria-checked="true"]::after { transform: translateX(16px); }
         ${POPUP_CSS}
       </style>
@@ -175,6 +179,10 @@ export class EnergyFlowCard extends HTMLElement {
           <div class="efc-row" data-efc-row="weather">
             <span>Weather</span>
             <button type="button" class="efc-sw" role="switch" aria-label="Weather" aria-checked="true" data-efc-toggle="weather"></button>
+          </div>
+          <div class="efc-row" data-efc-row="scene" hidden>
+            <span>3D scene <span class="efc-beta">Beta</span></span>
+            <button type="button" class="efc-sw" role="switch" aria-label="3D scene (beta)" aria-checked="false" data-efc-toggle="scene"></button>
           </div>
           <div class="efc-row" data-efc-row="festive" hidden>
             <span>Seasonal decorations</span>
@@ -338,6 +346,11 @@ export class EnergyFlowCard extends HTMLElement {
     return this.devicePrefs?.weather !== false;
   }
 
+  // 2d or 3d: the picture or the 3D scene (beta), on this device or by the config.
+  effectiveScene() {
+    return this.devicePrefs?.scene ?? this.config.scene;
+  }
+
   effectiveThemeMode() {
     if (this.devicePrefs?.theme) return this.devicePrefs.theme;
     const chosen = this.config.themeEntity && this._hass?.states[this.config.themeEntity]?.state;
@@ -390,6 +403,9 @@ export class EnergyFlowCard extends HTMLElement {
     }
     const weatherSw = this.menuEl.querySelector('[data-efc-toggle="weather"]');
     if (weatherSw) weatherSw.setAttribute("aria-checked", String(this.effectiveWeatherEnabled()));
+    const sceneRow = this.menuEl.querySelector('[data-efc-row="scene"]');
+    if (sceneRow) sceneRow.hidden = typeof WebGL2RenderingContext !== "function";
+    this.menuEl.querySelector('[data-efc-toggle="scene"]')?.setAttribute("aria-checked", String(this.effectiveScene() === "3d"));
     const festiveRow = this.menuEl.querySelector('[data-efc-row="festive"]');
     const festiveSw = this.menuEl.querySelector('[data-efc-toggle="festive"]');
     const time = this.previewState?.time ?? this.now();
@@ -415,6 +431,7 @@ export class EnergyFlowCard extends HTMLElement {
     if (toggle) {
       const key = toggle.dataset.efcToggle || toggle.dataset.efcRow;
       if (key === "weather") this.devicePrefs = writeDevicePrefs({ weather: !this.effectiveWeatherEnabled() });
+      else if (key === "scene") this.devicePrefs = writeDevicePrefs({ scene: this.effectiveScene() === "3d" ? "2d" : "3d" });
       else if (key === "festive") {
         const next = !this.effectiveFestive();
         if (next) delete this.local.decorations;
@@ -432,7 +449,8 @@ export class EnergyFlowCard extends HTMLElement {
     this.light = null;
     this.applyTheme();
     if (prevLight === this.light && this.view.cfg) {
-      this.view.cfg = { ...this.view.cfg, festive: this.effectiveFestive(), effects: this.effectsMode ?? this.config.effects };
+      this.view.cfg = { ...this.view.cfg, festive: this.effectiveFestive(), effects: this.effectsMode ?? this.config.effects,
+        scene: this.effectiveScene() };
       this.view.applyEffects();
     }
     this.render();
@@ -447,7 +465,8 @@ export class EnergyFlowCard extends HTMLElement {
     const light = theme === "auto" ? (typeof dark === "boolean" ? !dark : !!this.scheme?.matches) : theme === "light";
     if (light === this.light) return false;
     this.light = light;
-    const cfg = { ...this.config, light, festive: this.effectiveFestive(), effects: this.effectsMode ?? this.config.effects },
+    const cfg = { ...this.config, light, festive: this.effectiveFestive(), effects: this.effectsMode ?? this.config.effects,
+        scene: this.effectiveScene() },
       background = themed(cfg, "look", "background");
     this.picture.style.background = background;
     this.shadowRoot.host.style.setProperty("--efc-background", background);
@@ -717,6 +736,8 @@ export class EnergyFlowCard extends HTMLElement {
           { value: "medium", label: "Medium" }, { value: "low", label: "Low" }] } } },
         { name: "theme", selector: { select: { mode: "dropdown", options: [
           { value: "auto", label: "Auto: follows Home Assistant" }, { value: "dark", label: "Dark" }, { value: "light", label: "Light" }] } } },
+        { name: "scene", default: "2d", selector: { select: { mode: "dropdown", options: [
+          { value: "2d", label: "Picture" }, { value: "3d", label: "3D scene (beta, WebGL 2)" }] } } },
         { name: "popup", default: true, selector: { boolean: {} } },
         { name: "time_format", default: "auto", selector: { select: { mode: "dropdown", options: [
           { value: "auto", label: "Auto: follows Home Assistant" }, { value: "24", label: "24-hour (14:00)" }, { value: "12", label: "12-hour (2:00 PM)" }] } } },
@@ -778,7 +799,7 @@ export class EnergyFlowCard extends HTMLElement {
 const LABELS = {
   offgrid: "Off-grid",
   voltage: "Utility-side AC voltage sensor (V)",
-  title: "Title", weather: "Weather entity", temperature: "Outdoor temperature sensor (optional)", garage: "Garage (or a cover, switch or light entity; tap the shutter to toggle)", car: "Car in the garage", lights: "House lights (or a light or switch entity; tap the window to toggle)", effects: "Detail", theme: "Theme", popup: "Details popup", time_format: "Time format", arrays: "Solar arrays (for expected generation)", entity: "Power sensor", import: "Import sensor (instead of one signed sensor)",
+  title: "Title", weather: "Weather entity", temperature: "Outdoor temperature sensor (optional)", garage: "Garage (or a cover, switch or light entity; tap the shutter to toggle)", car: "Car in the garage", lights: "House lights (or a light or switch entity; tap the window to toggle)", scene: "Picture or 3D scene", effects: "Detail", theme: "Theme", popup: "Details popup", time_format: "Time format", arrays: "Solar arrays (for expected generation)", entity: "Power sensor", import: "Import sensor (instead of one signed sensor)",
   export: "Export sensor", invert: "Flip the sign", name: "Name", color: "Flow colour (#rrggbb)", show: "Show in picture",
   power: "Power sensor", soc: "Charge (%) sensor", discharge: "Discharge sensor (instead of one signed sensor)",
   charge: "Charge sensor", face: "Glass cover colour (#rrggbb, any colour)", glass: "Solar glass", roof: "Roof", wall: "Wall",

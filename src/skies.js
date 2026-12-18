@@ -583,7 +583,8 @@ const GLASS_FADE = 2500;  // ms
 const GLASS_SHOT = 1024;  // px: the snapshot's side (a power of two, for its mip levels)
 // for each kind of rain: beads landing a second, the most on the glass at once (trails left aside), the share of them
 // that are heavy splats (big enough, some, to run at once)
-const GLASS_KINDS = { heavy: { rate: 3.4, most: 80, big: .08 }, storm: { rate: 5, most: 105, big: .11 } };
+// (rain: over the 3D scene only)
+const GLASS_KINDS = { rain: { rate: 1.9, most: 50, big: .05 }, heavy: { rate: 3.4, most: 80, big: .08 }, storm: { rate: 5, most: 105, big: .11 } };
 export const GLASS_CAP = 240;  // drops of every sort on the glass, at the very most
 const GLASS_PIN = 8;  // units: the least a drop clings at; each holds on until 8 to 10.5
 const GLASS_STOP = 5.5;  // units: a running drop shed down to this clings again
@@ -945,6 +946,25 @@ export class GlassDrops extends GpuLayer {
   snapshot() {
     const svg = this.svg, key = [svg.getAttribute("class"), svg.getAttribute("style"), svg.getAttribute("data-weather"), svg.getAttribute("data-time")].join("|");
     if (this.taking || key === this.shotKey || (this.shot && performance.now() - this.shotAt < 60000)) return;
+    // Over the 3D scene, the scene is what lies under the glass: a frame of it, copied at once.
+    if (this.view.scene) {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = GLASS_SHOT;
+      if (!this.view.scene.capture(canvas.getContext("2d"), GLASS_SHOT, GLASS_SHOT)) {
+        clearTimeout(this.retry);  // not drawn yet: in a moment
+        this.retry = setTimeout(() => { if (this.wanted && !this.dead) this.snapshot(); }, 500);
+        return;
+      }
+      const gl = this.gl;
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvas);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      this.shot = true;
+      this.shotKey = key;
+      this.shotAt = performance.now();
+      this.drawn = null;
+      if (this.wanted) super.show(true, this.level);
+      return;
+    }
     this.taking = true;
     const clone = svg.cloneNode(true);
     clone.querySelectorAll("foreignObject").forEach((el) => el.remove());  // HTML in it would taint the snapshot
@@ -977,6 +997,13 @@ export class GlassDrops extends GpuLayer {
     };
     img.onerror = () => done(false);
     img.src = url;
+  }
+
+  // The picture under the glass changed altogether (the 3D scene came or went): a new snapshot now.
+  retake() {
+    this.shotKey = null;
+    this.shotAt = 0;
+    if (this.wanted) this.snapshot();
   }
 
   attach() { this.view.overlay(this.canvas, 1.5); }
