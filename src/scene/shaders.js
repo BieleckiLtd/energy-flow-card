@@ -56,9 +56,17 @@ float noiseAt(vec2 p) {
   vec2 f = fract(p);
   return textureLod(noiseMap,(floor(p)+f*f*(3.-2.*f)+.5)/128.,0.).r;
 }
+// Five octaves on High; Medium leaves out the finest and Low the two finest, each for its mean.
 float cloud(vec2 p) {
+#if DETAIL == 0
   return noiseAt(p)*.51 + noiseAt(p*2.1)*.255 + noiseAt(p*4.3)*.13
     + noiseAt(p*8.7)*.07 + noiseAt(p*18.2)*.035;
+#elif DETAIL == 1
+  return noiseAt(p)*.51 + noiseAt(p*2.1)*.255 + noiseAt(p*4.3)*.13
+    + noiseAt(p*8.7)*.07 + .0175;
+#else
+  return noiseAt(p)*.51 + noiseAt(p*2.1)*.255 + noiseAt(p*4.3)*.13 + .0525;
+#endif
 }
 float grain() {
   return fract(52.982 * fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))) - .5;
@@ -174,13 +182,16 @@ vec3 floorColour(vec3 p) {
   vec3 col = base*(1.-(.46-.18*light)*occlusion-.24*exp(-nearWall*7.));
   col *= 1.-.28*(sun-daylightAt(p));
   col += snow*vec3(.24,.266,.3)*exp(-nearWall*.56);
+#if DETAIL < 2  // Low has no mirror
   vec2 uv = gl_FragCoord.xy/size;
   uv.x += wet*.009*(noiseAt(p.xz*vec2(4.,57.))-.5);
   float footprint = (.063+.064*nearWall)*(1.-.51*wet);
-  float lod = log2(max(2.45-.42*wet,footprint*float(textureSize(mirror,0).x)/width));
+  // MIRROR: the mirror's size as a share of High's (scene.js), for the same blur from a smaller one.
+  float lod = log2(max((2.45-.42*wet)*MIRROR,footprint*float(textureSize(mirror,0).x)/width));
   vec4 reflected = textureLod(mirror,uv,lod);
   float amount = (.35+.15*wet)*exp(-nearWall*(.36-.17*wet))*(1.-.84*snow);
   col += (reflected.rgb-base*reflected.a)*amount;
+#endif
   if (p.z>.17 && p.x>2.7 && p.x<3.5)
     col *= 1.-.47*exp(-sq((p.x-3.09)*11.))*(1.-smoothstep(3.,5.1,p.z));
   return col;
@@ -197,6 +208,13 @@ void main() {
   col *= 1.-.115*dot(p-vec2(.5,.602),p-vec2(.5,.602));
   pixel = vec4(col+grain()/255.,1.);
 }`;
+
+// The lens ghosts: where on the axis from the Sun's disc through the frame's centre (0 at the disc), radius (picture
+// units), colour and strength. Each is a disc with nothing outside it, so scene.js draws each in its own square.
+export const GHOSTS = [
+  [.34,.016,".74,.88,1.",.134], [.61,.051,".62,.81,1.",.05], [.87,.024,".44,1.,.79",.083],
+  [1.19,.065,"1.,.77,.48",.043], [1.41,.031,".84,.62,1.",.059],
+];
 
 // Optical ghosts lie along the lens axis, independently of what surface
 // is behind them. These are separate from the reflections on the geometry.
@@ -225,11 +243,7 @@ void main() {
     vec2 ratio = vec2(1.204*size.x/size.y,1.);
     vec2 p = (vec2(film.x,film.y*ratio.x)-disc-skyShift)*ratio;
     vec2 axis = (vec2(.5,.548)-disc-skyShift)*ratio;
-    vec3 c = vec3(.74,.88,1.)*ghost(p-.34*axis,.016)*.134
-           + vec3(.62,.81,1.)*ghost(p-.61*axis,.051)*.05
-           + vec3(.44,1.,.79)*ghost(p-.87*axis,.024)*.083
-           + vec3(1.,.77,.48)*ghost(p-1.19*axis,.065)*.043
-           + vec3(.84,.62,1.)*ghost(p-1.41*axis,.031)*.059;
+    vec3 c = ${GHOSTS.map(([at,r,colour,k]) => `vec3(${colour})*ghost(p-${at}*axis,${r})*${k}`).join("\n           + ")};
     pixel = vec4(c*smoothstep(.4,1.,sun),1.);
     return;
   }
