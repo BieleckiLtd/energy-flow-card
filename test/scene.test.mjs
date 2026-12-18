@@ -1,0 +1,135 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { ANCHORS, orient, pace, project, RAIN_SLANT, SNOW_DRIFT, windAim, windDrive } from "../src/scene/scene.js";
+import { windPush, windStorm } from "../src/gpu-layer.js";
+import { LEADS_3D, leadPath } from "../src/view.js";
+
+const svg = readFileSync(new URL("../src/energy-flow.svg", import.meta.url), "utf8");
+const degrees = (lean) => Math.atan(Math.abs(lean)) * 180 / Math.PI;
+const kmh = (n, from = 270) => ({ speed: n / 3.6, from });
+
+// What the scene's uniforms say about a moment, as uniforms() in scene.js gives them: an overcast day, nothing flowing.
+const moment = (patch) => ({ power: [0, 0, 0], storage: [0, 0], wet: 0, snow: 0, snowfall: 1, cover: 1, day: 1, twinkle: 0, ...patch });
+
+test("on Low the scene's rain, snow and pulses still move, at a lower rate; clouds alone hold still there", () => {
+  for (const [what, values] of [
+    ["rain", moment({ wet: .52 })],
+    ["drizzle", moment({ wet: .22 })],
+    ["snow", moment({ snow: 1, cover: .97 })],
+    ["pulses", moment({ power: [1200, 400, 0] })],
+    ["a battery's pulses", moment({ storage: [-600, 0] })],
+  ]) {
+    const low = pace(values, "low"), high = pace(values, "high");
+    assert.ok(low.moving, `${what} moves on Low`);
+    assert.ok(high.moving, `${what} moves on High`);
+    assert.ok(low.fps > 0 && low.fps < high.fps, `${what}: a lower rate on Low (${low.fps} fps)`);
+  }
+  assert.equal(pace(moment({}), "low").moving, false, "only clouds: held still on Low");
+  assert.equal(pace(moment({}), "high").moving, true, "clouds drift on High");
+  assert.equal(pace(moment({}), "medium").moving, true, "and on Medium");
+  // the card's own snow falls over the scene on Medium and High: the scene's has nothing to move for it
+  assert.equal(pace(moment({ snow: 1, snowfall: 0 }), "low").moving, false);
+});
+
+test("the wind is read as the picture reads it", () => {
+  assert.deepEqual(windAim(null), { push: 0, storm: 0 });
+  assert.deepEqual(windAim(undefined), { push: 0, storm: 0 });
+  for (const n of [0, 10, 20, 40, 60, 90]) for (const from of [90, 270]) {
+    assert.deepEqual(windAim(kmh(n, from)), { push: windPush(kmh(n, from)), storm: windStorm(kmh(n, from)) });
+  }
+});
+
+// The way the wind blows, as the scene eases to it: a wind's own, else still air's (rain to the left, snow to the right).
+const drive = (wind, snow) => {
+  const { push, storm } = windAim(wind);
+  return windDrive({ push, storm, dir: Math.sign(push) || (snow ? 1 : -1) }, snow);
+};
+
+test("the wind leans the scene's rain, more as it grows, but even a gale's falls mostly down", () => {
+  const calm = drive(null, false);
+  assert.equal(calm.lean, -RAIN_SLANT, "still air: the rain leans to the left, as it always did");
+  assert.equal(calm.carry, 0);
+  let last = 0;
+  for (const n of [20, 40, 60, 90]) {
+    const { lean } = drive(kmh(n), false);
+    assert.ok(lean > 0, `a westerly leans it to the right (${n} km/h)`);
+    assert.ok(lean > last, `more in a stronger wind (${n} km/h)`);
+    last = lean;
+    assert.equal(drive(kmh(n, 90), false).lean, -lean, `an easterly leans it to the left as much (${n} km/h)`);
+  }
+  assert.ok(degrees(last) > 18 && degrees(last) < 25, `a gale's rain leans about 21° (${degrees(last).toFixed(1)}°)`);
+});
+
+test("the wind drives the scene's snow: a gale nearly three times as fast across as it falls, a blizzard nearly level", () => {
+  const calm = drive(null, true);
+  assert.deepEqual([calm.lean, calm.carry, calm.fall, calm.gale], [SNOW_DRIFT, 0, 1, 0], "still air: a light drift to the right");
+  const across = (d) => d.lean + d.carry / d.fall;  // across for each unit down, all told
+  let last = across(calm);
+  for (const n of [20, 30, 40]) {
+    const d = drive(kmh(n), true);
+    assert.ok(across(d) > last, `driven harder in a stronger wind (${n} km/h)`);
+    last = across(d);
+  }
+  const gale = windDrive({ push: 1, storm: 0, dir: 1 }, true);  // a gale, short of a storm
+  assert.ok(Math.abs(gale.carry / gale.fall - 2.6) < .01, "a gale: about 2.6 times as fast across as it falls");
+  const blizzard = drive(kmh(90), true);
+  assert.ok(blizzard.fall > 1.3, "a blizzard brings it down faster too");
+  assert.ok(degrees(across(blizzard)) > 80, `a blizzard drives it nearly level (${degrees(across(blizzard)).toFixed(0)}° from upright)`);
+  const easterly = drive(kmh(90, 90), true);
+  assert.ok(across(easterly) < -6, "an easterly drives it to the left");
+});
+
+// The camera at rest on the card's frame (scene.js frameValues: 45° bearing, 16.26° up, the close crop), and with the
+// pointer at a corner (the orbit's most: 3.2° and 1.65°).
+function camera(yaw = 0, pitch = 0) {
+  const values = { width: 10.05, target: [3.55, 2.36, 0], size: [1170, 1408] };
+  orient(values, 45 + yaw, 16.26 + pitch);
+  return values;
+}
+const anchorsFor = (values) => Object.fromEntries(Object.entries(ANCHORS).map(([name, point]) => [name, project(point, values)]));
+const ends = (d) => d.match(/-?[\d.]+/g).map(Number);  // M x y L x y
+
+test("a point of the model lands where the house's vertex shader draws it", () => {
+  const values = camera();
+  assert.deepEqual(project(values.target, values), [.5, .5]);
+  // a metre along the camera's right is a tenth of the frame or so across, a metre up as much (in widths) up
+  const [x] = project([values.target[0] + values.right[0], values.target[1], values.target[2] + values.right[2]], values);
+  assert.ok(Math.abs(x - (.5 + 1 / values.width)) < 1e-9);
+  const [, y] = project(values.target.map((v, i) => v + values.up[i]), values);
+  assert.ok(Math.abs(y - (.5 - 1170 / 1408 / values.width)) < 1e-9);
+});
+
+test("over the 3D scene each leader runs from its label straight down (or up) to its part, as the picture's does", () => {
+  const rest = anchorsFor(camera());
+  const placed = (classes) => ({ contains: (c) => classes.includes(c) });
+  for (const [id, lead] of Object.entries(LEADS_3D)) {
+    const [x, y1, y2] = ends(svg.match(new RegExp(`<path class="ef-lead" id="${id}" d="([^"]+)"`))[1]);
+    assert.ok(lead.from[0] === x && [y1, y2].includes(lead.from[1]), `${id} starts at its label's end of the picture's leader`);
+    for (const classes of [["ef-ev-on"], ["ef-no-b1"]]) {
+      const [, , bx, by] = ends(leadPath(lead, rest, placed(classes)));
+      assert.ok(Math.abs(bx - x) < .5, `${id} (${classes}) is upright at rest: ${bx} against ${x}`);
+      assert.ok(by > 0 && by < 1408, `${id} ends in the frame`);
+    }
+    if (!lead.by) continue;
+    // a label the svg slides aside takes its leader by as much (the svg's own rule), and that end still meets its part
+    const rule = svg.match(new RegExp(`#${id}\\)\\{transform:translateX\\((-?\\d+)px\\)`));
+    assert.ok(rule, `${id}: the svg slides it`);
+    assert.equal(Number(rule[1]), lead.by, `${id} slides as far as the svg slides it`);
+    assert.ok(Math.abs(1170 * rest[lead.aside][0] - (x + lead.by)) < .5, `${id}: slid, it meets its part straight below`);
+  }
+});
+
+test("the leaders' ends follow the pointer's orbit, a little", () => {
+  const rest = anchorsFor(camera());
+  for (const [yaw, pitch] of [[3.2, 1.65], [-3.2, -1.65], [3.2, -1.65]]) {
+    const moved = anchorsFor(camera(yaw, pitch));
+    let most = 0;
+    for (const name of Object.keys(ANCHORS)) {
+      const dx = 1170 * (moved[name][0] - rest[name][0]), dy = 1408 * (moved[name][1] - rest[name][1]);
+      most = Math.max(most, Math.hypot(dx, dy));
+      assert.ok(Math.hypot(dx, dy) < 40, `${name} moves with the model, not away from it`);
+    }
+    assert.ok(most > 10, `the orbit moves the ends (${most.toFixed(1)} units at most)`);
+  }
+});

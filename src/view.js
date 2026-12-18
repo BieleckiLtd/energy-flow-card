@@ -490,6 +490,26 @@ class HeatShimmer {
 const LABEL_LAYER = "position:absolute;left:0;top:0;width:100%;height:100%;display:block;overflow:visible;pointer-events:none;"
   + "fill:#000;stroke:none;stroke-width:1;stroke-linecap:butt;stroke-linejoin:miter;letter-spacing:normal";
 
+// The leaders over the 3D scene: each from its label's end of the picture's own leader (picture units) to its part
+// of the model (one of the scene's ANCHORS). A label the svg slides aside (by `by` units, when `slid` says so) takes
+// its leader along: the leader's other end is then written as far the other way, so it meets its part there (the
+// `aside` anchor).
+export const LEADS_3D = {
+  "ef-solar-lead": { from: [540, 244], to: "solar", aside: "solarSlid", by: -99, slid: (c) => !c.contains("ef-ev-on") },
+  "ef-home-lead": { from: [844.5, 369], to: "home" },
+  "ef-b1-lead": { from: [388, 1132], to: "battery1" },
+  "ef-b2-lead": { from: [495, 1132], to: "battery2" },
+  "ef-grid-lead": { from: [895, 1132], to: "grid", aside: "gridSlid", by: -135, slid: (c) => c.contains("ef-no-b1") },
+  "ef-ev-lead": { from: [102, 369], to: "ev" },
+};
+
+// A leader's path over the 3D scene: anchors are the scene's (shares of the frame), classes the picture's root's.
+export function leadPath(lead, anchors, classes) {
+  const aside = !!lead.slid?.(classes), [u, v] = anchors[aside ? lead.aside : lead.to];
+  const x = 1170 * u - (aside ? lead.by : 0), y = 1408 * v;
+  return `M${lead.from[0]} ${lead.from[1]}L${Math.round(x * 10) / 10} ${Math.round(y * 10) / 10}`;
+}
+
 function positioned(el) {
   if (!/^(relative|absolute|fixed|sticky)$/.test(getComputedStyle(el).position)) el.style.position = "relative";
 }
@@ -1355,6 +1375,7 @@ export class EnergyFlowView {
     // the picture's own custom properties, then what makes it a plain layer (a page's own svg rules kept off it)
     const style = `${this.svg.getAttribute("style") || ""};${LABEL_LAYER}`;
     if (top.getAttribute("style") !== style) top.setAttribute("style", style);
+    this.placeLeads();  // a label slid aside (or back) takes its leader to another place on its part
   }
 
   fitLabels() { if (this.labelBox?.offsetParent) this.fit(this.labelBox); }
@@ -1596,7 +1617,8 @@ export class EnergyFlowView {
       canvas.setAttribute("aria-hidden", "true");
       canvas.style.cssText = "position:absolute;pointer-events:none";
       try {
-        this.scene = createEnergyScene(canvas, { light: !!this.cfg.light, pointer: this.svg.parentNode, ...this.sceneState });
+        this.scene = createEnergyScene(canvas, { light: !!this.cfg.light, pointer: this.svg.parentNode,
+          onView: () => this.placeLeads(), ...this.sceneState });
       } catch {
         this.sceneFailed = true;
         return;
@@ -1606,12 +1628,13 @@ export class EnergyFlowView {
       this.sceneResizer = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.fit(canvas)) : null;
       this.sceneResizer?.observe(this.svg);
       this.fit(canvas);
+      this.liftLeads(true);
       this.sceneSwap();
     } else if (!want && this.scene) {
       this.sceneGone();
       this.sceneSwap();
     }
-    this.scene?.update({ light: !!this.cfg.light, animate: this.level !== "low" });
+    this.scene?.update({ light: !!this.cfg.light, detail: this.level });
   }
 
   // The picture's own layers make way for the scene, or come back after it.
@@ -1629,6 +1652,43 @@ export class EnergyFlowView {
     this.sceneResizer?.disconnect();
     this.sceneCanvas.remove();
     this.scene = this.sceneCanvas = this.sceneResizer = null;
+    this.liftLeads(false);
+  }
+
+  // The leaders from the labels to their parts. The svg is unseen under the 3D scene, so they go up into the labels'
+  // layer and each runs from its label to its part of the model where the scene's camera shows it now (LEADS_3D),
+  // following the pointer's orbit and the frame's size. They keep their ids, so the picture's rules (copied with the
+  // root's classes) still colour them for the theme, hide them with their parts and slide them with their labels.
+  // Back in the picture they are its own again.
+  liftLeads(up) {
+    if (!this.labelSvg) return;
+    if (!this.leads) {
+      const leads = [...this.svg.querySelectorAll(".ef-lead")];
+      if (!leads.length) return;
+      this.leads = leads.map((el) => ({ el, d: el.getAttribute("d") }));
+      this.leadsHome = { parent: leads[0].parentNode, before: leads[leads.length - 1].nextSibling };
+    }
+    if (!!this.leadsUp === up) return;
+    this.leadsUp = up;
+    if (up) this.labelSvg.prepend(...this.leads.map((lead) => lead.el));
+    for (const { el, d } of this.leads) {
+      // over the scene the grid's leader runs all the way up to its pipe (the picture shows only a stub of it)
+      el.style.strokeDasharray = up ? "none" : "";
+      if (up) continue;
+      if (!el.getAttribute("style")) el.removeAttribute("style");
+      this.leadsHome.parent.insertBefore(el, this.leadsHome.before);
+      el.setAttribute("d", d);
+    }
+    this.placeLeads();
+  }
+
+  placeLeads() {
+    const anchors = this.leadsUp && this.scene?.anchors();
+    if (!anchors) return;
+    for (const { el } of this.leads) {
+      const lead = LEADS_3D[el.id];
+      if (lead) this.attr(el, "d", leadPath(lead, anchors, this.svg.classList));
+    }
   }
 
   // The readings, the weather and the sky, for the scene (kept for one made later). Watts; positive battery power
@@ -2136,7 +2196,7 @@ export class EnergyFlowView {
     this.attr(this.svg, "data-weather", PICTURE_WEATHER[weather]);
     this.sceneUpdate({
       weather, sky: state.sky || undefined, solar, home: missing(home) ? 0 : home, grid: offgrid ? 0 : grid,
-      battery1: { soc: b1.soc ?? 0, power: b1w }, battery2: { soc: b2.soc ?? 0, power: b2w },
+      battery1: { soc: b1.soc ?? 0, power: b1w }, battery2: { soc: b2.soc ?? 0, power: b2w }, wind: state.wind || null,
     });
     // { speed (m/s), from (degrees), gust (m/s, if given) }: leans the rain, blows the drops on the glass, drives the
     // snow and the clouds; past a gale, snow is a blizzard that hides the sun and the moon

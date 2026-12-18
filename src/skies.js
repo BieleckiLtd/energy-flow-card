@@ -370,7 +370,7 @@ const RAIN_LULL = .45;  // the most of the drops a lull takes away
 const RAIN_GUSTY = { drizzle: 0, rain: .35, heavy: .75, storm: 1 };
 // A gale (push ±1) tilts the rain by this much more across for each unit down (about 12°): even a gale's rain still
 // falls mostly down. It eases to a new wind (see WIND_EASE).
-const RAIN_WIND = .22;
+export const RAIN_WIND = .22;
 export const gustiness = (kind, push = 0) => Math.min(1, (RAIN_GUSTY[kind] ?? .35) + .4 * Math.abs(push));
 
 // What the gusts do at a place in the fall (x, y: 0 to 1 across and down the span) and time t (0 to 1 through the

@@ -151,8 +151,10 @@ flakes hold still.
 picture, with the same labels, taps and popups over it. The Sun and Moon rise at the left, arc over the roofs and set
 at the right, and glint on whichever panels lie below them; the Moon shows its phase. On a clear night the stars
 of the Bright Star Catalogue stand where they are in your sky, turning steadily through the night and twinkling a
-little. The clouds, rain, fog and snow are the scene's own; the card's snow crystals, blizzard, frost and the drops
-on the glass (in rain and storms, on `medium` and `high`) lie over it. A mouse over it turns the view a little. On `low` it holds still.
+little. The clouds, rain, fog and snow are the scene's own, and the wind leans the rain and drives the snow as it does
+in the picture; the card's snow crystals, blizzard, frost and the drops on the glass (in rain and storms, on `medium`
+and `high`) lie over it. Each label's leader runs to its part of the house. A mouse over it turns the view a little.
+On `low` the pulses, rain and snow still move, at a lower frame rate, and the clouds and stars hold still.
 Devices without WebGL 2 keep the picture.
 
 The Moon is the [NASA SVS CGI Moon Kit](https://science.nasa.gov/svs/cgi-moon-kit/) colour map (Ernie Wright, LRO

@@ -204,19 +204,29 @@ export const optics = `#version 300 es
 ${common}
 in vec2 film;
 uniform float snowfall; // 0 while the card's own snow (crystals and all) falls over the scene
+// The wind (scene.js, windDrive): the rain's lean or the snow's drift (across for each unit down, + to the right),
+// how far it has carried the snow across and brought it down (seconds of still air's fall) and its strength (0 to 1);
+// and how fast it carries the snow across for each unit it falls.
+uniform vec4 wind;
+uniform float drift;
 float ghost(vec2 q,float r) {
   float d = length(q)/r;
   return (1.-smoothstep(.69,1.,d))*(.33+.72*smoothstep(.41,.89,d));
 }
 float layer(vec2 p, float speed, float scale) {
   vec2 cells = p*scale;
-  cells.y -= clock*speed;
+  if (snow>0.) cells -= wind.yz*speed;
+  else cells.y -= clock*speed;
   vec2 cell = floor(cells);
   float seed = noiseAt(cell);
   vec2 q = fract(cells)-(.22+.56*fract(vec2(143.2,635.7)*seed));
   if (snow>0.) {
     q.x += sin(seed*100.+clock*1.23)*.091;
-    return exp(-dot(q,q)*363.)*smoothstep(.3,.95,seed);
+    // carried fast, a flake blurs a little along its path; a wind drives more of them past
+    vec2 path = normalize(vec2(drift,1.));
+    float along = dot(q,path), blur = 1.+.3*wind.w*abs(path.x);
+    q = (q-along*path)*blur+along*path/blur;
+    return exp(-dot(q,q)*363.)*smoothstep(.3-.14*wind.w,.95,seed);
   }
   return exp(-sq(q.x*46.)-sq(q.y*5.)) * smoothstep(.84-wet*.55,1.,seed);
 }
@@ -234,7 +244,7 @@ void main() {
     return;
   }
   vec2 p = film;
-  p.x += (snow>.5 ? -.21 : .165)*p.y;
+  p.x -= wind.x*p.y;
   float a = snow>.5 ? layer(p,1.36,24.)+.55*layer(p,1.16,38.) :
     layer(p,32.,15.)+.59*layer(p,38.,24.);
   pixel = vec4(.86,.915,1.,a*(snow>.5?.91*snowfall:.21+.21*wet));

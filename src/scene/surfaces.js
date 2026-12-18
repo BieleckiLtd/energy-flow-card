@@ -141,7 +141,8 @@ vec3 conduit(vec3 col, vec3 n, vec3 view, float beam) {
   vec3 colour = mat==M_solar ? gold : mat==M_grid ? white : mat==M_pack1 ? mint :
     mat==M_pack2 ? blue : normalize(gold*power.x + mint*max(storage.x,0.) +
     blue*max(storage.y,0.) + white*max(power.z,.001));
-  float phase = fract((uv.x*sign(watts)-clock*1.01)/3.1+.832);
+  // a pulse every 3.1 m, running 1.52 m/s along the line
+  float phase = fract((uv.x*sign(watts)-clock*1.515)/3.1+.832);
   float pulse = step(50.,abs(watts)) * smoothstep(.59,.964,phase)*(1.-smoothstep(.964,.99,phase));
   return col*(.74+.38*dot(n,view))+beam*specular(n,view,source,.38)+colour*pulse*.68;
 }

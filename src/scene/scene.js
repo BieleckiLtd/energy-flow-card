@@ -2,6 +2,9 @@ import { houseMesh, finishes } from "./model.js";
 import { ARC, screenVertex, environment, optics, shadowVertex, depthOnly } from "./shaders.js";
 import { vertex, surface } from "./surfaces.js";
 import { catalogue, starView, starVertex, starFragment } from "./stars.js";
+import { windPush, windStorm, WIND_EASE } from "../gpu-layer.js";
+import { RAIN_WIND } from "../skies.js";
+import { SNOW_CARRY, BLIZZARD_CARRY, BLIZZARD_FALL } from "../winter.js";
 
 // The Moon's near side and the bright stars ride in the card as base64 (SCENE_LUNAR and SCENE_STARS, see build.mjs),
 // decoded once, the first time a scene is made.
@@ -75,12 +78,68 @@ function uniforms(state) {
 
 // At rest the 45° bearing gives X and Z identical projected lengths. Moving
 // the camera also moves the mirrored viewpoint and the panel reflection rays.
-function orient(values, bearing, elevation) {
+export function orient(values, bearing, elevation) {
   const a = radians(bearing), b = radians(elevation);
   const sa = Math.sin(a), ca = Math.cos(a), sb = Math.sin(b), cb = Math.cos(b);
   values.right = [ca,0,sa];
   values.up = [sa*sb,cb,-ca*sb];
   values.eye = [-sa*cb,sb,ca*cb];
+}
+
+// Whether the scene moves (unless the system asks for reduced motion), and at most how many frames a second. A clear
+// night keeps going for the stars' twinkle. At every detail the pulses, the rain and the snow move; on Low at a lower
+// rate, and there the clouds and the stars hold still on their own, as the picture's do.
+export function pace(values, detail) {
+  const flowing = values.power.some(w => Math.abs(w)>=50) || values.storage.some(w => Math.abs(w)>=50);
+  const starry = !!values.horizon && values.day<.52 && values.twinkle>0;
+  const falling = values.wet>0 || values.snow*values.snowfall>0;
+  const low = detail==="low";
+  return {
+    moving: flowing || falling || !low && (values.cover>0 || starry),
+    fps: low ? 15 : flowing || values.wet || values.snow ? 24 : starry ? 15 : 8,
+  };
+}
+
+// A point of the model (metres) in the picture, by the camera in values (orient, frameValues): [across, down] as
+// shares of the frame's width and height, as the house's vertex shader places it.
+export function project(point, { right, up, target, width, size: [w,h] }) {
+  const p = point.map((v,i) => v-target[i]);
+  const along = axis => p[0]*axis[0]+p[1]*axis[1]+p[2]*axis[2];
+  return [.5+along(right)/width, .5-along(up)/width*w/h];
+}
+
+// Where the card's leader lines meet the model (metres, see model.js), by label. At rest each meets the picture's
+// own leader where it ends (in 1170 x 1408 picture units): the front array under SOLAR (540, 585), the top rail of
+// the window into the home (844.5, 664), the foot of each battery pack (388, 1033 and 495, 1003), the grid's pipe
+// along the ground (895, 1069) and the garage door (102, 796). "Slid": where a label that slides aside (see the
+// svg: solar's with no car, the grid's with no battery 1) meets the same part.
+export const ANCHORS = {
+  solar: [3.922,3.159,-.919], solarSlid: [2.966,3.305,-1.165],
+  home: [6.75,2.05,-.05],
+  battery1: [.88,.022,.277], battery2: [2.18,.022,.277],
+  grid: [3.08,.063,4.236], gridSlid: [3.08,.063,2.596],
+  ev: [.17,1.721,-2.487],
+};
+
+// The wind for the rain and the snow, from the weather's ({ speed (m/s), from (degrees), gust }), read as the card's
+// own weather reads it: push −1 to 1, a gale to the left or the right (windPush); storm 0 to 1, past a gale
+// (windStorm).
+export function windAim(wind) {
+  return { push: windPush(wind), storm: windStorm(wind) };
+}
+// In still air the rain leans to the left, about 9°; a wind leans it its own way, as much more as it leans the
+// picture's rain (RAIN_WIND, skies.js): about 21° in a gale, still mostly down. Snow drifts a little in still air,
+// and a wind carries it across as it carries the picture's flakes (winter.js): a gale about 2.6 times as fast as it
+// falls, a blizzard (storm 1) about six times, nearly level, and brings it down faster too.
+export const RAIN_SLANT = .165, SNOW_DRIFT = .21;
+// What the shader is told for a wind ({ push, storm, dir }: dir −1 to 1, the way it blows, eased): the lean of the
+// rain or the drift of the snow (across for each unit down, + to the right), how fast the wind carries the snow across
+// and how fast it falls (for each unit of still air's fall), and the wind's strength (0 to 1).
+export function windDrive({ push, storm, dir }, snow) {
+  const gale = Math.abs(push);
+  if (!snow) return { lean: dir*(RAIN_SLANT+RAIN_WIND*gale), carry: 0, fall: 1, gale };
+  const fall = 1+BLIZZARD_FALL*storm;
+  return { lean: dir*SNOW_DRIFT, carry: dir*gale*(SNOW_CARRY+BLIZZARD_CARRY*storm)*fall, fall, gale };
 }
 
 function program(gl, vs, fs) {
@@ -273,7 +332,30 @@ export function createEnergyScene(canvas, options={}) {
   const state = { ...defaults, ...options };
   let values = uniforms(state), frame, last = 0, time = 0, visible = false;
   const still = matchMedia("(prefers-reduced-motion: reduce)");
-  let yaw = 0, pitch = 0, aimX = 0, aimY = 0, lastMotion = 0;
+  let yaw = 0, pitch = 0, aimX = 0, aimY = 0, lastMotion = 0, viewed = "", sized = false;
+  // The wind now, eased to the reading's over a few seconds (at once while held still), the way it last blew, and
+  // how far it has carried the snow across and brought it down (seconds of still air's fall).
+  let blow = null, way = 0, carried = 0, fallen = 0, drive = null;
+  function windNow(dt, live) {
+    const aim = windAim(state.wind);
+    if (aim.push) way = Math.sign(aim.push);
+    const dir = way || (values.snow ? 1 : -1);
+    const k = blow && live ? 1-Math.exp(-dt/WIND_EASE) : 1;
+    blow ??= { ...aim, dir };
+    blow.push += (aim.push-blow.push)*k;
+    blow.storm += (aim.storm-blow.storm)*k;
+    blow.dir += (dir-blow.dir)*k;
+    drive = windDrive(blow, !!values.snow);
+    carried += drive.carry*dt;
+    fallen += drive.fall*dt;
+  }
+  // The camera moved or the frame changed size: the card lays its leader lines again (see anchors).
+  function view() {
+    const key = `${yaw} ${pitch} ${canvas.width} ${canvas.height}`;
+    if (key === viewed) return;
+    viewed = key;
+    options.onView?.();
+  }
   sceneAssets().then((a) => {
     if (gone) return;
     loaded = a;
@@ -309,6 +391,9 @@ export function createEnergyScene(canvas, options={}) {
     [values.moon[0],values.moon[1]] = skyPoint(values.arc,lunar.az,lunar.s);
     values.width = state.width ?? Math.max(10.05,aspect*(11.83-.56*wide));
     values.target = state.target ?? [3.55,2.36,-5.33*wide];
+    if (!drive) windNow(0,false);
+    values.wind = [drive.lean,carried,fallen,drive.gale];
+    values.drift = drive.carry/drive.fall;
   }
   function render(now) {
     frame = 0;
@@ -329,14 +414,14 @@ export function createEnergyScene(canvas, options={}) {
       }
     }
     lastMotion = yaw===aimX && pitch===aimY ? 0 : now;
-    const flowing = values.power.some(w => Math.abs(w)>=50) || values.storage.some(w => Math.abs(w)>=50);
-    // A clear night keeps going for the stars' twinkle.
-    const starry = !!values.horizon && values.day<.52 && values.twinkle>0;
-    const moving = !still.matches && state.animate!==false && (flowing || values.cover>0 || starry);
+    view();
+    const { moving: busy, fps } = pace(values,state.detail);
+    const moving = !still.matches && busy;
     if (moving || lastMotion) frame = requestAnimationFrame(render);
-    const fps = flowing || values.wet || values.snow ? 24 : starry ? 15 : 8;
     if (!orbiting && last && now-last<1000/fps-1) return;
-    if (moving && last) time += Math.min(.2,(now-last)/1000);
+    const dt = moving && last ? Math.min(.2,(now-last)/1000) : 0;
+    time += dt;
+    windNow(dt,moving);
     last = now;
     frameValues();
     draw(values);
@@ -352,7 +437,9 @@ export function createEnergyScene(canvas, options={}) {
     const scale = Math.min(devicePixelRatio,2.5,Math.sqrt(2200000/(width*height)));
     canvas.width = Math.round(width*scale);
     canvas.height = Math.round(height*scale);
+    sized = true;
     refresh();
+    view();
   }
   const observer = new ResizeObserver(resize);
   const visibility = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; refresh(); });
@@ -373,6 +460,13 @@ export function createEnergyScene(canvas, options={}) {
   return {
     get ready() { return !!draw; },
     update(patch) { Object.assign(state,patch); values = uniforms(state); refresh(); },
+    // Where the leader lines' parts of the model (ANCHORS) are in the frame now, orbit and all: [across, down] as
+    // shares of the canvas, by name. Null before the canvas has its size.
+    anchors() {
+      if (!sized || !canvas.width || !canvas.height) return null;
+      frameValues();
+      return Object.fromEntries(Object.entries(ANCHORS).map(([name,point]) => [name,project(point,values)]));
+    },
     // Draws a frame now and copies it into a 2D context, for what is laid over the scene (the drops on the glass
     // refract it). The drawing buffer is only good until the frame is shown, so it is drawn and copied at once.
     capture(context, width, height) {

@@ -3271,19 +3271,29 @@ const optics = `#version 300 es
 ${common}
 in vec2 film;
 uniform float snowfall; // 0 while the card's own snow (crystals and all) falls over the scene
+// The wind (scene.js, windDrive): the rain's lean or the snow's drift (across for each unit down, + to the right),
+// how far it has carried the snow across and brought it down (seconds of still air's fall) and its strength (0 to 1);
+// and how fast it carries the snow across for each unit it falls.
+uniform vec4 wind;
+uniform float drift;
 float ghost(vec2 q,float r) {
   float d = length(q)/r;
   return (1.-smoothstep(.69,1.,d))*(.33+.72*smoothstep(.41,.89,d));
 }
 float layer(vec2 p, float speed, float scale) {
   vec2 cells = p*scale;
-  cells.y -= clock*speed;
+  if (snow>0.) cells -= wind.yz*speed;
+  else cells.y -= clock*speed;
   vec2 cell = floor(cells);
   float seed = noiseAt(cell);
   vec2 q = fract(cells)-(.22+.56*fract(vec2(143.2,635.7)*seed));
   if (snow>0.) {
     q.x += sin(seed*100.+clock*1.23)*.091;
-    return exp(-dot(q,q)*363.)*smoothstep(.3,.95,seed);
+    // carried fast, a flake blurs a little along its path; a wind drives more of them past
+    vec2 path = normalize(vec2(drift,1.));
+    float along = dot(q,path), blur = 1.+.3*wind.w*abs(path.x);
+    q = (q-along*path)*blur+along*path/blur;
+    return exp(-dot(q,q)*363.)*smoothstep(.3-.14*wind.w,.95,seed);
   }
   return exp(-sq(q.x*46.)-sq(q.y*5.)) * smoothstep(.84-wet*.55,1.,seed);
 }
@@ -3301,7 +3311,7 @@ void main() {
     return;
   }
   vec2 p = film;
-  p.x += (snow>.5 ? -.21 : .165)*p.y;
+  p.x -= wind.x*p.y;
   float a = snow>.5 ? layer(p,1.36,24.)+.55*layer(p,1.16,38.) :
     layer(p,32.,15.)+.59*layer(p,38.,24.);
   pixel = vec4(.86,.915,1.,a*(snow>.5?.91*snowfall:.21+.21*wet));
@@ -3448,7 +3458,8 @@ vec3 conduit(vec3 col, vec3 n, vec3 view, float beam) {
   vec3 colour = mat==M_solar ? gold : mat==M_grid ? white : mat==M_pack1 ? mint :
     mat==M_pack2 ? blue : normalize(gold*power.x + mint*max(storage.x,0.) +
     blue*max(storage.y,0.) + white*max(power.z,.001));
-  float phase = fract((uv.x*sign(watts)-clock*1.01)/3.1+.832);
+  // a pulse every 3.1 m, running 1.52 m/s along the line
+  float phase = fract((uv.x*sign(watts)-clock*1.515)/3.1+.832);
   float pulse = step(50.,abs(watts)) * smoothstep(.59,.964,phase)*(1.-smoothstep(.964,.99,phase));
   return col*(.74+.38*dot(n,view))+beam*specular(n,view,source,.38)+colour*pulse*.68;
 }
@@ -3680,6 +3691,62 @@ function orient(values, bearing, elevation) {
   values.eye = [-sa*cb,sb,ca*cb];
 }
 
+// Whether the scene moves (unless the system asks for reduced motion), and at most how many frames a second. A clear
+// night keeps going for the stars' twinkle. At every detail the pulses, the rain and the snow move; on Low at a lower
+// rate, and there the clouds and the stars hold still on their own, as the picture's do.
+function pace(values, detail) {
+  const flowing = values.power.some(w => Math.abs(w)>=50) || values.storage.some(w => Math.abs(w)>=50);
+  const starry = !!values.horizon && values.day<.52 && values.twinkle>0;
+  const falling = values.wet>0 || values.snow*values.snowfall>0;
+  const low = detail==="low";
+  return {
+    moving: flowing || falling || !low && (values.cover>0 || starry),
+    fps: low ? 15 : flowing || values.wet || values.snow ? 24 : starry ? 15 : 8,
+  };
+}
+
+// A point of the model (metres) in the picture, by the camera in values (orient, frameValues): [across, down] as
+// shares of the frame's width and height, as the house's vertex shader places it.
+function project(point, { right, up, target, width, size: [w,h] }) {
+  const p = point.map((v,i) => v-target[i]);
+  const along = axis => p[0]*axis[0]+p[1]*axis[1]+p[2]*axis[2];
+  return [.5+along(right)/width, .5-along(up)/width*w/h];
+}
+
+// Where the card's leader lines meet the model (metres, see model.js), by label. At rest each meets the picture's
+// own leader where it ends (in 1170 x 1408 picture units): the front array under SOLAR (540, 585), the top rail of
+// the window into the home (844.5, 664), the foot of each battery pack (388, 1033 and 495, 1003), the grid's pipe
+// along the ground (895, 1069) and the garage door (102, 796). "Slid": where a label that slides aside (see the
+// svg: solar's with no car, the grid's with no battery 1) meets the same part.
+const ANCHORS = {
+  solar: [3.922,3.159,-.919], solarSlid: [2.966,3.305,-1.165],
+  home: [6.75,2.05,-.05],
+  battery1: [.88,.022,.277], battery2: [2.18,.022,.277],
+  grid: [3.08,.063,4.236], gridSlid: [3.08,.063,2.596],
+  ev: [.17,1.721,-2.487],
+};
+
+// The wind for the rain and the snow, from the weather's ({ speed (m/s), from (degrees), gust }), read as the card's
+// own weather reads it: push −1 to 1, a gale to the left or the right (windPush); storm 0 to 1, past a gale
+// (windStorm).
+function windAim(wind) {
+  return { push: windPush(wind), storm: windStorm(wind) };
+}
+// In still air the rain leans to the left, about 9°; a wind leans it its own way, as much more as it leans the
+// picture's rain (RAIN_WIND, skies.js): about 21° in a gale, still mostly down. Snow drifts a little in still air,
+// and a wind carries it across as it carries the picture's flakes (winter.js): a gale about 2.6 times as fast as it
+// falls, a blizzard (storm 1) about six times, nearly level, and brings it down faster too.
+const RAIN_SLANT = .165, SNOW_DRIFT = .21;
+// What the shader is told for a wind ({ push, storm, dir }: dir −1 to 1, the way it blows, eased): the lean of the
+// rain or the drift of the snow (across for each unit down, + to the right), how fast the wind carries the snow across
+// and how fast it falls (for each unit of still air's fall), and the wind's strength (0 to 1).
+function windDrive({ push, storm, dir }, snow) {
+  const gale = Math.abs(push);
+  if (!snow) return { lean: dir*(RAIN_SLANT+RAIN_WIND*gale), carry: 0, fall: 1, gale };
+  const fall = 1+BLIZZARD_FALL*storm;
+  return { lean: dir*SNOW_DRIFT, carry: dir*gale*(SNOW_CARRY+BLIZZARD_CARRY*storm)*fall, fall, gale };
+}
+
 function program(gl, vs, fs) {
   const id = gl.createProgram();
   for (const [kind,code] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]) {
@@ -3870,7 +3937,30 @@ function createEnergyScene(canvas, options={}) {
   const state = { ...defaults, ...options };
   let values = uniforms(state), frame, last = 0, time = 0, visible = false;
   const still = matchMedia("(prefers-reduced-motion: reduce)");
-  let yaw = 0, pitch = 0, aimX = 0, aimY = 0, lastMotion = 0;
+  let yaw = 0, pitch = 0, aimX = 0, aimY = 0, lastMotion = 0, viewed = "", sized = false;
+  // The wind now, eased to the reading's over a few seconds (at once while held still), the way it last blew, and
+  // how far it has carried the snow across and brought it down (seconds of still air's fall).
+  let blow = null, way = 0, carried = 0, fallen = 0, drive = null;
+  function windNow(dt, live) {
+    const aim = windAim(state.wind);
+    if (aim.push) way = Math.sign(aim.push);
+    const dir = way || (values.snow ? 1 : -1);
+    const k = blow && live ? 1-Math.exp(-dt/WIND_EASE) : 1;
+    blow ??= { ...aim, dir };
+    blow.push += (aim.push-blow.push)*k;
+    blow.storm += (aim.storm-blow.storm)*k;
+    blow.dir += (dir-blow.dir)*k;
+    drive = windDrive(blow, !!values.snow);
+    carried += drive.carry*dt;
+    fallen += drive.fall*dt;
+  }
+  // The camera moved or the frame changed size: the card lays its leader lines again (see anchors).
+  function view() {
+    const key = `${yaw} ${pitch} ${canvas.width} ${canvas.height}`;
+    if (key === viewed) return;
+    viewed = key;
+    options.onView?.();
+  }
   sceneAssets().then((a) => {
     if (gone) return;
     loaded = a;
@@ -3906,6 +3996,9 @@ function createEnergyScene(canvas, options={}) {
     [values.moon[0],values.moon[1]] = skyPoint(values.arc,lunar.az,lunar.s);
     values.width = state.width ?? Math.max(10.05,aspect*(11.83-.56*wide));
     values.target = state.target ?? [3.55,2.36,-5.33*wide];
+    if (!drive) windNow(0,false);
+    values.wind = [drive.lean,carried,fallen,drive.gale];
+    values.drift = drive.carry/drive.fall;
   }
   function render(now) {
     frame = 0;
@@ -3926,14 +4019,14 @@ function createEnergyScene(canvas, options={}) {
       }
     }
     lastMotion = yaw===aimX && pitch===aimY ? 0 : now;
-    const flowing = values.power.some(w => Math.abs(w)>=50) || values.storage.some(w => Math.abs(w)>=50);
-    // A clear night keeps going for the stars' twinkle.
-    const starry = !!values.horizon && values.day<.52 && values.twinkle>0;
-    const moving = !still.matches && state.animate!==false && (flowing || values.cover>0 || starry);
+    view();
+    const { moving: busy, fps } = pace(values,state.detail);
+    const moving = !still.matches && busy;
     if (moving || lastMotion) frame = requestAnimationFrame(render);
-    const fps = flowing || values.wet || values.snow ? 24 : starry ? 15 : 8;
     if (!orbiting && last && now-last<1000/fps-1) return;
-    if (moving && last) time += Math.min(.2,(now-last)/1000);
+    const dt = moving && last ? Math.min(.2,(now-last)/1000) : 0;
+    time += dt;
+    windNow(dt,moving);
     last = now;
     frameValues();
     draw(values);
@@ -3949,7 +4042,9 @@ function createEnergyScene(canvas, options={}) {
     const scale = Math.min(devicePixelRatio,2.5,Math.sqrt(2200000/(width*height)));
     canvas.width = Math.round(width*scale);
     canvas.height = Math.round(height*scale);
+    sized = true;
     refresh();
+    view();
   }
   const observer = new ResizeObserver(resize);
   const visibility = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; refresh(); });
@@ -3970,6 +4065,13 @@ function createEnergyScene(canvas, options={}) {
   return {
     get ready() { return !!draw; },
     update(patch) { Object.assign(state,patch); values = uniforms(state); refresh(); },
+    // Where the leader lines' parts of the model (ANCHORS) are in the frame now, orbit and all: [across, down] as
+    // shares of the canvas, by name. Null before the canvas has its size.
+    anchors() {
+      if (!sized || !canvas.width || !canvas.height) return null;
+      frameValues();
+      return Object.fromEntries(Object.entries(ANCHORS).map(([name,point]) => [name,project(point,values)]));
+    },
     // Draws a frame now and copies it into a 2D context, for what is laid over the scene (the drops on the glass
     // refract it). The drawing buffer is only good until the frame is shown, so it is drawn and copied at once.
     capture(context, width, height) {
@@ -4477,6 +4579,26 @@ class HeatShimmer {
 // The labels' svg as a plain layer over the picture: SVG's own defaults, whatever the page's rules for svg say.
 const LABEL_LAYER = "position:absolute;left:0;top:0;width:100%;height:100%;display:block;overflow:visible;pointer-events:none;"
   + "fill:#000;stroke:none;stroke-width:1;stroke-linecap:butt;stroke-linejoin:miter;letter-spacing:normal";
+
+// The leaders over the 3D scene: each from its label's end of the picture's own leader (picture units) to its part
+// of the model (one of the scene's ANCHORS). A label the svg slides aside (by `by` units, when `slid` says so) takes
+// its leader along: the leader's other end is then written as far the other way, so it meets its part there (the
+// `aside` anchor).
+const LEADS_3D = {
+  "ef-solar-lead": { from: [540, 244], to: "solar", aside: "solarSlid", by: -99, slid: (c) => !c.contains("ef-ev-on") },
+  "ef-home-lead": { from: [844.5, 369], to: "home" },
+  "ef-b1-lead": { from: [388, 1132], to: "battery1" },
+  "ef-b2-lead": { from: [495, 1132], to: "battery2" },
+  "ef-grid-lead": { from: [895, 1132], to: "grid", aside: "gridSlid", by: -135, slid: (c) => c.contains("ef-no-b1") },
+  "ef-ev-lead": { from: [102, 369], to: "ev" },
+};
+
+// A leader's path over the 3D scene: anchors are the scene's (shares of the frame), classes the picture's root's.
+function leadPath(lead, anchors, classes) {
+  const aside = !!lead.slid?.(classes), [u, v] = anchors[aside ? lead.aside : lead.to];
+  const x = 1170 * u - (aside ? lead.by : 0), y = 1408 * v;
+  return `M${lead.from[0]} ${lead.from[1]}L${Math.round(x * 10) / 10} ${Math.round(y * 10) / 10}`;
+}
 
 function positioned(el) {
   if (!/^(relative|absolute|fixed|sticky)$/.test(getComputedStyle(el).position)) el.style.position = "relative";
@@ -5343,6 +5465,7 @@ class EnergyFlowView {
     // the picture's own custom properties, then what makes it a plain layer (a page's own svg rules kept off it)
     const style = `${this.svg.getAttribute("style") || ""};${LABEL_LAYER}`;
     if (top.getAttribute("style") !== style) top.setAttribute("style", style);
+    this.placeLeads();  // a label slid aside (or back) takes its leader to another place on its part
   }
 
   fitLabels() { if (this.labelBox?.offsetParent) this.fit(this.labelBox); }
@@ -5584,7 +5707,8 @@ class EnergyFlowView {
       canvas.setAttribute("aria-hidden", "true");
       canvas.style.cssText = "position:absolute;pointer-events:none";
       try {
-        this.scene = createEnergyScene(canvas, { light: !!this.cfg.light, pointer: this.svg.parentNode, ...this.sceneState });
+        this.scene = createEnergyScene(canvas, { light: !!this.cfg.light, pointer: this.svg.parentNode,
+          onView: () => this.placeLeads(), ...this.sceneState });
       } catch {
         this.sceneFailed = true;
         return;
@@ -5594,12 +5718,13 @@ class EnergyFlowView {
       this.sceneResizer = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.fit(canvas)) : null;
       this.sceneResizer?.observe(this.svg);
       this.fit(canvas);
+      this.liftLeads(true);
       this.sceneSwap();
     } else if (!want && this.scene) {
       this.sceneGone();
       this.sceneSwap();
     }
-    this.scene?.update({ light: !!this.cfg.light, animate: this.level !== "low" });
+    this.scene?.update({ light: !!this.cfg.light, detail: this.level });
   }
 
   // The picture's own layers make way for the scene, or come back after it.
@@ -5617,6 +5742,43 @@ class EnergyFlowView {
     this.sceneResizer?.disconnect();
     this.sceneCanvas.remove();
     this.scene = this.sceneCanvas = this.sceneResizer = null;
+    this.liftLeads(false);
+  }
+
+  // The leaders from the labels to their parts. The svg is unseen under the 3D scene, so they go up into the labels'
+  // layer and each runs from its label to its part of the model where the scene's camera shows it now (LEADS_3D),
+  // following the pointer's orbit and the frame's size. They keep their ids, so the picture's rules (copied with the
+  // root's classes) still colour them for the theme, hide them with their parts and slide them with their labels.
+  // Back in the picture they are its own again.
+  liftLeads(up) {
+    if (!this.labelSvg) return;
+    if (!this.leads) {
+      const leads = [...this.svg.querySelectorAll(".ef-lead")];
+      if (!leads.length) return;
+      this.leads = leads.map((el) => ({ el, d: el.getAttribute("d") }));
+      this.leadsHome = { parent: leads[0].parentNode, before: leads[leads.length - 1].nextSibling };
+    }
+    if (!!this.leadsUp === up) return;
+    this.leadsUp = up;
+    if (up) this.labelSvg.prepend(...this.leads.map((lead) => lead.el));
+    for (const { el, d } of this.leads) {
+      // over the scene the grid's leader runs all the way up to its pipe (the picture shows only a stub of it)
+      el.style.strokeDasharray = up ? "none" : "";
+      if (up) continue;
+      if (!el.getAttribute("style")) el.removeAttribute("style");
+      this.leadsHome.parent.insertBefore(el, this.leadsHome.before);
+      el.setAttribute("d", d);
+    }
+    this.placeLeads();
+  }
+
+  placeLeads() {
+    const anchors = this.leadsUp && this.scene?.anchors();
+    if (!anchors) return;
+    for (const { el } of this.leads) {
+      const lead = LEADS_3D[el.id];
+      if (lead) this.attr(el, "d", leadPath(lead, anchors, this.svg.classList));
+    }
   }
 
   // The readings, the weather and the sky, for the scene (kept for one made later). Watts; positive battery power
@@ -6124,7 +6286,7 @@ class EnergyFlowView {
     this.attr(this.svg, "data-weather", PICTURE_WEATHER[weather]);
     this.sceneUpdate({
       weather, sky: state.sky || undefined, solar, home: missing(home) ? 0 : home, grid: offgrid ? 0 : grid,
-      battery1: { soc: b1.soc ?? 0, power: b1w }, battery2: { soc: b2.soc ?? 0, power: b2w },
+      battery1: { soc: b1.soc ?? 0, power: b1w }, battery2: { soc: b2.soc ?? 0, power: b2w }, wind: state.wind || null,
     });
     // { speed (m/s), from (degrees), gust (m/s, if given) }: leans the rain, blows the drops on the glass, drives the
     // snow and the clouds; past a gale, snow is a blizzard that hides the sun and the moon

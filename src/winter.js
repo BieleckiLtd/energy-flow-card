@@ -30,9 +30,9 @@ export const SNOW_SPAN = [1170 + 2 * SNOW_MARGIN, 1408 + 2 * SNOW_MARGIN];
 const GUSTS = [[56, 25, 0], [22, 97, 1.3]];  // [units, cycles, phase]
 const GALE_GUSTS = [[60, 311, .4], [26, 853, 2.1]];  // added in a wind, scaled by its strength
 // snow is light: in a gale (push 1) it is carried across nearly three times as fast as it falls
-const SNOW_CARRY = 2.6;
+export const SNOW_CARRY = 2.6;
 // and in a blizzard (storm 1) about six times: driven nearly level, and down faster too
-const BLIZZARD_CARRY = 3.4, BLIZZARD_FALL = .35;
+export const BLIZZARD_CARRY = 3.4, BLIZZARD_FALL = .35;
 // The wind is not baked into the flakes: the shader is told how far the snow has been carried and has fallen (clocks
 // that run at the wind's pace), how thick it is and how hard it blows, and those ease to a new wind (see WIND_EASE),
 // so a change of wind picks the same flakes up and carries them on.
