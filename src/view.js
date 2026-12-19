@@ -1705,7 +1705,7 @@ export class EnergyFlowView {
       this.fit(canvas);
       this.liftLeads(true);
       this.sceneSwap();
-      if (this.held) this.scene.hold(...this.held);
+      if (this.turned) this.scene.hold(...this.turned);
     } else if (!want && this.scene) {
       this.sceneGone();
       this.sceneSwap();
@@ -1716,8 +1716,8 @@ export class EnergyFlowView {
   // The lab's turn and tilt of the 3D scene (degrees past the resting view), held beyond the pointer's parallax; null
   // gives the camera back to the pointer.
   orbit(turn, tilt = 0) {
-    this.held = turn == null ? null : [turn, tilt];
-    this.scene?.hold(...(this.held || [null]));
+    this.turned = turn == null ? null : [turn, tilt];
+    this.scene?.hold(...(this.turned || [null]));
   }
 
   // The picture's own layers make way for the scene, or come back after it.
