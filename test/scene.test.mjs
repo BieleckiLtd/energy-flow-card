@@ -4,12 +4,29 @@ import { readFileSync } from "node:fs";
 import { ANCHORS, orient, pace, project, RAIN_SLANT, SNOW_DRIFT, windAim, windDrive } from "../src/scene/scene.js";
 import { windPush, windStorm } from "../src/gpu-layer.js";
 import { shadowVertex } from "../src/scene/shaders.js";
-import { finishes } from "../src/scene/model.js";
+import { finishes, garageBay, panelHeight, shutterPose } from "../src/scene/model.js";
 import { LEADS_3D, leadPath, leadPlace } from "../src/view.js";
 
 const svg = readFileSync(new URL("../src/energy-flow.svg", import.meta.url), "utf8");
 const degrees = (lean) => Math.atan(Math.abs(lean)) * 180 / Math.PI;
 const kmh = (n, from = 270) => ({ speed: n / 3.6, from });
+
+test("the four garage panels stay joined and rigid through the turn onto the ceiling", () => {
+  for (let step=0; step<=100; step++) {
+    const pose = shutterPose(step/100);
+    assert.equal(pose.length,16);
+    for (let i=0; i<16; i+=4) {
+      const [x,y,dx,dy] = pose.slice(i);
+      assert.ok(Math.abs(Math.hypot(dx,dy)-1)<.00002);
+      if (i<12) {
+        assert.ok(Math.abs(x+panelHeight*dx-pose[i+4])<1e-8);
+        assert.ok(Math.abs(y+panelHeight*dy-pose[i+5])<1e-8);
+      }
+      if (!step) assert.ok(dx===0 && Math.abs(y-i/4*panelHeight)<1e-8);
+      if (step===100) assert.ok(dy===0 && y>garageBay.height);
+    }
+  }
+});
 
 // What the scene's uniforms say about a moment, as uniforms() in scene.js gives them: an overcast day, nothing flowing.
 const moment = (patch) => ({ power: [0, 0, 0], storage: [0, 0], wet: 0, snow: 0, snowfall: 1, cover: 1, day: 1, twinkle: 0, ...patch });
@@ -21,6 +38,8 @@ test("on Low the scene's rain, snow and pulses still move, at a lower rate; clou
     ["snow", moment({ snow: 1, cover: .97 })],
     ["pulses", moment({ power: [1200, 400, 0] })],
     ["a battery's pulses", moment({ storage: [-600, 0] })],
+    ["charging the car", moment({ ev: 3700 })],
+    ["the car powering the home", moment({ ev: -900 })],
   ]) {
     const low = pace(values, "low"), high = pace(values, "high");
     assert.ok(low.moving, `${what} moves on Low`);

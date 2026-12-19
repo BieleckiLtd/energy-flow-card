@@ -1,4 +1,4 @@
-import { houseMesh, finishes } from "./model.js";
+import { houseMesh, finishes, garageBay, shutterPose } from "./model.js";
 import { ARC, GHOSTS, screenVertex, environment, optics, shadowVertex, depthOnly } from "./shaders.js";
 import { vertex, surface } from "./surfaces.js";
 import { catalogue, starView, starVertex, starFragment } from "./stars.js";
@@ -85,6 +85,8 @@ function uniforms(state) {
     light: +light, colours: Object.values(finishes).flatMap(pair => [16,8,0].map(shift => ((pair[+light]>>shift)&255)/255)),
     charge: [level(battery1),level(battery2)], storage: [battery1?.power ?? 0,battery2?.power ?? 0],
     power: [state.solar ?? 0,state.home ?? 0,state.grid ?? 0],
+    ev: state.garage ? state.ev : 0,
+    evColor: state.ev == null || !state.evColor ? [.4,.98,.74] : state.evColor,
   };
 }
 
@@ -102,7 +104,7 @@ export function orient(values, bearing, elevation) {
 // night keeps going for the stars' twinkle. At every detail the pulses, the rain and the snow move; on Low at a lower
 // rate, and there the clouds and the stars hold still on their own, as the picture's do.
 export function pace(values, detail) {
-  const flowing = values.power.some(w => Math.abs(w)>=50) || values.storage.some(w => Math.abs(w)>=50);
+  const flowing = Math.abs(values.ev)>=50 || values.power.some(w => Math.abs(w)>=50) || values.storage.some(w => Math.abs(w)>=50);
   const starry = !!values.horizon && values.day<.52 && values.twinkle>0;
   const falling = values.wet>0 || values.snow*values.snowfall>0;
   const low = detail==="low", fps = (DETAILS[detail] ?? DETAILS.high).fps;  // [flowing or falling, starry, otherwise]
@@ -296,11 +298,11 @@ function renderer(gl, { lunar, stars }) {
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,sunDepth,0);
   gl.drawBuffers([gl.NONE]);
   gl.readBuffer(gl.NONE);
-  let lastSun;
+  let lastSun, lastShadowDoor;
   function updateShadow(values) {
-    // Static geometry. Cloud drift, pulses and charge changes reuse this map.
-    if (!values.sun || lastSun?.every((v,i) => v===values.source[i])) return;
+    if (!values.sun || lastShadowDoor===values.rollers && lastSun?.every((v,i) => v===values.source[i])) return;
     lastSun = values.source;
+    lastShadowDoor = values.rollers;
     gl.bindFramebuffer(gl.FRAMEBUFFER,sunBuffer);
     gl.viewport(0,0,1024,1024);
     gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -359,6 +361,7 @@ function renderer(gl, { lunar, stars }) {
   }
   return (values, detail) => {
     const [w,h] = values.size;
+    const end = values.opening ? all : mesh.interior;
     const { house, sky, overlay } = programs(detail);
     updateShadow(values);
     if (detail.mirror) {
@@ -378,7 +381,7 @@ function renderer(gl, { lunar, stars }) {
       gl.viewport(0,0,rw,rh);
       gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.BLEND);
-      drawHouse(house,values,-1,[0,all]);
+      drawHouse(house,values,-1,[0,end]);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolved);
       gl.blitFramebuffer(0,0,rw,rh,0,0,rw,rh,gl.COLOR_BUFFER_BIT,gl.NEAREST);
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);
@@ -392,7 +395,7 @@ function renderer(gl, { lunar, stars }) {
     // the house.
     depthFirst(values,1);
     gl.disable(gl.BLEND);
-    drawHouse(house,values,1,[0,from],[to,all]);
+    drawHouse(house,values,1,[0,from],[to,end]);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(false);
@@ -438,6 +441,21 @@ export function createEnergyScene(canvas, options={}) {
   const state = { ...defaults, ...options };
   let values = uniforms(state), frame, last = 0, time = 0, visible = false;
   const still = matchMedia("(prefers-reduced-motion: reduce)");
+  // Keep the travel clock separate from the weather and readings. A second
+  // tap reverses from the last position, even in an otherwise idle scene.
+  let travel, doorTime = 0, rollers = shutterPose(0), openedAt = null;
+  const previewCable = now => values.ev == null && openedAt!=null && now-openedAt<5000 && !still.matches;
+  function moveDoor(now) {
+    const goal = state.garage ? 1 : 0;
+    const delta = Math.max(0,now-doorTime)/1600;
+    const next = still.matches || travel==null ? goal :
+      goal ? Math.min(1,travel+delta) : Math.max(0,travel-delta);
+    if (next!==travel) rollers = shutterPose(smooth(0,1,next));
+    travel = next;
+    if (travel<1) openedAt = null;
+    else openedAt ??= now;
+    doorTime = now;
+  }
   let yaw = 0, pitch = 0, aimX = 0, aimY = 0, lastMotion = 0, viewed = "", sized = false;
   // The wind now, eased to the reading's over a few seconds (at once while held still), the way it last blew, and
   // how far it has carried the snow across and brought it down (seconds of still air's fall).
@@ -484,6 +502,13 @@ export function createEnergyScene(canvas, options={}) {
   }
   // The camera and the picture's size into the uniforms, ready to draw.
   function frameValues() {
+    values.rollers = rollers;
+    values.opening = travel;
+    // With no EV meter, trace the connection twice when the door opens.
+    // An idle or unavailable configured meter always leaves the cable still.
+    const tracing = previewCable(doorTime);
+    const direction = tracing ? 1 : Math.sign(values.ev ?? 0);
+    values.evMotion = [direction,still.matches ? -1 : tracing ? (doorTime-openedAt)/1000 : time];
     orient(values,45+yaw,state.elevation+pitch);
     values.clock = time;
     values.size = [canvas.width,canvas.height];
@@ -522,10 +547,14 @@ export function createEnergyScene(canvas, options={}) {
     lastMotion = yaw===aimX && pitch===aimY ? 0 : now;
     view();
     const { moving: busy, fps } = pace(values,state.detail);
-    const moving = !still.matches && busy;
-    if (moving || lastMotion) frame = requestAnimationFrame(render);
+    const tracing = previewCable(now);
+    const moving = !still.matches && (busy || tracing);
+    const lifting = travel!==(state.garage ? 1 : 0);
     const detail = detailOf(state);
-    if (last && now-last<1000/(orbiting ? detail.orbit : fps)-1) return;
+    if (moving || lastMotion || lifting) frame = requestAnimationFrame(render);
+    const rate = orbiting || lifting ? detail.orbit : tracing ? detail.fps[0] : fps;
+    if (frame && last && now-last<1000/rate-1) return;
+    moveDoor(now);
     const dt = moving && last ? Math.min(.2,(now-last)/1000) : 0;
     time += dt;
     windNow(dt,moving);
@@ -569,6 +598,7 @@ export function createEnergyScene(canvas, options={}) {
     get ready() { return !!draw; },
     update(patch) {
       const detail = detailOf(state);
+      if ("garage" in patch && !!patch.garage!==!!state.garage) doorTime = performance.now();
       Object.assign(state,patch);
       values = uniforms(state);
       if (detailOf(state)!==detail) resize();  // drawn at the new level's resolution
@@ -580,6 +610,12 @@ export function createEnergyScene(canvas, options={}) {
       if (!sized || !canvas.width || !canvas.height) return null;
       frameValues();
       return Object.fromEntries(Object.entries(ANCHORS).map(([name,point]) => [name,project(point,values)]));
+    },
+    // Project the whole opening, including when the panels are overhead.
+    doorway() {
+      const { centre, width, height } = garageBay;
+      return [[-1,height],[1,height],[1,0],[-1,0]].map(([side,y]) =>
+        project([0,y,centre+side*width/2],values));
     },
     // Draws a frame now and copies it into a 2D context, for what is laid over the scene (the drops on the glass
     // refract it). The drawing buffer is only good until the frame is shown, so it is drawn and copied at once.

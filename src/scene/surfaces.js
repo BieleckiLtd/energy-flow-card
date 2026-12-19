@@ -1,5 +1,5 @@
 import { finishes } from "./model.js";
-import { common, atmosphere } from "./shaders.js";
+import { common, atmosphere, moveShutter } from "./shaders.js";
 
 const names = Object.keys(finishes);
 
@@ -15,13 +15,15 @@ uniform vec3 colours[${names.length}];
 out vec3 world, N, base;
 out vec2 uv;
 flat out int mat;
+${moveShutter}
 void main() {
   mat = int(id);
   world = position;
   N = normal;
+  articulate(world,N);
   uv = tex;
   base = colours[mat];
-  vec3 p = position*vec3(1.,pass,1.)-target;
+  vec3 p = world*vec3(1.,pass,1.)-target;
   gl_Position = vec4(dot(p,right)*2./width, dot(p,up)*2./width*size.x/size.y,
                      -dot(p,eye)/22.,1.);
 }`;
@@ -31,6 +33,7 @@ ${common}
 ${atmosphere}
 ${names.map((name,i) => `const int M_${name} = ${i};`).join("\n")}
 in vec3 world, N, base;
+uniform vec3 colours[${names.length}];
 in vec2 uv;
 flat in int mat;
 uniform vec3 lunar;
@@ -38,6 +41,8 @@ uniform float pass;
 uniform vec2 charge;
 uniform vec3 power; // solar, home, grid
 uniform vec2 storage;
+uniform vec2 evMotion; // direction and elapsed seconds, negative time holds a steady light
+uniform vec3 evColor;
 
 float shadow(vec2 p,vec2 halfSize,float spread) {
   vec2 dist = max(abs(p)-halfSize,0.);
@@ -153,6 +158,54 @@ vec4 conduit(vec3 col, vec3 n, vec3 view, float beam) {
   return vec4(mix(tube,glow,pulse),mix(mix(.78,.4,facing),1.,sqrt(pulse)));
 }
 
+// The ceiling and the bright garage opening reflected in the clear coat.
+// UVs on the car are lateral distance from its centreline and height in metres.
+vec3 fastback(vec3 n, vec3 view) {
+  vec3 r = reflect(-view,n);
+  float z = abs(uv.x), y = uv.y, x = world.x;
+  float rim = pow(1.-clamp(dot(n,view),0.,1.),3.);
+  float strip = exp(-sq((r.y+.19-.22*r.z)*9.))+.72*exp(-sq((r.y-.66)*6.));
+  float sheen = .5+.5*smoothstep(-.48,.53,r.y);
+  vec3 paint = colours[M_pearl]*(.61+.27*n.y+.10*sheen-.066*n.z)
+      +vec3(.125,.13,.15)*strip+.14*rim;
+  if (mat==M_canopy) {
+    // Rounded bottom corners, dark ceramic surround and a panoramic roof.
+    float edge = max(z+.37*(y-1.)+.142*exp(-sq((y-.94)*23.))-.69,max(.953-y,x-1.49+.25*z*z));
+    float aa = max(.002,.5*fwidth(edge));
+    float glass = 1.-smoothstep(-aa,aa,edge);
+    float inside = 1.-smoothstep(-.045,-.022,edge);
+    float reflection = glow(vec2((r.x-.41)*3.1,(r.z+.49)*3.8));
+    vec3 smoked = base*(.46+.54*inside)+vec3(.088,.098,.13)*(.29*strip+reflection+.6*rim);
+    // The backs of two headrests in silhouette behind the heated glass.
+    float seat = 1.-smoothstep(.025,.061,length(max(vec2(abs(z-.365)-.101,y-1.126),0.)));
+    float heater = lines(vec2(25.*(y-.98),.5),vec2(.048,0.));
+    float sheenLine = exp(-sq((r.y+.32*r.z-.73)*12.));
+    smoked += inside*(smoothstep(1.,1.29,y)*(.077-.064*seat)+.018*heater)+.032*sheenLine;
+    return mix(paint,smoked,glass);
+  }
+  if (mat==M_valance) {
+    float reflector = abs(y-.305+.083*pow(z,4.));
+    float insert = (1.-smoothstep(.011,.021,reflector))*(1.-smoothstep(.108,.13,abs(z-.655)));
+    return base*(.66+.28*n.y+.31*strip)+vec3(.71,.108,.065)*insert;
+  }
+  if (mat==M_tail) {
+    // A slim continuous LED with brighter outer blades and tapered ends.
+    float end = smoothstep(.53,.78,x);
+    float d = abs(y-.817-.033*pow(z,4.)-.018*end);
+    float aa = max(.002,.5*fwidth(d));
+    float blade = .009+.007*smoothstep(.45,.8,z);
+    float core = 1.-smoothstep(blade-aa,blade+aa,d);
+    vec3 lightBar = base+.08*strip+vec3(.72,.092,.07)*(core+.13*exp(-sq(d/.033)));
+    return mix(lightBar,paint,smoothstep(.038-.05*end,.044-.05*end,d));
+  }
+  // Inset hatch follows the shoulders and rounds into the bumper.
+  vec2 q = vec2(z-.598-.22*(y-.57),.602-y);
+  float seam = length(max(q,0.))+min(max(q.x,q.y),0.)-.072;
+  float aa = max(.003,fwidth(seam));
+  float joint = exp(-sq(seam/aa))*min(.38,.0034/aa)*(1.-smoothstep(.72,.9,x));
+  return paint*(1.-joint);
+}
+
 void main() {
   vec3 n = normalize(N);
   vec3 view = eye*vec3(1.,pass,1.);
@@ -180,9 +233,39 @@ void main() {
   } else if (mat==M_porch) {
     col = base*(1.-.51*day);
   } else if (mat==M_shutter) {
-    col *= .91-.58*exp(-abs(world.y-2.16)*9.)-.42*exp(-abs(abs(world.z+3.02)-2.347)*21.);
-    col *= .76+.24*smoothstep(.03,.32,world.y);
-    col *= 1.-.46*lines(vec2((world.y-.0415)/.101,.5),vec2(.068,0.));
+    col *= .84-.46*exp(-abs(world.y-2.16)*8.)-.32*exp(-abs(abs(world.z+3.02)-2.347)*18.);
+    col *= .77+.23*smoothstep(.03,.45,world.y);
+    col *= 1.-.5*lines(vec2(uv.y,.5),vec2(.011,0.));
+    if (uv.x<.5 && uv.y<.068) col *= .25;
+  } else if (mat>=M_lining && mat<=M_indicator) {
+    // Soft ceiling light, with contact shade at the skirting and under the car.
+    float pool = glow((world.xy-vec2(1.53,1.04))*vec2(.85,1.14));
+    if (mat==M_lining) {
+      col = base*(.45+.42*pool)*(.58+.42*smoothstep(.0,.46,world.y));
+      col *= 1.-.61*shadow(world.xy-vec2(1.365,.95),vec2(.16,.204),.086);
+    } else if (mat==M_slab) {
+      col = base*(.68+.32*pool)*(1.-.86*shadow(world.xz-vec2(2.72,-2.59),vec2(2.12,.89),.3));
+      col *= .63+.37*smoothstep(-4.64,-4.34,world.z);
+    } else if (mat>=M_pearl && mat<=M_valance) {
+      col = fastback(n,view);
+    } else if (mat==M_alloy) {
+      col = base*(.43+.20*world.y);
+    } else if (mat==M_rubber) {
+      col = base*(1.+.57*n.y-.39*n.x);
+    } else if (mat==M_charger) {
+      col = base*(.61+.26*n.z+.25*n.y-.065*n.x+.15*(world.y-.95));
+    } else {
+      // The feed, LED and cable use the same distance coordinate so the
+      // head of a pulse stays continuous in both charging directions.
+      bool led = mat==M_indicator;
+      float along = led ? .942-world.y : mat==M_evFeed ? 1.09-world.y : uv.x;
+      float behind = mod(evMotion.y*1.14,2.85)-(evMotion.x>0. ? .65+along : 2.04-along);
+      float pulse = smoothstep(-.045,.0,behind)*(1.-smoothstep(.04,.59,behind));
+      float lit = abs(evMotion.x)*(evMotion.y<0. ? .58 : pulse);
+      col = led ? base : base*(.67+.47*abs(dot(n,view)));
+      if (mat==M_evCable) col += .115*pow(max(0.,dot(n,normalize(view+vec3(-.45,.6,-.24)))),12.);
+      col = mix(col,evColor*1.24+.12*lit,lit);
+    }
   } else if (mat==M_window) {
     // Untextured opal glass. Diffuse transmission and the grazing reflection
     // of the sky are evaluated again from the floor's mirrored viewpoint.
@@ -215,7 +298,7 @@ void main() {
     float spill = max(0.,dot(n,normalize(lamp))) * smoothstep(.0,.37,lamp.y);
     col += vec3(1.,.783,.61)*spill*(.28-.183*day)/(.45+dot(lamp,lamp));
   }
-  if (snow>0. && n.y>.45 && mat!=M_shutter && mat!=M_window) {
+  if (snow>0. && n.y>.45 && (mat<M_shutter || mat>M_indicator) && mat!=M_window) {
     float dust = cloud(world.xz*vec2(1.4,3.2));
     float layer = mat==M_glass ? .76*smoothstep(.59,.81,dust+.22*pow(uv.y,4.)) : .76;
     col = mix(col,vec3(.81,.857,.93)*skyTint*(.81+.24*dust),layer*snow);

@@ -6,7 +6,19 @@ export const finishes = {
   roof:     [0x393a3d, 0x828590],
   edge:     [0x292a2d, 0x54575d],
   recess:   [0x0d0e11, 0x393c43],
-  shutter:  [0x292a2d, 0xd3d5db],
+  shutter:  [0x363840, 0x898e96],
+  lining:   [0x39393c, 0x928f8c],
+  slab:     [0x343539, 0x777577],
+  rubber:   [0x121318, 0x191a1e],
+  pearl:    [0xe8e9f2, 0xf3f4fc],
+  canopy:   [0x111420, 0x161b27],
+  tail:     [0x26151b, 0x30171c],
+  valance:  [0x33353e, 0x393b45],
+  alloy:    [0x8c909e, 0x999ca9],
+  charger:  [0xebe9e6, 0xfaf9f6],
+  evFeed:   [0x606169, 0x959599],
+  evCable:  [0x202127, 0x28282d],
+  indicator:[0x67f6ba, 0x4ee9a9],
   door:     [0x454649, 0x85888c],
   porch:    [0xffdaa1, 0xffe8bc],
   frame:    [0x101217, 0x22262c],
@@ -33,6 +45,38 @@ const mul = (a, k) => a.map(v => v * k);
 const unit = a => mul(a, 1 / Math.hypot(...a));
 const dot = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
 const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
+
+export const garageBay = { centre: -3.02, width: 4.84, height: 2.252 };
+export const panelHeight = .54, trackDepth = .265;
+
+// The rollers follow a vertical track, a quarter circle and then the ceiling.
+// Find the next roller a rigid panel's length away, measured across the bend.
+export function shutterPose(open) {
+  const rise = 4*panelHeight, radius = .23, turn = radius*Math.PI/2;
+  function track(s) {
+    if (s<=rise) return [trackDepth,s];
+    if (s>=rise+turn) return [trackDepth+radius+s-rise-turn,rise+radius];
+    const a = (s-rise)/radius;
+    return [trackDepth+radius*(1-Math.cos(a)),rise+radius*Math.sin(a)];
+  }
+  const pose = [];
+  let s = open*(rise+turn);
+  for (let i=0; i<4; i++) {
+    const [x,y] = track(s);
+    let lo = s+panelHeight, hi = lo+turn;
+    if (lo>rise && s<rise+turn) {
+      for (let j=0; j<16; j++) {
+        const mid = (lo+hi)/2, [u,v] = track(mid);
+        if (Math.hypot(u-x,v-y)<panelHeight) lo = mid;
+        else hi = mid;
+      }
+    }
+    s = lo;
+    const [u,v] = track(s);
+    pose.push(x,y,(u-x)/panelHeight,(v-y)/panelHeight);
+  }
+  return pose;
+}
 
 export function houseMesh() {
   // Each face has its own UVs, including a full 0..1 rectangle for each module.
@@ -139,7 +183,7 @@ export function houseMesh() {
         face("reveal",[at(u,y),at(v,z),at(v,z,depth),at(u,y,depth)],
           sub(at(centre,bottom+h/2),at(u,y)));
       });
-      panel(l,r,bottom,top,depth,"recess");
+      if (insert!==sectionalDoor) panel(l,r,bottom,top,depth,"recess");
       const part = (m,x,y,d,sx,sy,sd,b) =>
         box(m,at(centre+x,bottom+y,d),[sx,sy,sd],b,basis);
       insert(part,w,h);
@@ -169,14 +213,22 @@ export function houseMesh() {
     part("metal",.284,.928,.026,.192,.036,.038,.006);
   }
 
-  function rollerDoor(part,w,h) {
-    for (let i=0; i<21; i++) part("shutter",0,.092+i*.101,.187,w-.146,.101,.036);
-    for (const s of [-1,1]) part("edge",s*(w-.098)/2,(h-.094)/2,.106,.098,h-.094,.118,.007);
-    part("metal",0,.038,.159,w-.16,.044,.05,.006);
-    part("recess",0,h-.047,.134,w,.094,.118,.006);
+  function sectionalDoor(part,w,h) {
+    for (const s of [-1,1]) part("edge",s*(w-.098)/2,(h-.094)/2,.133,.098,h-.094,.194,.007);
+    part("recess",0,h-.047,.134,w,.094,.19,.006);
+    part("metal",0,h-.116,.093,w-.18,.047,.06,.007);
+    for (let i=0; i<4; i++) {
+      const start = vertices.length;
+      part("shutter",0,(i+.5)*panelHeight,trackDepth,w-.115,panelHeight,.052,.004);
+      // Both edges of a joint share a height but belong to different panels.
+      for (let j=start; j<vertices.length; j+=9) {
+        vertices[j+6] = i;
+        vertices[j+7] = vertices[j+1]/panelHeight-i;
+      }
+    }
   }
   // Each gable shares a centreline with its roof.
-  const garage = -3.02, house = -7.68;
+  const garage = garageBay.centre, house = -7.68;
 
   function roof(cx, height, ridge) {
     // Each half is a simple slab cut vertically at the ridge and eaves.
@@ -221,7 +273,7 @@ export function houseMesh() {
     roof(cx,height,ridge);
   }
   building(0,4.24,garage,[
-    {centre:garage,bottom:0,width:4.84,height:2.252,insert:rollerDoor},
+    {...garageBay,bottom:0,insert:sectionalDoor},
   ],[
     {centre:6.02,bottom:.65,width:1.88,height:1.45,insert:windowFrame},
   ]);
@@ -283,5 +335,157 @@ export function houseMesh() {
   }
   battery(.84,1.47,.826,"led1");
   battery(2.00,1.311,.769,"led2");
-  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices) };
+
+  // Keep the bay last so the closed door can skip its geometry in both views.
+  const interior = indices.length;
+  box("slab",[3.62,-.025,-3.02],[6.8,.05,5.98]);
+  box("lining",[3.6,1.26,-4.72],[6.6,2.52,.16]);
+  box("lining",[6.9,1.26,-3.02],[.15,2.52,5.98]);
+  box("rubber",[3.6,.036,-4.62],[6.6,.072,.045]);
+
+  // Rounded backplate and a satin cover with a rolled edge. The only
+  // interruption on its face is the narrow vertical status light.
+  const wx = 1.365, wy = .95;
+  function cover(z, inset) {
+    const outline = [];
+    for (let corner=0; corner<4; corner++) {
+      const x = wx+(corner===0 || corner===3 ? .105 : -.105);
+      const y = wy+(corner<2 ? .146 : -.146);
+      for (let i=0; i<=6; i++) {
+        const a = (corner+i/6)*Math.PI/2, r = .086-inset;
+        outline.push([x+r*Math.cos(a),y+r*Math.sin(a),z]);
+      }
+    }
+    return outline;
+  }
+  let back = cover(-4.64,0);
+  function shell(material,z,inset) {
+    const front = cover(z,inset);
+    back.forEach((p,i) => {
+      const j = (i+1)%back.length;
+      face(material,[p,back[j],front[j],front[i]]);
+    });
+    back = front;
+  }
+  shell("rubber",-4.548,0);
+  shell("rubber",-4.536,.009);
+  shell("charger",-4.493,.011);
+  shell("charger",-4.477,.016);
+  shell("charger",-4.469,.029);
+  face("charger",back,Z);
+  box("indicator",[wx,wy-.008,-4.468],[.021,.154,.004]);
+
+  // U is distance along the route, zero at the LED. Skip the hidden
+  // runs within the case so the pulse passes straight onto the flex.
+  box("evFeed",[wx,1.74,-4.59],[.098,1.18,.069],.008);
+  box("rubber",[wx,.707,-4.537],[.073,.066,.072],.012);
+  // Two tangent cubic curves through the bottom of the hanging cable.
+  // Carry a circular cross-section around the bend without twisting it.
+  const cable = [[wx,.718,-4.537]];
+  function curve(b,c,d) {
+    const a = cable.at(-1);
+    for (let i=1; i<=16; i++) {
+      const t = i/16, s = 1-t;
+      cable.push(a.map((v,j) => s**3*v+3*s*s*t*b[j]+3*s*t*t*c[j]+t**3*d[j]));
+    }
+  }
+  curve([wx,.265,-4.537],[1.08,.135,-4.477],[.954,.135,-4.257]);
+  curve([.828,.135,-4.037],[.692,.65,-3.86],[.67,.65,-3.47]);
+  let side = X, distance = .04;
+  cable.forEach((p,i) => {
+    const tangent = unit(sub(cable[i+1] || p,cable[i-1] || p));
+    const depth = unit(cross(tangent,side));
+    side = cross(depth,tangent);
+    if (i) distance += Math.hypot(...sub(p,cable[i-1]));
+    const start = vertices.length/9;
+    for (let j=0; j<10; j++) {
+      const a = j*Math.PI/5, n = add(mul(side,Math.cos(a)),mul(depth,Math.sin(a)));
+      vertex(add(p,mul(n,.023)),n,"evCable",distance,0);
+      const u = start+j, v = start+(j+1)%10;
+      if (i) indices.push(u-10,v-10,u,u,v-10,v);
+    }
+  });
+
+  // Horizontal body sections, nose in. Wrap each strip around the corners
+  // and interpolate its normals across the width of the hatch.
+  const carZ = -2.59;
+  function ring(rear,y,w,front,shoulder=0) {
+    const points = [];
+    for (const side of [-1,1]) {
+      const flank = [[0,0],[.005,.27],[.019,.49],[.042,.66],[.071,.776],[.107,.852],
+        [.152,.912],[.209,.953],[.282,.98],[.371,.995],[.5,1],[(front-rear)*.64,1],
+        [front-rear-.31,.96],[front-rear-.09,.81],[front-rear,.55]];
+      for (const [x,z] of side<0 ? flank : flank.reverse())
+        if (z || side<0) points.push([rear+x,y+shoulder*z**4,carZ+side*z*w]);
+    }
+    return points;
+  }
+  const sections = [ring(.585,.155,.815,4.97)], paints = [];
+  function band(material,...shape) {
+    paints.push(material);
+    sections.push(ring(...shape));
+  }
+  // Tuck the lower diffuser up into the bumper, with a thin painted lip.
+  band("rubber",.446,.205,.923,5.06,-.024);
+  band("valance",.389,.272,.957,5.08,-.061);
+  band("valance",.369,.356,.971,5.11,-.103);
+  band("valance",.365,.378,.975,5.11,-.104);
+  band("pearl",.361,.402,.982,5.12,-.102);
+  band("pearl",.361,.45,.988,5.13,-.065);
+  band("pearl",.381,.492,.992,5.13,-.033);
+  band("pearl",.426,.534,.991,5.13,-.006);
+  band("pearl",.463,.587,.982,5.11,.012);
+  band("pearl",.474,.658,.977,5.09,.026);
+  band("pearl",.449,.727,.974,5.07,.033);
+  band("pearl",.407,.773,.976,5.06,.036);
+  // The lamp wraps up over the haunches, under the kick of the deck lid.
+  band("tail",.385,.806,.978,5.05,.033);
+  band("tail",.378,.853,.975,5.04,.026);
+  band("pearl",.371,.878,.969,5.03,.02);
+  band("pearl",.387,.899,.957,5.02,.014);
+  band("pearl",.451,.905,.943,4.99,.018);
+  band("pearl",.574,.909,.923,4.59,.036);
+  band("pearl",.68,.935,.902,4.22,.049);
+  // A continuous sweep of glass from the hatch into the roof.
+  band("canopy",.791,.981,.874,4.07,.045);
+  band("canopy",1.022,1.11,.827,3.85,.019);
+  band("canopy",1.269,1.232,.792,3.6,-.012);
+  band("canopy",1.544,1.326,.75,3.37,-.042);
+  band("canopy",1.836,1.379,.71,3.11,-.053);
+  band("canopy",2.102,1.398,.68,2.95,-.049);
+  const count = sections[0].length;
+  function bodyVertex(row,i,paint) {
+    const points = sections[row];
+    const p = points[i], across = sub(points[(i+1)%count],points[(i+count-1)%count]);
+    const before = sections[row-1], after = sections[row+1];
+    const incoming = before && unit(sub(p,before[i])), outgoing = after && unit(sub(after[i],p));
+    const along = incoming && outgoing ? add(incoming,outgoing) : incoming || outgoing;
+    vertex(p,unit(cross(along,across)),paint,p[2]-carZ,p[1]);
+  }
+  paints.forEach((paint,row) => {
+    const start = vertices.length/9;
+    for (let i=0; i<count; i++) {
+      bodyVertex(row,i,paint);
+      bodyVertex(row+1,i,paint);
+      const a = start+2*i, b = start+2*((i+1)%count);
+      indices.push(a,a+1,b,b,a+1,b+1);
+    }
+  });
+  face("pearl",sections.at(-1),Y);
+  for (const z of [-.48,-.22,.22,.48]) box("rubber",[.487,.237,carZ+z],[.152,.097,.021],.005);
+  for (const side of [-1,1]) {
+    for (const x of [1.091,4.23]) {
+      const hub = [x,.35,carZ+side*.883];
+      const rim = (i,d,r=.35) => add(hub,[r*Math.cos(i*Math.PI/12),r*Math.sin(i*Math.PI/12),side*d]);
+      for (let i=0; i<24; i++) {
+        const a = rim(i,.129), b = rim(i+1,.129);
+        face("rubber",[a,b,rim(i+1,-.129),rim(i,-.129)],sub(a,hub));
+        face("rubber",[a,b,add(hub,[0,0,side*.129])],mul(Z,side));
+        face("alloy",[rim(i,.131,.27),rim(i+1,.131,.27),rim(i+1,.131,.255),rim(i,.131,.255)],mul(Z,side));
+        if (i%3===0) face("alloy",[rim(i,.131,.255),rim(i+1,.131,.255),rim(i+2,.131,.06),
+          rim(i,.131,.06)],mul(Z,side));
+      }
+    }
+  }
+  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices), interior };
 }

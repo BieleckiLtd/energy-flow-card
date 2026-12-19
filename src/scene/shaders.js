@@ -1,4 +1,4 @@
-import { finishes } from "./model.js";
+import { finishes, panelHeight, trackDepth } from "./model.js";
 
 // The sky arc, shared by the Sun and Moon discs (scene.js) and the sky the glass reflects. Azimuth sweeps east to west
 // across the whole frame: a body rises at the left edge and sets at the right. Height eases with altitude, so even a
@@ -27,14 +27,33 @@ vec3 fromSun(vec3 p) {
 }
 `;
 
+// Each section pivots about its lower roller. Use the same rigid transform
+// for the doorway, its floor reflection and its sunlight shadow.
+export const moveShutter = `
+uniform vec4 rollers[4];
+void articulate(inout vec3 p, inout vec3 n) {
+  if (int(id)!=${Object.keys(finishes).indexOf("shutter")}) return;
+  int i = int(tex.x);
+  vec4 hinge = rollers[i];
+  mat2 turn = mat2(hinge.w,-hinge.z,hinge.z,hinge.w);
+  p.xy = hinge.xy + turn*(p.xy-vec2(${trackDepth},float(i)*${panelHeight}));
+  n.xy = turn*n.xy;
+}
+`;
 // The power lines (every finish from "solar" on, see model.js) cast no sun shadow: they are put beyond the map's far
 // side, where they are clipped away. Their soft contact shade on the wall and the ground is painted (surfaces.js).
 const firstLine = Object.keys(finishes).indexOf("solar");
 export const shadowVertex = `#version 300 es
 layout(location=0) in vec3 position;
+layout(location=2) in vec2 tex;
 layout(location=3) in float id;
 ${solarProjection}
-void main() { gl_Position = id>${firstLine-.5} ? vec4(0.,0.,2.,1.) : vec4(fromSun(position),1.); }`;
+${moveShutter}
+void main() {
+  vec3 p = position, n = vec3(0.);
+  articulate(p,n);
+  gl_Position = id>${firstLine-.5} ? vec4(0.,0.,2.,1.) : vec4(fromSun(p),1.);
+}`;
 export const depthOnly = `#version 300 es
 precision highp float;
 void main() {}`;

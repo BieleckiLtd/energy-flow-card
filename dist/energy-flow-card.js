@@ -2785,7 +2785,19 @@ const finishes = {
   roof:     [0x393a3d, 0x828590],
   edge:     [0x292a2d, 0x54575d],
   recess:   [0x0d0e11, 0x393c43],
-  shutter:  [0x292a2d, 0xd3d5db],
+  shutter:  [0x363840, 0x898e96],
+  lining:   [0x39393c, 0x928f8c],
+  slab:     [0x343539, 0x777577],
+  rubber:   [0x121318, 0x191a1e],
+  pearl:    [0xe8e9f2, 0xf3f4fc],
+  canopy:   [0x111420, 0x161b27],
+  tail:     [0x26151b, 0x30171c],
+  valance:  [0x33353e, 0x393b45],
+  alloy:    [0x8c909e, 0x999ca9],
+  charger:  [0xebe9e6, 0xfaf9f6],
+  evFeed:   [0x606169, 0x959599],
+  evCable:  [0x202127, 0x28282d],
+  indicator:[0x67f6ba, 0x4ee9a9],
   door:     [0x454649, 0x85888c],
   porch:    [0xffdaa1, 0xffe8bc],
   frame:    [0x101217, 0x22262c],
@@ -2812,6 +2824,38 @@ const mul = (a, k) => a.map(v => v * k);
 const unit = a => mul(a, 1 / Math.hypot(...a));
 const dot = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
 const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
+
+const garageBay = { centre: -3.02, width: 4.84, height: 2.252 };
+const panelHeight = .54, trackDepth = .265;
+
+// The rollers follow a vertical track, a quarter circle and then the ceiling.
+// Find the next roller a rigid panel's length away, measured across the bend.
+function shutterPose(open) {
+  const rise = 4*panelHeight, radius = .23, turn = radius*Math.PI/2;
+  function track(s) {
+    if (s<=rise) return [trackDepth,s];
+    if (s>=rise+turn) return [trackDepth+radius+s-rise-turn,rise+radius];
+    const a = (s-rise)/radius;
+    return [trackDepth+radius*(1-Math.cos(a)),rise+radius*Math.sin(a)];
+  }
+  const pose = [];
+  let s = open*(rise+turn);
+  for (let i=0; i<4; i++) {
+    const [x,y] = track(s);
+    let lo = s+panelHeight, hi = lo+turn;
+    if (lo>rise && s<rise+turn) {
+      for (let j=0; j<16; j++) {
+        const mid = (lo+hi)/2, [u,v] = track(mid);
+        if (Math.hypot(u-x,v-y)<panelHeight) lo = mid;
+        else hi = mid;
+      }
+    }
+    s = lo;
+    const [u,v] = track(s);
+    pose.push(x,y,(u-x)/panelHeight,(v-y)/panelHeight);
+  }
+  return pose;
+}
 
 function houseMesh() {
   // Each face has its own UVs, including a full 0..1 rectangle for each module.
@@ -2918,7 +2962,7 @@ function houseMesh() {
         face("reveal",[at(u,y),at(v,z),at(v,z,depth),at(u,y,depth)],
           sub(at(centre,bottom+h/2),at(u,y)));
       });
-      panel(l,r,bottom,top,depth,"recess");
+      if (insert!==sectionalDoor) panel(l,r,bottom,top,depth,"recess");
       const part = (m,x,y,d,sx,sy,sd,b) =>
         box(m,at(centre+x,bottom+y,d),[sx,sy,sd],b,basis);
       insert(part,w,h);
@@ -2948,14 +2992,22 @@ function houseMesh() {
     part("metal",.284,.928,.026,.192,.036,.038,.006);
   }
 
-  function rollerDoor(part,w,h) {
-    for (let i=0; i<21; i++) part("shutter",0,.092+i*.101,.187,w-.146,.101,.036);
-    for (const s of [-1,1]) part("edge",s*(w-.098)/2,(h-.094)/2,.106,.098,h-.094,.118,.007);
-    part("metal",0,.038,.159,w-.16,.044,.05,.006);
-    part("recess",0,h-.047,.134,w,.094,.118,.006);
+  function sectionalDoor(part,w,h) {
+    for (const s of [-1,1]) part("edge",s*(w-.098)/2,(h-.094)/2,.133,.098,h-.094,.194,.007);
+    part("recess",0,h-.047,.134,w,.094,.19,.006);
+    part("metal",0,h-.116,.093,w-.18,.047,.06,.007);
+    for (let i=0; i<4; i++) {
+      const start = vertices.length;
+      part("shutter",0,(i+.5)*panelHeight,trackDepth,w-.115,panelHeight,.052,.004);
+      // Both edges of a joint share a height but belong to different panels.
+      for (let j=start; j<vertices.length; j+=9) {
+        vertices[j+6] = i;
+        vertices[j+7] = vertices[j+1]/panelHeight-i;
+      }
+    }
   }
   // Each gable shares a centreline with its roof.
-  const garage = -3.02, house = -7.68;
+  const garage = garageBay.centre, house = -7.68;
 
   function roof(cx, height, ridge) {
     // Each half is a simple slab cut vertically at the ridge and eaves.
@@ -3000,7 +3052,7 @@ function houseMesh() {
     roof(cx,height,ridge);
   }
   building(0,4.24,garage,[
-    {centre:garage,bottom:0,width:4.84,height:2.252,insert:rollerDoor},
+    {...garageBay,bottom:0,insert:sectionalDoor},
   ],[
     {centre:6.02,bottom:.65,width:1.88,height:1.45,insert:windowFrame},
   ]);
@@ -3062,7 +3114,159 @@ function houseMesh() {
   }
   battery(.84,1.47,.826,"led1");
   battery(2.00,1.311,.769,"led2");
-  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices) };
+
+  // Keep the bay last so the closed door can skip its geometry in both views.
+  const interior = indices.length;
+  box("slab",[3.62,-.025,-3.02],[6.8,.05,5.98]);
+  box("lining",[3.6,1.26,-4.72],[6.6,2.52,.16]);
+  box("lining",[6.9,1.26,-3.02],[.15,2.52,5.98]);
+  box("rubber",[3.6,.036,-4.62],[6.6,.072,.045]);
+
+  // Rounded backplate and a satin cover with a rolled edge. The only
+  // interruption on its face is the narrow vertical status light.
+  const wx = 1.365, wy = .95;
+  function cover(z, inset) {
+    const outline = [];
+    for (let corner=0; corner<4; corner++) {
+      const x = wx+(corner===0 || corner===3 ? .105 : -.105);
+      const y = wy+(corner<2 ? .146 : -.146);
+      for (let i=0; i<=6; i++) {
+        const a = (corner+i/6)*Math.PI/2, r = .086-inset;
+        outline.push([x+r*Math.cos(a),y+r*Math.sin(a),z]);
+      }
+    }
+    return outline;
+  }
+  let back = cover(-4.64,0);
+  function shell(material,z,inset) {
+    const front = cover(z,inset);
+    back.forEach((p,i) => {
+      const j = (i+1)%back.length;
+      face(material,[p,back[j],front[j],front[i]]);
+    });
+    back = front;
+  }
+  shell("rubber",-4.548,0);
+  shell("rubber",-4.536,.009);
+  shell("charger",-4.493,.011);
+  shell("charger",-4.477,.016);
+  shell("charger",-4.469,.029);
+  face("charger",back,Z);
+  box("indicator",[wx,wy-.008,-4.468],[.021,.154,.004]);
+
+  // U is distance along the route, zero at the LED. Skip the hidden
+  // runs within the case so the pulse passes straight onto the flex.
+  box("evFeed",[wx,1.74,-4.59],[.098,1.18,.069],.008);
+  box("rubber",[wx,.707,-4.537],[.073,.066,.072],.012);
+  // Two tangent cubic curves through the bottom of the hanging cable.
+  // Carry a circular cross-section around the bend without twisting it.
+  const cable = [[wx,.718,-4.537]];
+  function curve(b,c,d) {
+    const a = cable.at(-1);
+    for (let i=1; i<=16; i++) {
+      const t = i/16, s = 1-t;
+      cable.push(a.map((v,j) => s**3*v+3*s*s*t*b[j]+3*s*t*t*c[j]+t**3*d[j]));
+    }
+  }
+  curve([wx,.265,-4.537],[1.08,.135,-4.477],[.954,.135,-4.257]);
+  curve([.828,.135,-4.037],[.692,.65,-3.86],[.67,.65,-3.47]);
+  let side = X, distance = .04;
+  cable.forEach((p,i) => {
+    const tangent = unit(sub(cable[i+1] || p,cable[i-1] || p));
+    const depth = unit(cross(tangent,side));
+    side = cross(depth,tangent);
+    if (i) distance += Math.hypot(...sub(p,cable[i-1]));
+    const start = vertices.length/9;
+    for (let j=0; j<10; j++) {
+      const a = j*Math.PI/5, n = add(mul(side,Math.cos(a)),mul(depth,Math.sin(a)));
+      vertex(add(p,mul(n,.023)),n,"evCable",distance,0);
+      const u = start+j, v = start+(j+1)%10;
+      if (i) indices.push(u-10,v-10,u,u,v-10,v);
+    }
+  });
+
+  // Horizontal body sections, nose in. Wrap each strip around the corners
+  // and interpolate its normals across the width of the hatch.
+  const carZ = -2.59;
+  function ring(rear,y,w,front,shoulder=0) {
+    const points = [];
+    for (const side of [-1,1]) {
+      const flank = [[0,0],[.005,.27],[.019,.49],[.042,.66],[.071,.776],[.107,.852],
+        [.152,.912],[.209,.953],[.282,.98],[.371,.995],[.5,1],[(front-rear)*.64,1],
+        [front-rear-.31,.96],[front-rear-.09,.81],[front-rear,.55]];
+      for (const [x,z] of side<0 ? flank : flank.reverse())
+        if (z || side<0) points.push([rear+x,y+shoulder*z**4,carZ+side*z*w]);
+    }
+    return points;
+  }
+  const sections = [ring(.585,.155,.815,4.97)], paints = [];
+  function band(material,...shape) {
+    paints.push(material);
+    sections.push(ring(...shape));
+  }
+  // Tuck the lower diffuser up into the bumper, with a thin painted lip.
+  band("rubber",.446,.205,.923,5.06,-.024);
+  band("valance",.389,.272,.957,5.08,-.061);
+  band("valance",.369,.356,.971,5.11,-.103);
+  band("valance",.365,.378,.975,5.11,-.104);
+  band("pearl",.361,.402,.982,5.12,-.102);
+  band("pearl",.361,.45,.988,5.13,-.065);
+  band("pearl",.381,.492,.992,5.13,-.033);
+  band("pearl",.426,.534,.991,5.13,-.006);
+  band("pearl",.463,.587,.982,5.11,.012);
+  band("pearl",.474,.658,.977,5.09,.026);
+  band("pearl",.449,.727,.974,5.07,.033);
+  band("pearl",.407,.773,.976,5.06,.036);
+  // The lamp wraps up over the haunches, under the kick of the deck lid.
+  band("tail",.385,.806,.978,5.05,.033);
+  band("tail",.378,.853,.975,5.04,.026);
+  band("pearl",.371,.878,.969,5.03,.02);
+  band("pearl",.387,.899,.957,5.02,.014);
+  band("pearl",.451,.905,.943,4.99,.018);
+  band("pearl",.574,.909,.923,4.59,.036);
+  band("pearl",.68,.935,.902,4.22,.049);
+  // A continuous sweep of glass from the hatch into the roof.
+  band("canopy",.791,.981,.874,4.07,.045);
+  band("canopy",1.022,1.11,.827,3.85,.019);
+  band("canopy",1.269,1.232,.792,3.6,-.012);
+  band("canopy",1.544,1.326,.75,3.37,-.042);
+  band("canopy",1.836,1.379,.71,3.11,-.053);
+  band("canopy",2.102,1.398,.68,2.95,-.049);
+  const count = sections[0].length;
+  function bodyVertex(row,i,paint) {
+    const points = sections[row];
+    const p = points[i], across = sub(points[(i+1)%count],points[(i+count-1)%count]);
+    const before = sections[row-1], after = sections[row+1];
+    const incoming = before && unit(sub(p,before[i])), outgoing = after && unit(sub(after[i],p));
+    const along = incoming && outgoing ? add(incoming,outgoing) : incoming || outgoing;
+    vertex(p,unit(cross(along,across)),paint,p[2]-carZ,p[1]);
+  }
+  paints.forEach((paint,row) => {
+    const start = vertices.length/9;
+    for (let i=0; i<count; i++) {
+      bodyVertex(row,i,paint);
+      bodyVertex(row+1,i,paint);
+      const a = start+2*i, b = start+2*((i+1)%count);
+      indices.push(a,a+1,b,b,a+1,b+1);
+    }
+  });
+  face("pearl",sections.at(-1),Y);
+  for (const z of [-.48,-.22,.22,.48]) box("rubber",[.487,.237,carZ+z],[.152,.097,.021],.005);
+  for (const side of [-1,1]) {
+    for (const x of [1.091,4.23]) {
+      const hub = [x,.35,carZ+side*.883];
+      const rim = (i,d,r=.35) => add(hub,[r*Math.cos(i*Math.PI/12),r*Math.sin(i*Math.PI/12),side*d]);
+      for (let i=0; i<24; i++) {
+        const a = rim(i,.129), b = rim(i+1,.129);
+        face("rubber",[a,b,rim(i+1,-.129),rim(i,-.129)],sub(a,hub));
+        face("rubber",[a,b,add(hub,[0,0,side*.129])],mul(Z,side));
+        face("alloy",[rim(i,.131,.27),rim(i+1,.131,.27),rim(i+1,.131,.255),rim(i,.131,.255)],mul(Z,side));
+        if (i%3===0) face("alloy",[rim(i,.131,.255),rim(i+1,.131,.255),rim(i+2,.131,.06),
+          rim(i,.131,.06)],mul(Z,side));
+      }
+    }
+  }
+  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices), interior };
 }
 
 
@@ -3093,14 +3297,33 @@ vec3 fromSun(vec3 p) {
 }
 `;
 
+// Each section pivots about its lower roller. Use the same rigid transform
+// for the doorway, its floor reflection and its sunlight shadow.
+const moveShutter = `
+uniform vec4 rollers[4];
+void articulate(inout vec3 p, inout vec3 n) {
+  if (int(id)!=${Object.keys(finishes).indexOf("shutter")}) return;
+  int i = int(tex.x);
+  vec4 hinge = rollers[i];
+  mat2 turn = mat2(hinge.w,-hinge.z,hinge.z,hinge.w);
+  p.xy = hinge.xy + turn*(p.xy-vec2(${trackDepth},float(i)*${panelHeight}));
+  n.xy = turn*n.xy;
+}
+`;
 // The power lines (every finish from "solar" on, see model.js) cast no sun shadow: they are put beyond the map's far
 // side, where they are clipped away. Their soft contact shade on the wall and the ground is painted (surfaces.js).
 const firstLine = Object.keys(finishes).indexOf("solar");
 const shadowVertex = `#version 300 es
 layout(location=0) in vec3 position;
+layout(location=2) in vec2 tex;
 layout(location=3) in float id;
 ${solarProjection}
-void main() { gl_Position = id>${firstLine-.5} ? vec4(0.,0.,2.,1.) : vec4(fromSun(position),1.); }`;
+${moveShutter}
+void main() {
+  vec3 p = position, n = vec3(0.);
+  articulate(p,n);
+  gl_Position = id>${firstLine-.5} ? vec4(0.,0.,2.,1.) : vec4(fromSun(p),1.);
+}`;
 const depthOnly = `#version 300 es
 precision highp float;
 void main() {}`;
@@ -3351,13 +3574,15 @@ uniform vec3 colours[${names.length}];
 out vec3 world, N, base;
 out vec2 uv;
 flat out int mat;
+${moveShutter}
 void main() {
   mat = int(id);
   world = position;
   N = normal;
+  articulate(world,N);
   uv = tex;
   base = colours[mat];
-  vec3 p = position*vec3(1.,pass,1.)-target;
+  vec3 p = world*vec3(1.,pass,1.)-target;
   gl_Position = vec4(dot(p,right)*2./width, dot(p,up)*2./width*size.x/size.y,
                      -dot(p,eye)/22.,1.);
 }`;
@@ -3367,6 +3592,7 @@ ${common}
 ${atmosphere}
 ${names.map((name,i) => `const int M_${name} = ${i};`).join("\n")}
 in vec3 world, N, base;
+uniform vec3 colours[${names.length}];
 in vec2 uv;
 flat in int mat;
 uniform vec3 lunar;
@@ -3374,6 +3600,8 @@ uniform float pass;
 uniform vec2 charge;
 uniform vec3 power; // solar, home, grid
 uniform vec2 storage;
+uniform vec2 evMotion; // direction and elapsed seconds, negative time holds a steady light
+uniform vec3 evColor;
 
 float shadow(vec2 p,vec2 halfSize,float spread) {
   vec2 dist = max(abs(p)-halfSize,0.);
@@ -3489,6 +3717,54 @@ vec4 conduit(vec3 col, vec3 n, vec3 view, float beam) {
   return vec4(mix(tube,glow,pulse),mix(mix(.78,.4,facing),1.,sqrt(pulse)));
 }
 
+// The ceiling and the bright garage opening reflected in the clear coat.
+// UVs on the car are lateral distance from its centreline and height in metres.
+vec3 fastback(vec3 n, vec3 view) {
+  vec3 r = reflect(-view,n);
+  float z = abs(uv.x), y = uv.y, x = world.x;
+  float rim = pow(1.-clamp(dot(n,view),0.,1.),3.);
+  float strip = exp(-sq((r.y+.19-.22*r.z)*9.))+.72*exp(-sq((r.y-.66)*6.));
+  float sheen = .5+.5*smoothstep(-.48,.53,r.y);
+  vec3 paint = colours[M_pearl]*(.61+.27*n.y+.10*sheen-.066*n.z)
+      +vec3(.125,.13,.15)*strip+.14*rim;
+  if (mat==M_canopy) {
+    // Rounded bottom corners, dark ceramic surround and a panoramic roof.
+    float edge = max(z+.37*(y-1.)+.142*exp(-sq((y-.94)*23.))-.69,max(.953-y,x-1.49+.25*z*z));
+    float aa = max(.002,.5*fwidth(edge));
+    float glass = 1.-smoothstep(-aa,aa,edge);
+    float inside = 1.-smoothstep(-.045,-.022,edge);
+    float reflection = glow(vec2((r.x-.41)*3.1,(r.z+.49)*3.8));
+    vec3 smoked = base*(.46+.54*inside)+vec3(.088,.098,.13)*(.29*strip+reflection+.6*rim);
+    // The backs of two headrests in silhouette behind the heated glass.
+    float seat = 1.-smoothstep(.025,.061,length(max(vec2(abs(z-.365)-.101,y-1.126),0.)));
+    float heater = lines(vec2(25.*(y-.98),.5),vec2(.048,0.));
+    float sheenLine = exp(-sq((r.y+.32*r.z-.73)*12.));
+    smoked += inside*(smoothstep(1.,1.29,y)*(.077-.064*seat)+.018*heater)+.032*sheenLine;
+    return mix(paint,smoked,glass);
+  }
+  if (mat==M_valance) {
+    float reflector = abs(y-.305+.083*pow(z,4.));
+    float insert = (1.-smoothstep(.011,.021,reflector))*(1.-smoothstep(.108,.13,abs(z-.655)));
+    return base*(.66+.28*n.y+.31*strip)+vec3(.71,.108,.065)*insert;
+  }
+  if (mat==M_tail) {
+    // A slim continuous LED with brighter outer blades and tapered ends.
+    float end = smoothstep(.53,.78,x);
+    float d = abs(y-.817-.033*pow(z,4.)-.018*end);
+    float aa = max(.002,.5*fwidth(d));
+    float blade = .009+.007*smoothstep(.45,.8,z);
+    float core = 1.-smoothstep(blade-aa,blade+aa,d);
+    vec3 lightBar = base+.08*strip+vec3(.72,.092,.07)*(core+.13*exp(-sq(d/.033)));
+    return mix(lightBar,paint,smoothstep(.038-.05*end,.044-.05*end,d));
+  }
+  // Inset hatch follows the shoulders and rounds into the bumper.
+  vec2 q = vec2(z-.598-.22*(y-.57),.602-y);
+  float seam = length(max(q,0.))+min(max(q.x,q.y),0.)-.072;
+  float aa = max(.003,fwidth(seam));
+  float joint = exp(-sq(seam/aa))*min(.38,.0034/aa)*(1.-smoothstep(.72,.9,x));
+  return paint*(1.-joint);
+}
+
 void main() {
   vec3 n = normalize(N);
   vec3 view = eye*vec3(1.,pass,1.);
@@ -3516,9 +3792,39 @@ void main() {
   } else if (mat==M_porch) {
     col = base*(1.-.51*day);
   } else if (mat==M_shutter) {
-    col *= .91-.58*exp(-abs(world.y-2.16)*9.)-.42*exp(-abs(abs(world.z+3.02)-2.347)*21.);
-    col *= .76+.24*smoothstep(.03,.32,world.y);
-    col *= 1.-.46*lines(vec2((world.y-.0415)/.101,.5),vec2(.068,0.));
+    col *= .84-.46*exp(-abs(world.y-2.16)*8.)-.32*exp(-abs(abs(world.z+3.02)-2.347)*18.);
+    col *= .77+.23*smoothstep(.03,.45,world.y);
+    col *= 1.-.5*lines(vec2(uv.y,.5),vec2(.011,0.));
+    if (uv.x<.5 && uv.y<.068) col *= .25;
+  } else if (mat>=M_lining && mat<=M_indicator) {
+    // Soft ceiling light, with contact shade at the skirting and under the car.
+    float pool = glow((world.xy-vec2(1.53,1.04))*vec2(.85,1.14));
+    if (mat==M_lining) {
+      col = base*(.45+.42*pool)*(.58+.42*smoothstep(.0,.46,world.y));
+      col *= 1.-.61*shadow(world.xy-vec2(1.365,.95),vec2(.16,.204),.086);
+    } else if (mat==M_slab) {
+      col = base*(.68+.32*pool)*(1.-.86*shadow(world.xz-vec2(2.72,-2.59),vec2(2.12,.89),.3));
+      col *= .63+.37*smoothstep(-4.64,-4.34,world.z);
+    } else if (mat>=M_pearl && mat<=M_valance) {
+      col = fastback(n,view);
+    } else if (mat==M_alloy) {
+      col = base*(.43+.20*world.y);
+    } else if (mat==M_rubber) {
+      col = base*(1.+.57*n.y-.39*n.x);
+    } else if (mat==M_charger) {
+      col = base*(.61+.26*n.z+.25*n.y-.065*n.x+.15*(world.y-.95));
+    } else {
+      // The feed, LED and cable use the same distance coordinate so the
+      // head of a pulse stays continuous in both charging directions.
+      bool led = mat==M_indicator;
+      float along = led ? .942-world.y : mat==M_evFeed ? 1.09-world.y : uv.x;
+      float behind = mod(evMotion.y*1.14,2.85)-(evMotion.x>0. ? .65+along : 2.04-along);
+      float pulse = smoothstep(-.045,.0,behind)*(1.-smoothstep(.04,.59,behind));
+      float lit = abs(evMotion.x)*(evMotion.y<0. ? .58 : pulse);
+      col = led ? base : base*(.67+.47*abs(dot(n,view)));
+      if (mat==M_evCable) col += .115*pow(max(0.,dot(n,normalize(view+vec3(-.45,.6,-.24)))),12.);
+      col = mix(col,evColor*1.24+.12*lit,lit);
+    }
   } else if (mat==M_window) {
     // Untextured opal glass. Diffuse transmission and the grazing reflection
     // of the sky are evaluated again from the floor's mirrored viewpoint.
@@ -3551,7 +3857,7 @@ void main() {
     float spill = max(0.,dot(n,normalize(lamp))) * smoothstep(.0,.37,lamp.y);
     col += vec3(1.,.783,.61)*spill*(.28-.183*day)/(.45+dot(lamp,lamp));
   }
-  if (snow>0. && n.y>.45 && mat!=M_shutter && mat!=M_window) {
+  if (snow>0. && n.y>.45 && (mat<M_shutter || mat>M_indicator) && mat!=M_window) {
     float dust = cloud(world.xz*vec2(1.4,3.2));
     float layer = mat==M_glass ? .76*smoothstep(.59,.81,dust+.22*pow(uv.y,4.)) : .76;
     col = mix(col,vec3(.81,.857,.93)*skyTint*(.81+.24*dust),layer*snow);
@@ -3718,6 +4024,8 @@ function uniforms(state) {
     light: +light, colours: Object.values(finishes).flatMap(pair => [16,8,0].map(shift => ((pair[+light]>>shift)&255)/255)),
     charge: [level(battery1),level(battery2)], storage: [battery1?.power ?? 0,battery2?.power ?? 0],
     power: [state.solar ?? 0,state.home ?? 0,state.grid ?? 0],
+    ev: state.garage ? state.ev : 0,
+    evColor: state.ev == null || !state.evColor ? [.4,.98,.74] : state.evColor,
   };
 }
 
@@ -3735,7 +4043,7 @@ function orient(values, bearing, elevation) {
 // night keeps going for the stars' twinkle. At every detail the pulses, the rain and the snow move; on Low at a lower
 // rate, and there the clouds and the stars hold still on their own, as the picture's do.
 function pace(values, detail) {
-  const flowing = values.power.some(w => Math.abs(w)>=50) || values.storage.some(w => Math.abs(w)>=50);
+  const flowing = Math.abs(values.ev)>=50 || values.power.some(w => Math.abs(w)>=50) || values.storage.some(w => Math.abs(w)>=50);
   const starry = !!values.horizon && values.day<.52 && values.twinkle>0;
   const falling = values.wet>0 || values.snow*values.snowfall>0;
   const low = detail==="low", fps = (DETAILS[detail] ?? DETAILS.high).fps;  // [flowing or falling, starry, otherwise]
@@ -3929,11 +4237,11 @@ function renderer(gl, { lunar, stars }) {
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,sunDepth,0);
   gl.drawBuffers([gl.NONE]);
   gl.readBuffer(gl.NONE);
-  let lastSun;
+  let lastSun, lastShadowDoor;
   function updateShadow(values) {
-    // Static geometry. Cloud drift, pulses and charge changes reuse this map.
-    if (!values.sun || lastSun?.every((v,i) => v===values.source[i])) return;
+    if (!values.sun || lastShadowDoor===values.rollers && lastSun?.every((v,i) => v===values.source[i])) return;
     lastSun = values.source;
+    lastShadowDoor = values.rollers;
     gl.bindFramebuffer(gl.FRAMEBUFFER,sunBuffer);
     gl.viewport(0,0,1024,1024);
     gl.clear(gl.DEPTH_BUFFER_BIT);
@@ -3992,6 +4300,7 @@ function renderer(gl, { lunar, stars }) {
   }
   return (values, detail) => {
     const [w,h] = values.size;
+    const end = values.opening ? all : mesh.interior;
     const { house, sky, overlay } = programs(detail);
     updateShadow(values);
     if (detail.mirror) {
@@ -4011,7 +4320,7 @@ function renderer(gl, { lunar, stars }) {
       gl.viewport(0,0,rw,rh);
       gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.BLEND);
-      drawHouse(house,values,-1,[0,all]);
+      drawHouse(house,values,-1,[0,end]);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolved);
       gl.blitFramebuffer(0,0,rw,rh,0,0,rw,rh,gl.COLOR_BUFFER_BIT,gl.NEAREST);
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);
@@ -4025,7 +4334,7 @@ function renderer(gl, { lunar, stars }) {
     // the house.
     depthFirst(values,1);
     gl.disable(gl.BLEND);
-    drawHouse(house,values,1,[0,from],[to,all]);
+    drawHouse(house,values,1,[0,from],[to,end]);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(false);
@@ -4071,6 +4380,21 @@ function createEnergyScene(canvas, options={}) {
   const state = { ...defaults, ...options };
   let values = uniforms(state), frame, last = 0, time = 0, visible = false;
   const still = matchMedia("(prefers-reduced-motion: reduce)");
+  // Keep the travel clock separate from the weather and readings. A second
+  // tap reverses from the last position, even in an otherwise idle scene.
+  let travel, doorTime = 0, rollers = shutterPose(0), openedAt = null;
+  const previewCable = now => values.ev == null && openedAt!=null && now-openedAt<5000 && !still.matches;
+  function moveDoor(now) {
+    const goal = state.garage ? 1 : 0;
+    const delta = Math.max(0,now-doorTime)/1600;
+    const next = still.matches || travel==null ? goal :
+      goal ? Math.min(1,travel+delta) : Math.max(0,travel-delta);
+    if (next!==travel) rollers = shutterPose(smooth(0,1,next));
+    travel = next;
+    if (travel<1) openedAt = null;
+    else openedAt ??= now;
+    doorTime = now;
+  }
   let yaw = 0, pitch = 0, aimX = 0, aimY = 0, lastMotion = 0, viewed = "", sized = false;
   // The wind now, eased to the reading's over a few seconds (at once while held still), the way it last blew, and
   // how far it has carried the snow across and brought it down (seconds of still air's fall).
@@ -4117,6 +4441,13 @@ function createEnergyScene(canvas, options={}) {
   }
   // The camera and the picture's size into the uniforms, ready to draw.
   function frameValues() {
+    values.rollers = rollers;
+    values.opening = travel;
+    // With no EV meter, trace the connection twice when the door opens.
+    // An idle or unavailable configured meter always leaves the cable still.
+    const tracing = previewCable(doorTime);
+    const direction = tracing ? 1 : Math.sign(values.ev ?? 0);
+    values.evMotion = [direction,still.matches ? -1 : tracing ? (doorTime-openedAt)/1000 : time];
     orient(values,45+yaw,state.elevation+pitch);
     values.clock = time;
     values.size = [canvas.width,canvas.height];
@@ -4155,10 +4486,14 @@ function createEnergyScene(canvas, options={}) {
     lastMotion = yaw===aimX && pitch===aimY ? 0 : now;
     view();
     const { moving: busy, fps } = pace(values,state.detail);
-    const moving = !still.matches && busy;
-    if (moving || lastMotion) frame = requestAnimationFrame(render);
+    const tracing = previewCable(now);
+    const moving = !still.matches && (busy || tracing);
+    const lifting = travel!==(state.garage ? 1 : 0);
     const detail = detailOf(state);
-    if (last && now-last<1000/(orbiting ? detail.orbit : fps)-1) return;
+    if (moving || lastMotion || lifting) frame = requestAnimationFrame(render);
+    const rate = orbiting || lifting ? detail.orbit : tracing ? detail.fps[0] : fps;
+    if (frame && last && now-last<1000/rate-1) return;
+    moveDoor(now);
     const dt = moving && last ? Math.min(.2,(now-last)/1000) : 0;
     time += dt;
     windNow(dt,moving);
@@ -4202,6 +4537,7 @@ function createEnergyScene(canvas, options={}) {
     get ready() { return !!draw; },
     update(patch) {
       const detail = detailOf(state);
+      if ("garage" in patch && !!patch.garage!==!!state.garage) doorTime = performance.now();
       Object.assign(state,patch);
       values = uniforms(state);
       if (detailOf(state)!==detail) resize();  // drawn at the new level's resolution
@@ -4213,6 +4549,12 @@ function createEnergyScene(canvas, options={}) {
       if (!sized || !canvas.width || !canvas.height) return null;
       frameValues();
       return Object.fromEntries(Object.entries(ANCHORS).map(([name,point]) => [name,project(point,values)]));
+    },
+    // Project the whole opening, including when the panels are overhead.
+    doorway() {
+      const { centre, width, height } = garageBay;
+      return [[-1,height],[1,height],[1,0],[-1,0]].map(([side,y]) =>
+        project([0,y,centre+side*width/2],values));
     },
     // Draws a frame now and copies it into a 2D context, for what is laid over the scene (the drops on the glass
     // refract it). The drawing buffer is only good until the frame is shown, so it is drawn and copied at once.
@@ -5866,6 +6208,7 @@ class EnergyFlowView {
         return;
       }
       this.sceneCanvas = canvas;
+      this.garagePath = this.part("ef-tap-garage").getAttribute("d");
       this.overlay(canvas, .1);
       this.sceneResizer = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.fit(canvas)) : null;
       this.sceneResizer?.observe(this.svg);
@@ -5894,6 +6237,7 @@ class EnergyFlowView {
     this.sceneResizer?.disconnect();
     this.sceneCanvas.remove();
     this.scene = this.sceneCanvas = this.sceneResizer = null;
+    this.attr(this.part("ef-tap-garage"), "d", this.garagePath);
     this.liftLeads(false);
   }
 
@@ -5928,6 +6272,8 @@ class EnergyFlowView {
   placeLeads() {
     const anchors = this.leadsUp && this.scene?.anchors();
     if (!anchors) return;
+    const corners = this.scene.doorway().map(([x,y]) => `${1170*x} ${1408*y}`);
+    this.attr(this.part("ef-tap-garage"), "d", `M${corners.join("L")}Z`);
     for (const { el } of this.leads) {
       const lead = LEADS_3D[el.id];
       if (!lead) continue;
@@ -6445,6 +6791,8 @@ class EnergyFlowView {
     this.rawWeather = weather;
     this.attr(this.svg, "data-weather", PICTURE_WEATHER[weather]);
     this.sceneUpdate({
+      garage: open, ev: carIn === false && missing(state.evSoc) ? null : ev,
+      evColor: rgb(toEv?.color ?? color.ev)?.map(c => c/255),
       weather, sky: state.sky || undefined, solar, home: missing(home) ? 0 : home, grid: offgrid ? 0 : grid,
       battery1: { soc: b1.soc ?? 0, power: b1w }, battery2: { soc: b2.soc ?? 0, power: b2w }, wind: state.wind || null,
     });

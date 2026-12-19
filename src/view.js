@@ -1634,6 +1634,7 @@ export class EnergyFlowView {
         return;
       }
       this.sceneCanvas = canvas;
+      this.garagePath = this.part("ef-tap-garage").getAttribute("d");
       this.overlay(canvas, .1);
       this.sceneResizer = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.fit(canvas)) : null;
       this.sceneResizer?.observe(this.svg);
@@ -1662,6 +1663,7 @@ export class EnergyFlowView {
     this.sceneResizer?.disconnect();
     this.sceneCanvas.remove();
     this.scene = this.sceneCanvas = this.sceneResizer = null;
+    this.attr(this.part("ef-tap-garage"), "d", this.garagePath);
     this.liftLeads(false);
   }
 
@@ -1696,6 +1698,8 @@ export class EnergyFlowView {
   placeLeads() {
     const anchors = this.leadsUp && this.scene?.anchors();
     if (!anchors) return;
+    const corners = this.scene.doorway().map(([x,y]) => `${1170*x} ${1408*y}`);
+    this.attr(this.part("ef-tap-garage"), "d", `M${corners.join("L")}Z`);
     for (const { el } of this.leads) {
       const lead = LEADS_3D[el.id];
       if (!lead) continue;
@@ -2213,6 +2217,8 @@ export class EnergyFlowView {
     this.rawWeather = weather;
     this.attr(this.svg, "data-weather", PICTURE_WEATHER[weather]);
     this.sceneUpdate({
+      garage: open, ev: carIn === false && missing(state.evSoc) ? null : ev,
+      evColor: rgb(toEv?.color ?? color.ev)?.map(c => c/255),
       weather, sky: state.sky || undefined, solar, home: missing(home) ? 0 : home, grid: offgrid ? 0 : grid,
       battery1: { soc: b1.soc ?? 0, power: b1w }, battery2: { soc: b2.soc ?? 0, power: b2w }, wind: state.wind || null,
     });
