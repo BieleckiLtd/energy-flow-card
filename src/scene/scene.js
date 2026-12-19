@@ -657,7 +657,7 @@ export function createEnergyScene(canvas, options={}) {
     values.lift = values.eye.map((v,i) => ELBOW_LIFT*(v-resting[i]));
     values.flare = values.sun>0 ? sunShows(values) : 0;
     values.wallbox = box.at;
-    values.lineFade = (1-smooth(16,30,Math.abs(yaw)))*(1-smooth(16,30,Math.abs(pitch)));
+    values.lineFade = lineFade();
   }
   // The wallbox's place on the bay wall (wallboxSlide): looked for again only once the camera has settled, then
   // glided to over WALLBOX_GLIDE ms from wherever it is; the first place is taken at once.
@@ -681,6 +681,8 @@ export function createEnergyScene(canvas, options={}) {
     box.at = t<1 ? box.from.map((v,i) => v+(box.to[i]-v)*e) : [...box.to];
     return t<1;
   }
+  // Turned or tilted far past the pointer's parallax, the power lines fade away (and the card's labels with them).
+  const lineFade = () => (1-smooth(16,30,Math.abs(yaw)))*(1-smooth(16,30,Math.abs(pitch)));
   function render(now) {
     frame = 0;
     if (!held && (!visible || document.hidden || still.matches)) {
@@ -762,6 +764,8 @@ export function createEnergyScene(canvas, options={}) {
     },
     // Turn and tilt the camera beyond the pointer's parallax (degrees from the resting view) and hold it there; null
     // gives the camera back to the pointer.
+    // How far the power lines show for the camera now (1 at rest, 0 turned far), for the labels to fade with them.
+    get lineFade() { return lineFade(); },
     hold(turn, tilt = 0) {
       held = turn==null ? null : [turn, Math.max(-state.elevation+2, Math.min(70-state.elevation, tilt))];
       centre();

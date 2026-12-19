@@ -516,6 +516,14 @@ export function leadPlace(lead, anchors, classes) {
   return { x, y, shift: Math.round((x - lead.from[0]) * 10) / 10 };
 }
 
+// Each row of a label (a text, or the home's list of loads) has its own nudge, by its label's leader and its place.
+const rowIds = new WeakMap();
+let rowCount = 0;
+function rowKey(id, row) {
+  if (!rowIds.has(row)) rowIds.set(row, ++rowCount);
+  return `${id}:${rowIds.get(row)}`;
+}
+
 // A label slides across with its part over the 3D scene. The home's list of loads is HTML in a foreignObject, which
 // Safari will not draw moved by a style, so that one moves by its own x.
 function slideLabel(label, shift, up) {
@@ -1738,6 +1746,7 @@ export class EnergyFlowView {
     this.attr(this.part("ef-tap-garage"), "d", this.garagePath);
     this.liftLeads(false);
     this.unfadeLeads();
+    this.fadeWithLines(1);
     this.alignLabels();
   }
 
@@ -1786,11 +1795,35 @@ export class EnergyFlowView {
       this.slideWith(el.id);
     }
     this.arrangeLabels();
+    this.fadeWithLines(this.scene.lineFade ?? 1);
   }
 
+  // Turned or tilted far enough that the scene fades its power lines out (scene.js, lineFade), the labels and their
+  // leaders fade with them, as far; fully faded, they take no taps. 1: shown as they are.
+  fadeWithLines(fade) {
+    const box = this.labelBox;
+    if (!box) return;
+    const opacity = fade >= 1 ? "" : String(Math.round(fade * 100) / 100);
+    if (box.style.opacity !== opacity) box.style.opacity = opacity;
+    const hidden = fade <= 0 ? "hidden" : "";
+    if (box.style.visibility !== hidden) box.style.visibility = hidden;
+  }
+
+  // A label slides with its part; each of its rows (its texts, the home's list of loads) is then nudged on its own,
+  // so that on another side of the leader every row ends at it, is centred on it or starts from it alike.
   slideWith(id) {
-    const shift = (this.leadShift?.[id] ?? 0) + (this.nudge?.[id]?.now ?? 0);
-    for (const part of LEADS_3D[id].label) { const label = this.part(part); if (label) slideLabel(label, shift, true); }
+    const shift = this.leadShift?.[id] ?? 0;
+    for (const part of LEADS_3D[id].label) {
+      const label = this.part(part);
+      if (!label) continue;
+      const nudge = (row) => this.nudge?.[rowKey(id, row)]?.now ?? 0;
+      if (label.tagName.toLowerCase() === "foreignobject") { slideLabel(label, shift + nudge(label), true); continue; }
+      slideLabel(label, shift, true);
+      for (const row of label.querySelectorAll("text")) {
+        const across = nudge(row) ? `${nudge(row)}px 0` : "";
+        if (row.style.translate !== across) row.style.translate = across;
+      }
+    }
   }
 
   // Turned far enough, labels over the scene would run into each other. Each may then sit the other way round its
@@ -1806,22 +1839,30 @@ export class EnergyFlowView {
       const lead = LEADS_3D[el.id];
       if (!lead || !el.getClientRects().length) continue;  // its part is not shown
       const parts = lead.label.map((id) => this.part(id)).filter(Boolean);
-      // the home's loads by their words, not the whole width their list may take
-      const rects = parts.flatMap((p) => p.tagName.toLowerCase() === "foreignobject"
-        ? (p.getAttribute("display") === "none" ? [] : clipped(p, [...p.querySelectorAll(".ef-extra span")]))
-        : [p.getBoundingClientRect()]).filter((r) => r.width > 0 && r.height > 0);
-      if (!rects.length) continue;
-      // where the label would be with no nudge
-      const now = (this.nudge?.[el.id]?.now ?? 0) * scale;
-      const box = rects.reduce((a, r) => ({ left: Math.min(a.left, r.left - now), top: Math.min(a.top, r.top),
-        right: Math.max(a.right, r.right - now), bottom: Math.max(a.bottom, r.bottom) }), { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
+      // its rows where they would be with no nudge: each text, and the home's loads by their words, not the whole
+      // width their list may take
+      const rows = parts.flatMap((p) => {
+        const fo = p.tagName.toLowerCase() === "foreignobject";
+        if (fo && p.getAttribute("display") === "none") return [];
+        const seen = (rects) => rects.filter((r) => r.width > 0 && r.height > 0);
+        return (fo ? [[p, seen(clipped(p, [...p.querySelectorAll(".ef-extra span")]))]]
+          : [...p.querySelectorAll("text")].map((t) => [t, seen([t.getBoundingClientRect()])]))
+          .filter(([, r]) => r.length).map(([row, r]) => {
+            const now = (this.nudge?.[rowKey(el.id, row)]?.now ?? 0) * scale;
+            return { row, left: Math.min(...r.map((q) => q.left)) - now, right: Math.max(...r.map((q) => q.right)) - now,
+              top: Math.min(...r.map((q) => q.top)), bottom: Math.max(...r.map((q) => q.bottom)) };
+          });
+      });
+      if (!rows.length) continue;
+      const box = rows.reduce((a, r) => ({ left: Math.min(a.left, r.left), top: Math.min(a.top, r.top),
+        right: Math.max(a.right, r.right), bottom: Math.max(a.bottom, r.bottom) }), { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
       const line = el.getBoundingClientRect(), x = (line.left + line.right) / 2;
       const ways = [["", 0]];
       for (const [way, dx] of [["start", x - margin - box.left], ["middle", x - (box.left + box.right) / 2], ["end", x + margin - box.right]]) {
         if (box.left + dx < frame.left || box.right + dx > frame.right) continue;
         if (ways.every(([, d]) => Math.abs(d - dx) > 1)) ways.push([way, dx]);
       }
-      shown.push({ el, parts, box, ways, way: this.labelWay?.[el.id] ?? "" });
+      shown.push({ el, parts, rows, x, box, ways, way: this.labelWay?.[el.id] ?? "" });
     }
     const clear = (a, da, b, db, gap) => a.left + da >= b.right + db + gap || b.left + db >= a.right + da + gap
       || a.top >= b.bottom + gap || b.top >= a.bottom + gap;
@@ -1846,9 +1887,14 @@ export class EnergyFlowView {
     this.labelsHidden = !chosen;
     this.labelWay = {};
     shown.forEach((s, i) => {
-      const [way, dx] = chosen?.[i] ?? ["", 0];
+      const [way] = chosen?.[i] ?? [""];
       this.labelWay[s.el.id] = way;
-      this.nudgeTo(s.el.id, dx / scale);
+      // every row lines up the same way on the leader
+      for (const r of s.rows) {
+        const dx = way === "start" ? s.x - margin - r.left : way === "middle" ? s.x - (r.left + r.right) / 2
+          : way === "end" ? s.x + margin - r.right : 0;
+        this.nudgeTo(s.el.id, rowKey(s.el.id, r.row), dx / scale);
+      }
       const opacity = chosen ? "" : "0";
       if (s.el.style.opacity === opacity) return;
       for (const part of [s.el, ...s.parts]) {
@@ -1859,8 +1905,8 @@ export class EnergyFlowView {
   }
 
   // A label eases to its new side of its leader (picture units), apart from its slide with the part.
-  nudgeTo(id, to) {
-    const n = (this.nudge ??= {})[id] ??= { now: 0, to: 0 };
+  nudgeTo(id, key, to) {
+    const n = (this.nudge ??= {})[key] ??= { now: 0, to: 0, id };
     n.to = Math.round(to * 10) / 10;
     if (Math.abs(n.to - n.now) < .2 || this.nudging) { if (!this.nudging) { n.now = n.to; this.slideWith(id); } return; }
     let last = performance.now();
@@ -1872,7 +1918,7 @@ export class EnergyFlowView {
         if (m.now === m.to) continue;
         m.now = Math.abs(m.to - m.now) < .2 ? m.to : m.now + (m.to - m.now) * k;
         moving ||= m.now !== m.to;
-        if (this.leadsUp) this.slideWith(key);
+        if (this.leadsUp) this.slideWith(m.id);
       }
       this.nudging = moving ? requestAnimationFrame(step) : 0;
     };
@@ -1884,6 +1930,8 @@ export class EnergyFlowView {
     cancelAnimationFrame(this.nudging);
     this.nudging = 0;
     this.nudge = {};
+    for (const { el } of this.leads || []) for (const id of LEADS_3D[el.id]?.label || [])
+      for (const row of this.part(id)?.querySelectorAll?.("text") || []) row.style.translate = "";
     this.labelWay = {};
     this.labelsHidden = false;
     for (const { el } of this.leads || []) for (const id of [el.id, ...(LEADS_3D[el.id]?.label || [])]) {
