@@ -6,7 +6,7 @@ import { energySky } from "./sky.js";
 import { normalizeSolarArrays } from "./solar.js";
 import { EnergyFlowPopup, POPUP_CSS } from "./popup.js";
 import { SVG, VERSION, PULSE_PROFILE, PULSE_WORKER } from "./svg.js";
-import { FILL_LEAD, FILL_ASPECT } from "./scene/scene.js";
+import { createEnergyScene } from "./scene/scene.js";
 
 // Home Assistant's weather states -> the picture's weather
 const HA_WEATHER = {
@@ -718,16 +718,16 @@ export class EnergyFlowCard extends HTMLElement {
   }
 
   // Fill (config fill): with the 3D scene, as tall as the window below the card's top, where that is wide enough
-  // for the card's box and the strip of the house left of it (FILL_ASPECT); otherwise the card as it always is.
+  // for the card's box and the strip of the house left of it (scene.js, FILL_ASPECT); otherwise the card as it always is.
   syncFill() {
     const want = this.effectiveScene() === "3d" && (this.config.fill === "auto" ? this.inPanel() : this.config.fill);
     let fill = false;
     if (want && this.isConnected) {
       const rect = this.getBoundingClientRect(), height = Math.round(window.innerHeight - Math.max(0, rect.top));
       const title = this.titleEl && !this.titleEl.hidden ? this.titleEl.offsetHeight : 0, picture = height - title;
-      fill = rect.width > 0 && picture > 200 && rect.width / picture > FILL_ASPECT;
+      fill = rect.width > 0 && picture > 200 && rect.width / picture > createEnergyScene.fillShape.aspect;
       if (fill) {
-        const lead = Math.round(picture * FILL_LEAD), box = picture * 1170 / 1408;
+        const lead = Math.round(picture * createEnergyScene.fillShape.lead), box = picture * 1170 / 1408;
         this.style.setProperty("--efc-fill-height", `${height}px`);
         this.style.setProperty("--efc-lead", `${lead}px`);
         this.style.setProperty("--efc-box", `${box}px`);

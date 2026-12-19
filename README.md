@@ -67,6 +67,7 @@ battery2:
 # lights: light.living_room             # house lights: on, off or an entity; tap the window to toggle
 # theme: light                        # auto (follows Home Assistant), light or dark, or an input_select / input_boolean entity
 # scene: 3d                            # beta: the house in 3D (WebGL 2) instead of the picture
+# fill: true                           # with scene: 3d, fill the dashboard (auto in a panel view)
 # popup: false                         # turn off custom details popups to open Home Assistant's native entity dialog instead
 # time_format: "24"                    # auto (default), "12" or "24" for popup charts and forecasts
 # ev: sensor.ev_charger_power          # the car's power, + charging, − giving power out
@@ -101,6 +102,7 @@ battery2:
 | `effects` | card | Level of detail: `auto` (default), `high`, `medium` or `low`. With `auto`, where the animation stays choppy the card asks which level to use and keeps the answer on that device |
 | `theme` | card | `auto` (default) follows Home Assistant's light or dark mode; `light` or `dark` keeps one; or an `input_select` / `select` (options `light`, `dark`, `auto`) or `input_boolean` (on = dark) entity, to switch from the dashboard. Light mode has a pale sky and ground, light walls under a grey roof and dark labels; colours you set yourself are kept |
 | `scene` | card | Beta. `2d` (default) draws the picture; `3d` draws the house in 3D with WebGL 2: the Sun and Moon arc over the roofs and glint on the panels, the stars turn and twinkle on a clear night, and the clouds, rain and snow are the scene's own, with the card's snow crystals, frost and raindrops on the glass over it. Each device can also switch it in the card's ⚙ menu (**3D scene**), which outranks this. Without WebGL 2 the picture is drawn |
+| `fill` | card | With `scene: 3d`, the card fills the dashboard down to the foot of the window: the house at the left, cut through beside the garage, and empty sky and ground to the right. `auto` (default) does this in a panel view; `true` or `false` always or never. Below about square it stays an ordinary card |
 | `popup` | card | `true` (default) opens the card's built-in details popups (interactive Day/Week/Month/Year trend charts, power breakdown, and weather/solar forecasts) when you tap a label or the sky. Set `popup: false` to open Home Assistant's native `more-info` dialog instead |
 | `time_format` | card | Clock style for popup charts and weather forecasts: `auto` (default, follows Home Assistant / device locale), `"24"` or `"12"` |
 | `arrays` | solar | Optional list of solar arrays (`{ name, size, tilt, azimuth, dc_ac, losses }`) for hourly and daily expected solar generation via Open-Meteo and the PVWatts model. `tilt` accepts degrees (`0–90`) or a roof pitch such as `4/12`; `azimuth` is compass degrees (`180` south, `225` SW, `270` west); `dc_ac` defaults to `1.2` and `losses` to `14` %. Optional `solar.latitude` / `solar.longitude` override the card's coordinates |

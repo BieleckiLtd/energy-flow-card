@@ -4432,6 +4432,8 @@ const CARD_TARGET = [3.55,2.36,0];
 const EXTEND = 2.6, FILL_LEAD = EXTEND/CARD_TALL;  // metres; the same as a share of the frame's height
 // The narrowest frame (width over height) that fills: the card's box and the strip left of it.
 const FILL_ASPECT = (CARD_WIDTH+EXTEND)/CARD_TALL;
+// The card lays its box out for fill by these (the scene's own names stay inside it in the build).
+const FILL_SHAPE = { lead: FILL_LEAD, aspect: FILL_ASPECT };
 function fillFrame(values, aspect) {
   const width = CARD_TALL*aspect, across = width/2-EXTEND-CARD_WIDTH/2;
   values.width = width;
@@ -5062,6 +5064,7 @@ function createEnergyScene(canvas, options={}) {
     },
   };
 }
+createEnergyScene.fillShape = FILL_SHAPE;
 
 return createEnergyScene;
 })();
@@ -11179,16 +11182,16 @@ class EnergyFlowCard extends HTMLElement {
   }
 
   // Fill (config fill): with the 3D scene, as tall as the window below the card's top, where that is wide enough
-  // for the card's box and the strip of the house left of it (FILL_ASPECT); otherwise the card as it always is.
+  // for the card's box and the strip of the house left of it (scene.js, FILL_ASPECT); otherwise the card as it always is.
   syncFill() {
     const want = this.effectiveScene() === "3d" && (this.config.fill === "auto" ? this.inPanel() : this.config.fill);
     let fill = false;
     if (want && this.isConnected) {
       const rect = this.getBoundingClientRect(), height = Math.round(window.innerHeight - Math.max(0, rect.top));
       const title = this.titleEl && !this.titleEl.hidden ? this.titleEl.offsetHeight : 0, picture = height - title;
-      fill = rect.width > 0 && picture > 200 && rect.width / picture > FILL_ASPECT;
+      fill = rect.width > 0 && picture > 200 && rect.width / picture > createEnergyScene.fillShape.aspect;
       if (fill) {
-        const lead = Math.round(picture * FILL_LEAD), box = picture * 1170 / 1408;
+        const lead = Math.round(picture * createEnergyScene.fillShape.lead), box = picture * 1170 / 1408;
         this.style.setProperty("--efc-fill-height", `${height}px`);
         this.style.setProperty("--efc-lead", `${lead}px`);
         this.style.setProperty("--efc-box", `${box}px`);

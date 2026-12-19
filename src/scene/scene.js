@@ -224,9 +224,11 @@ const WALLBOX_GLIDE = 900;  // ms
 // ground, room for what the dashboard puts there. values.box: the card's box, [left, width] as shares of the frame.
 const CARD_ASPECT = 1170/1408, CARD_WIDTH = Math.max(10.05,CARD_ASPECT*11.83), CARD_TALL = CARD_WIDTH/CARD_ASPECT;
 const CARD_TARGET = [3.55,2.36,0];
-export const EXTEND = 2.6, FILL_LEAD = EXTEND/CARD_TALL;  // metres; the same as a share of the frame's height
+const EXTEND = 2.6, FILL_LEAD = EXTEND/CARD_TALL;  // metres; the same as a share of the frame's height
 // The narrowest frame (width over height) that fills: the card's box and the strip left of it.
-export const FILL_ASPECT = (CARD_WIDTH+EXTEND)/CARD_TALL;
+const FILL_ASPECT = (CARD_WIDTH+EXTEND)/CARD_TALL;
+// The card lays its box out for fill by these (the scene's own names stay inside it in the build).
+const FILL_SHAPE = { lead: FILL_LEAD, aspect: FILL_ASPECT };
 function fillFrame(values, aspect) {
   const width = CARD_TALL*aspect, across = width/2-EXTEND-CARD_WIDTH/2;
   values.width = width;
@@ -857,3 +859,4 @@ export function createEnergyScene(canvas, options={}) {
     },
   };
 }
+createEnergyScene.fillShape = FILL_SHAPE;
