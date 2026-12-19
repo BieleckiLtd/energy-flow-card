@@ -62,6 +62,7 @@ uniform vec2 evMotion; // direction and beat, negative holds a steady light
 uniform vec3 evColor;
 uniform vec2 wallbox;
 uniform float pack2;
+uniform float bulbs;
 
 float shadow(vec2 p,vec2 halfSize,float spread) {
   vec2 dist = max(abs(p)-halfSize,0.);
@@ -272,13 +273,13 @@ void main() {
   float beam = daylightAt(world+.012*n);
   float key = max(0.,dot(n,source))*beam;
   float fill = .83+.246*n.y-.409*n.x-.179*n.z;
-  vec3 skyTint = mix(vec3(.66,.737,.916),vec3(1.),day);
+  vec3 skyTint = nightLight(mix(vec3(.66,.737,.916),vec3(1.),day));
   vec3 direct = mix(vec3(.79,.347,.12),vec3(.56,.517,.44),day);
   vec3 col = base*(fill*skyTint+key*direct);
   if (light>.5) col = mix(col,vec3(.80)+.18*(1.-exp(-max(col-.80,0.)*5.55)),step(.80,col));
   float alpha = 1.;
   if (mat==M_glass) {
-    col = panel(base*skyTint*.77,n);
+    col = nightLight(panel(base*skyTint*.77,n));
   } else if (mat==M_roof && n.y>.5) {
     vec2 centre = world.z < -4.48 ? vec2(3.95,-6.08) : vec2(3.61,-1.42);
     col *= 1.-.74*shadow(world.xz-centre,vec2(3.305,1.317),.054);
@@ -293,6 +294,7 @@ void main() {
   } else if (mat==M_porch) {
     col = base*(1.-.51*day);
   } else if (mat==M_shutter) {
+    col = nightLight(col);
     col *= .84-.46*exp(-abs(world.y-2.16)*8.)-.32*exp(-abs(abs(world.z+3.02)-2.347)*18.);
     // Only the part folding back into the bay passes into the lintel's shade.
     col *= 1.-.68*smoothstep(${trackDepth+.026},${trackDepth+.29},world.x);
@@ -355,6 +357,24 @@ void main() {
     vec3 body = colours[mat==M_led1 ? M_body1 : M_body2];
     vec3 sheen = (.07+.055*n.y)*skyTint+.045*environmentAt(reflect(-view,n));
     col = mix(body*(skyTint*(.8+.08*n.y)+.12*key)+sheen*(1.-body),base*1.055,lit);
+  } else if (mat==M_fir) {
+    float reach = max(0.,uv.x);
+    float tip = uv.y;
+    float needles = .74+.42*noiseAt(world.xz*88.+world.y*61.);
+    float ambient = .4+.41*day+.22*light;
+    col = base*needles*(ambient*(.48+.56*reach+.35*tip)+.6*key);
+    if (uv.x<0.) col = vec3(.23,.153,.092)*(.52+.4*day+.33*key);
+    else {
+      // Cool tips open to the sky, warm spill only on the house side.
+      col += (1.-day)*vec3(.065,.08,.1)*tip*reach;
+      col += vec3(.17,.106,.034)*bulbs*max(0.,-n.x)*reach;
+      // Catch snow in clumps on the outer fans, leaving shaded needles underneath.
+      if (snow>0.) {
+        float drift = noiseAt(world.xz*12.+world.y*17.);
+        float layer = smoothstep(.77,1.34,.53*drift+.46*n.y+.45*reach+.21*tip);
+        col = mix(col,vec3(.81,.857,.93)*skyTint*needles*(.63+.32*reach),layer*.92);
+      }
+    }
   } else if (mat==M_metal || mat==M_nickel) {
     vec3 ray = reflect(-view,n);
     vec3 env = mix(vec3(.094),environmentAt(ray),smoothstep(-.55,.33,ray.y));
@@ -366,12 +386,17 @@ void main() {
   }
   // Illumination from the strip under the porch, evaluated in metres.
   bool wire = mat>=M_solar;
+  if (bulbs>.5 && mat==M_wall) {
+    float gap = n.z>.9 ? 2.28-world.y : 4.18-.594*abs(world.z+3.02)-world.y;
+    if (world.z> -6.1 && (n.z>.9 || n.x<-.9))
+      col += vec3(.22,.128,.045)*exp(-abs(gap)*6.);
+  }
   if (!wire && world.z< -6.2 && world.x<.585 && world.y<2.206 && mat!=M_window) {
     vec3 lamp = vec3(-.16,2.212,clamp(world.z,-7.73,-6.93))-world;
     float spill = max(0.,dot(n,normalize(lamp))) * smoothstep(.0,.37,lamp.y);
     col += vec3(1.,.783,.61)*spill*(.28-.183*day)/(.45+dot(lamp,lamp));
   }
-  if (!wire && snow>0. && n.y>.45 && (mat<M_shutter || mat>M_indicator) && mat!=M_window) {
+  if (!wire && snow>0. && n.y>.45 && (mat<M_shutter || mat>M_indicator) && mat!=M_window && mat!=M_fir) {
     float dust = cloud(world.xz*vec2(1.4,3.2));
     float layer = mat==M_glass ? .76*smoothstep(.59,.81,dust+.22*pow(uv.y,4.)) : .76;
     col = mix(col,vec3(.81,.857,.93)*skyTint*(.81+.24*dust),layer*snow);

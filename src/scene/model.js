@@ -35,6 +35,7 @@ export const finishes = {
   trim:     [0x17171a, 0x52555e],
   metal:    [0x676973, 0x9d9fa7],
   nickel:   [0x999ba3, 0xb5bac1],
+  fir:      [0x395b49, 0x41674d],
   solar:    [0x48484c, 0x808493],
   home:     [0x48484c, 0x808493],
   grid:     [0x48484c, 0x808493],
@@ -57,6 +58,73 @@ export const chargerX = 2.22, chargerY = .835, carZ = -2.76;
 export const rearAxle = 1.035, frontAxle = 4.23, wheelRadius = .355, archRadius = .389;
 export const panelHeight = .54, trackDepth = .265;
 export const packDepth = .16, packFront = packDepth+.012;
+
+// In the gap past the window, inside the card's crop even when the phone tilts.
+export const firBase = [8.33,0,.73];
+
+// Separate, double-sided triangles so no branches are built or submitted out of season.
+// As in houseMesh: position, normal, UV (exposure along the bough, shoot tip), material.
+export function firMesh() {
+  const data = [], id = Object.keys(finishes).indexOf("fir");
+  let seed = 74653;
+  const random = () => (seed = seed*16807%2147483647)/2147483647;
+  const radial = a => [Math.cos(a),0,Math.sin(a)];
+  function triangle(a,b,c,n,reach,tip) {
+    data.push(...a,...n,reach,0,id, ...b,...n,reach,0,id, ...c,...n,reach,tip,id);
+  }
+  const height = 2.88, crown = add(firBase,mul(Y,height));
+  for (let i=0; i<10; i++) {
+    const at = k => add(firBase,mul(radial(k*Math.PI/5),.063));
+    triangle(at(i),at(i+1),crown,radial((i+.5)*Math.PI/5),-1,0);
+  }
+  // A main shoot and two rows of shorter, rising tips form each flat spray.
+  function spray(root,axis,side,reach) {
+    const r = Math.min(.055,Math.hypot(...axis)*.24);
+    const normal = unit(add(unit(axis),mul(Y,.55+random())));
+    function blade(at,tip,across) {
+      triangle(sub(at,across),add(at,across),tip,normal,reach,1);
+    }
+    const end = add(root,axis);
+    blade(root,end,mul(side,r));
+    blade(root,end,mul(Y,r*.73));
+    for (const sign of [-1,1]) for (let k=0; k<4; k++) {
+      const t = .17*k+random()*.1;
+      const start = add(root,mul(axis,t));
+      const tip = add(add(start,mul(axis,.28+random()*.14)),
+        add(mul(side,sign*r*(1.8-t)),mul(Y,r*(random()-.27))));
+      blade(start,tip,mul(side,r*.54));
+    }
+  }
+  // Stagger successive whorls. Older limbs sweep down, then turn up at their ends.
+  for (let level=0; level<16; level++) {
+    const t = level/16, branches = 9-Math.floor(t*4);
+    const h = .5+t*2.32, radius = .83*(1-t)**.76;
+    for (let i=0; i<branches; i++) {
+      const a = level*2.4+(i+.42*random())*2*Math.PI/branches;
+      const out = radial(a), side = radial(a+Math.PI/2);
+      const length = radius*(.77+.25*random());
+      const base = add(firBase,mul(Y,h+random()*.095));
+      const droop = .54+random()*.26-.45*t;
+      function limb(s) {
+        return add(base,add(mul(out,length*s),mul(Y,length*s*(.45*s-droop))));
+      }
+      const steps = Math.ceil(3+length*5);
+      for (let k=0; k<steps; k++) {
+        const s = k/steps;
+        for (const sign of [-1,1]) {
+          const start = limb(s+.06*random());
+          const dir = unit(add(out,mul(side,sign*(.52+random()*.66))));
+          const span = (.065+length*.38)*(1-.57*s)*(.84+random()*.31);
+          const axis = mul(add(dir,mul(Y,.48*t+.48*s+random()*.46-.51)),span);
+          spray(start,axis,unit(cross(dir,Y)),s);
+        }
+      }
+      spray(limb(.77),add(mul(out,.31*length),mul(Y,.072+random()*.08)),side,1);
+    }
+  }
+  spray(add(crown,mul(Y,-.22)),mul(Y,.26),X,1);
+  return new Float32Array(data);
+}
 
 // A low-headroom door has two tracks. The hinges turn inside the opening,
 // while the top roller takes a tighter bend so the closed door sits flush.

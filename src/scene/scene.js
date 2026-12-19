@@ -1,5 +1,5 @@
-import { houseMesh, finishes, garageBay, shutterPose, packFront, chargerX, chargerY, bayWallZ, carZ } from "./model.js";
-import { ARC, GHOSTS, screenVertex, environment, optics, shadowVertex, depthOnly } from "./shaders.js";
+import { houseMesh, firMesh, finishes, garageBay, shutterPose, packFront, chargerX, chargerY, bayWallZ, carZ } from "./model.js";
+import { ARC, GHOSTS, screenVertex, environment, optics, shadowVertex, depthOnly, cableVertices, bulbCount, strandVertex, strandFragment } from "./shaders.js";
 import { vertex, surface, names } from "./surfaces.js";
 import { catalogue, starView, starVertex, starFragment } from "./stars.js";
 import { windPush, windStorm, WIND_EASE } from "../gpu-layer.js";
@@ -78,6 +78,7 @@ function uniforms(state) {
   const level = pack => saturate((pack?.soc ?? 0)/100);
   return {
     ...(sky?.horizon && starView(sky)),
+    festive: +!!state.festive, bulbs: +!!state.bulbs,
     twinkle: 1-smooth(.05,.4,cover), snowfall: state.snowfall ?? 1,
     cover, wet, storm: +(weather==="storm"), fog: +(weather==="fog"), snow: +(weather==="snow"),
     day: smooth(-12,12,sun.altitude), dusk: smooth(-12,-3,sun.altitude)*(1-smooth(-2,9,sun.altitude))*(1-wet*.74),
@@ -114,7 +115,7 @@ export function pace(values, detail) {
   const falling = values.wet>0 || values.snow*values.snowfall>0;
   const low = detail==="low", fps = (DETAILS[detail] ?? DETAILS.high).fps;  // [flowing or falling, starry, otherwise]
   return {
-    moving: flowing || falling || !low && (values.cover>0 || starry),
+    moving: flowing || falling || !low && (values.cover>0 || starry || !!values.bulbs),
     fps: flowing || values.wet || values.snow ? fps[0] : starry ? fps[1] : fps[2],
   };
 }
@@ -385,15 +386,40 @@ function renderer(gl, { lunar, stars }, routes) {
   const depthPass = program(gl,vertex,depthOnly);
   const mesh = houseMesh(routes);
   const all = mesh.indices.length, [from,to] = linesSpan(mesh), near = occluders(mesh);
-  const vao = gl.createVertexArray();
-  gl.bindVertexArray(vao);
-  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER,mesh.vertices,gl.STATIC_DRAW);
+  function vertexArray(vertices) {
+    const array = gl.createVertexArray();
+    gl.bindVertexArray(array);
+    gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STATIC_DRAW);
+    for (const [i,count,offset] of [[0,3,0],[1,3,3],[2,2,6],[3,1,8]]) {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i,count,gl.FLOAT,false,36,offset*4);
+    }
+    return array;
+  }
+  const vao = vertexArray(mesh.vertices);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,Uint16Array.from([...mesh.indices,...near]),gl.STATIC_DRAW);  // the occluders after
-  for (const [i,count,offset] of [[0,3,0],[1,3,3],[2,2,6],[3,1,8]]) {
-    gl.enableVertexAttribArray(i);
-    gl.vertexAttribPointer(i,count,gl.FLOAT,false,36,offset*4);
+  let fir, firCount, strand;
+  function drawFir() {
+    if (!fir) {
+      const vertices = firMesh();
+      fir = vertexArray(vertices);
+      firCount = vertices.length/9;
+    }
+    gl.bindVertexArray(fir);
+    gl.drawArrays(gl.TRIANGLES,0,firCount);
+  }
+  function drawLights(values, viewportWidth) {
+    strand ??= program(gl,strandVertex,strandFragment);
+    values.strandWidth = viewportWidth;
+    strand(values);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.drawArrays(gl.LINE_STRIP,0,cableVertices);
+    gl.drawArrays(gl.POINTS,cableVertices,bulbCount);
+    gl.depthMask(true);
+    gl.disable(gl.DEPTH_TEST);
   }
   const starArray = gl.createVertexArray();
   gl.bindVertexArray(starArray);
@@ -431,9 +457,10 @@ function renderer(gl, { lunar, stars }, routes) {
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,sunDepth,0);
   gl.drawBuffers([gl.NONE]);
   gl.readBuffer(gl.NONE);
-  let lastSun, lastShadowDoor;
+  let lastSun, lastShadowDoor, lastFir;
   function updateShadow(values) {
-    if (!values.sun || lastShadowDoor===values.rollers && lastSun?.every((v,i) => v===values.source[i])) return;
+    if (!values.sun || lastFir===values.festive && lastShadowDoor===values.rollers && lastSun?.every((v,i) => v===values.source[i])) return;
+    lastFir = values.festive;
     lastSun = values.source;
     lastShadowDoor = values.rollers;
     gl.bindFramebuffer(gl.FRAMEBUFFER,sunBuffer);
@@ -445,6 +472,7 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.bindVertexArray(vao);
     shadow(values);
     gl.drawElements(gl.TRIANGLES,mesh.flatEnd,gl.UNSIGNED_SHORT,0);
+    if (values.festive) drawFir();
     gl.bindVertexArray(null);
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.disable(gl.DEPTH_TEST);
@@ -477,8 +505,10 @@ function renderer(gl, { lunar, stars }, routes) {
     house(values);
     for (const [start,end] of spans)
       if (end>start) gl.drawElements(gl.TRIANGLES,end-start,gl.UNSIGNED_SHORT,start*2);
-    gl.bindVertexArray(null);
     gl.disable(gl.CULL_FACE);
+    // Only the opaque house and its reflection start at index zero.
+    if (values.festive && spans[0][0]===0) drawFir();
+    gl.bindVertexArray(null);
     gl.disable(gl.DEPTH_TEST);
   }
   // The occluders' depth alone first, a little further off. The mesh lies some three deep where the arrays are, and
@@ -515,6 +545,7 @@ function renderer(gl, { lunar, stars }, routes) {
       gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.BLEND);
       drawHouse(house,values,-1,[0,end]);
+      if (values.bulbs) drawLights(values,rw);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolved);
       gl.blitFramebuffer(0,0,rw,rh,0,0,rw,rh,gl.COLOR_BUFFER_BIT,gl.NEAREST);
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);
@@ -550,6 +581,7 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.depthMask(true);
     gl.depthFunc(gl.LESS);
     gl.disable(gl.DEPTH_TEST);
+    if (values.bulbs) drawLights(values,w);
     drawHouse(house,values,1,[from,to]);
     if (values.sun>.4 && values.flare>0) {
       if (!detail.ghosts) return;
@@ -696,6 +728,7 @@ export function createEnergyScene(canvas, options={}) {
     values.evMotion = [direction,still.matches ? -1 : beat];
     orient(values,45+yaw,state.elevation+pitch);
     values.clock = time;
+    values.shimmer = still.matches || state.detail==="low" ? 0 : time;
     values.size = [canvas.width,canvas.height];
     // Ease from the card's close crop to a view centred on both buildings.
     const aspect = canvas.width/canvas.height;

@@ -115,11 +115,11 @@ export class EnergyFlowCard extends HTMLElement {
         .stage > svg { display: block; width: 100%; height: auto; fill: #000; stroke: none; stroke-width: 1; stroke-linecap: butt; stroke-linejoin: miter; letter-spacing: normal; }
         .efc-cog { position: absolute; top: 6px; right: 6px; z-index: 4; width: 28px; height: 28px; padding: 0;
           display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent;
-          color: rgba(255, 255, 255, .26); filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .32));
+          color: rgba(255, 255, 255, .13);
           cursor: pointer; transition: background .16s, color .16s; }
         .efc-cog::after { content: ""; position: absolute; inset: -8px; }
         .efc-cog svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
-        .light .efc-cog { color: rgba(20, 23, 28, .22); filter: drop-shadow(0 1px 1.5px rgba(255, 255, 255, .4)); }
+        .light .efc-cog { color: rgba(20, 23, 28, .13); }
         .efc-cog:hover, .efc-cog:focus-visible, .efc-cog[aria-expanded="true"] {
           background: rgba(8, 10, 13, .36); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
           color: rgba(255, 255, 255, .9); filter: none; outline: none; }

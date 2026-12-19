@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { ANCHORS, orient, pace, project, RAIN_SLANT, SNOW_DRIFT, windAim, windDrive } from "../src/scene/scene.js";
 import { windPush, windStorm } from "../src/gpu-layer.js";
 import { shadowVertex } from "../src/scene/shaders.js";
-import { finishes, garageBay, houseMesh, panelHeight, shutterPose } from "../src/scene/model.js";
+import { finishes, firMesh, garageBay, houseMesh, panelHeight, shutterPose } from "../src/scene/model.js";
 import { LEADS_3D, leadPath, leadPlace } from "../src/view.js";
 
 const svg = readFileSync(new URL("../src/energy-flow.svg", import.meta.url), "utf8");
@@ -53,6 +53,15 @@ test("the garage lining and adjoining house clear the full doorway", () => {
 
 // What the scene's uniforms say about a moment, as uniforms() in scene.js gives them: an overcast day, nothing flowing.
 const moment = (patch) => ({ power: [0, 0, 0], storage: [0, 0], wet: 0, snow: 0, snowfall: 1, cover: 1, day: 1, twinkle: 0, ...patch });
+
+test("the roof lights glimmer on an otherwise still night, except on Low", () => {
+  const still = moment({ cover: 0, day: 0 });
+  assert.equal(pace(still, "high").moving, false);
+  const lit = { ...still, bulbs: 1 };
+  assert.equal(pace(lit, "high").moving, true);
+  assert.equal(pace(lit, "medium").moving, true);
+  assert.equal(pace(lit, "low").moving, false);
+});
 
 test("on Low the scene's rain, snow and pulses still move, at a lower rate; clouds alone hold still there", () => {
   for (const [what, values] of [
@@ -133,6 +142,19 @@ function camera(yaw = 0, pitch = 0) {
 }
 const anchorsFor = (values) => Object.fromEntries(Object.entries(ANCHORS).map(([name, point]) => [name, project(point, values)]));
 const ends = (d) => d.match(/-?[\d.]+/g).map(Number);  // M x y L x y
+
+test("the seasonal fir stays in the crop past the house through the phone's tilt", () => {
+  const tree = firMesh();
+  assert.ok(tree.length && tree.length % 27 === 0 && tree.every(Number.isFinite));
+  for (const yaw of [-3.2, 0, 3.2]) {
+    const view = camera(yaw);
+    const edge = project([7.42, 2.3, .18], view)[0];
+    for (let i = 0; i < tree.length; i += 9) {
+      const [x, y] = project(tree.subarray(i, i+3), view);
+      assert.ok(x > edge && x < 1 && y > .3 && y < .7);
+    }
+  }
+});
 
 test("a point of the model lands where the house's vertex shader draws it", () => {
   const values = camera();

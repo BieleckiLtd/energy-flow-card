@@ -1,4 +1,4 @@
-import { finishes, panelHeight, trackDepth } from "./model.js";
+import { finishes, panelHeight, trackDepth, firBase } from "./model.js";
 
 // The sky arc, shared by the Sun and Moon discs (scene.js) and the sky the glass reflects. Azimuth sweeps east to west
 // across the whole frame: a body rises at the left edge and sets at the right. Height eases with altitude, so even a
@@ -113,6 +113,14 @@ uniform vec4 moon; // position, illumination, tilt (radians)
 uniform float moonlight;
 uniform sampler2D lunarMap;
 
+// Keep a hint of cool moonlight on charcoal after twilight in dark mode.
+// The warm windows and coloured power flows keep their own colours.
+vec3 nightLight(vec3 colour) {
+  float night = (1.-light)*(1.-smoothstep(0.,.36,day));
+  float grey = dot(colour,vec3(.2126,.7152,.0722));
+  return mix(colour,vec3(grey),.82*night);
+}
+
 uniform vec3 arc; // the arc's horizon, height and easing for this frame (scene.js)
 vec2 skyUV(vec3 ray) {
   return vec2(.5+${ARC.across}*(atan(ray.z,ray.x)+.19), arc.x-arc.y*sign(ray.y)*pow(abs(ray.y),arc.z));
@@ -191,7 +199,7 @@ vec3 sky(vec2 p, float aspect, bool camera) {
     lit += (sun+.58*day*cover)*glow(d*vec2(5.,9.))*vec3(.38,.328,.26)+snow*.13;
     col = mix(col,lit,(.09*haze+amount*.46)*(.69+.31*cover)*(1.-smoothstep(.23,.525,p.y)));
   }
-  return mix(col,vec3(.46,.49,.56)+light*.31,fog*.61);
+  return nightLight(mix(col,vec3(.46,.49,.56)+light*.31,fog*.61));
 }
 
 `;
@@ -201,6 +209,7 @@ ${common}
 ${atmosphere}
 in vec2 film;
 uniform sampler2D mirror;
+uniform float festive;
 
 // The mirror is rendered from below the floor. The cone of reflected light
 // widens away from the wall. Rain reduces the roughness and disturbs the normal.
@@ -210,6 +219,10 @@ vec3 floorColour(vec3 p) {
                        length(max(abs(p.xz-vec2(3.95,-7.68))-vec2(3.61,3.02),0.)));
   float occlusion = exp(-nearWall*1.15);
   vec3 col = base*(1.-(.46-.18*light)*occlusion-.24*exp(-nearWall*7.));
+  if (festive>.5) {
+    vec2 d = p.xz-vec2(${firBase[0]},${firBase[2]});
+    col *= 1.-.56*glow(d*1.65)-.39*glow(d*10.);
+  }
   col *= 1.-.28*(sun-daylightAt(p));
   col += snow*vec3(.24,.266,.3)*exp(-nearWall*.56);
 #if DETAIL < 2  // Low has no mirror
@@ -237,6 +250,57 @@ void main() {
   if (mist>0.) col = mix(col,floorColour(ground),mist);
   col *= 1.-.115*dot(p-vec2(.5,.602),p-vec2(.5,.602));
   pixel = vec4(col+grain()/255.,1.);
+}`;
+
+// Follow the underside of the garage roof in model space. One continuous
+// cable across both slopes and the eave, with a bulb in each shallow dip.
+const roofBulbs = 28*2+54, firBulbs = 82;
+export const cableVertices = 2*roofBulbs+1, bulbCount = roofBulbs+firBulbs;
+export const strandVertex = `#version 300 es
+uniform vec3 right, up, eye, target;
+uniform vec2 size;
+uniform float width, pass, strandWidth, shimmer;
+out float intensity;
+void main() {
+  const int wire = ${cableVertices};
+  bool bulb = gl_VertexID>=wire;
+  float s = bulb ? float(gl_VertexID-wire)+.5 : float(gl_VertexID)*.5;
+  vec3 p;
+  if (gl_VertexID>=wire+${roofBulbs}) {
+    // Spiral around the branch tips, using fewer bulbs per turn near the crown.
+    float t = 1.-pow(1.-(s-${roofBulbs}.)/${firBulbs}.,.62);
+    float a = 34.56*t+.7;
+    float r = .77*pow(1.-t,.76)+.025*sin(13.*s);
+    p = vec3(${firBase.join(",")})+vec3(r*cos(a),.47+2.36*t+.04*sin(3.*a),r*sin(a));
+  } else {
+    vec3 corner = vec3(-.205,2.276,.185);
+    p = corner + vec3(7.62*max(0.,s-56.)/54.,1.9*(1.-abs(min(s,56.)/28.-1.)),3.2*(min(s,56.)/28.-2.));
+    p.y -= .017*fract(s)*2.+(bulb ? .014 : 0.);
+  }
+  p.y *= pass;
+  p -= target;
+  gl_Position = vec4(dot(p,right)*2./width,dot(p,up)*2./width*size.x/size.y,-dot(p,eye)/22.,1.);
+  gl_PointSize = max(5.,.17*strandWidth/width);
+  float seed = fract(sin(s*19.17)*4732.);
+  float wave = sin(shimmer*(1.7+seed*2.3)+s*7.3);
+  intensity = bulb ? 1.-.62*pow(max(0.,wave),4.) : -1.;
+}`;
+export const strandFragment = `#version 300 es
+precision highp float;
+in float intensity;
+uniform float fog;
+out vec4 pixel;
+void main() {
+  if (intensity<0.) {
+    pixel = vec4(.094,.09,.08,.45);
+    return;
+  }
+  float r = length(gl_PointCoord-.5)*2.;
+  float aa = .5*fwidth(r);
+  float core = 1.-smoothstep(.2-aa,.2+aa,r);
+  float halo = exp(-5.5*r*r);
+  vec3 warm = mix(vec3(1.,.59,.16),vec3(1.,.96,.81),core);
+  pixel = vec4(warm,min(1.,core+.63*halo)*intensity*(1.-.32*fog));
 }`;
 
 // The lens ghosts: where on the axis from the Sun's disc through the frame's centre (0 at the disc), radius (picture

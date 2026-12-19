@@ -120,6 +120,8 @@ export function christmasSeason(time) {
   return md >= 1206 || md <= 106;
 }
 
+const festiveLights = sky => sky?.sun?.altitude < -3;
+
 export const DEFAULTS = {
   solar: { show: true, name: "Solar", color: "#d6a62c" },
   home: { name: "Home" },
@@ -2340,7 +2342,7 @@ export class EnergyFlowView {
     const altitude = sun?.altitude ?? 90;
     this.svg.style.setProperty("--ef-darkness", 1 - smoothstep(-13, 10, altitude));
     // Christmas lights are either on or off: on once the sun is a few degrees down, like a timer switch.
-    this.svg.classList.toggle("ef-xmas-lit", altitude < -3);
+    this.svg.classList.toggle("ef-xmas-lit", festiveLights(sky));
     this.svg.style.setProperty("--ef-starlight", 1 - smoothstep(-14, -5, altitude));
     const twilight = smoothstep(-13, -3, altitude) * (1 - smoothstep(-2, 8, altitude));
     this.svg.style.setProperty("--ef-twilight", twilight * visibility);
@@ -2505,13 +2507,15 @@ export class EnergyFlowView {
     this.alignBeats();
 
     // Festive decorations from 6 December to 6 January, unless switched off in the config (festive) or by a tap.
-    this.svg.classList.toggle("ef-christmas", cfg.festive !== false && christmasSeason(state.time));
+    const festive = cfg.festive !== false && christmasSeason(state.time);
+    this.svg.classList.toggle("ef-christmas", festive);
     this.svg.classList.toggle("ef-xmas-off", state.decorations === false);  // fades away (see the svg)
 
     const weather = WEATHERS.includes(state.weather) ? state.weather : "cloudy";
     this.rawWeather = weather;
     this.attr(this.svg, "data-weather", PICTURE_WEATHER[weather]);
     this.sceneUpdate({
+      festive, bulbs: festive && state.decorations !== false && state.lights !== false && festiveLights(state.sky),
       beatStart: this.beatStart, cycleDistance: this.cycleDistance,
       garage: open, ev: carIn === false && missing(state.evSoc) ? null : ev,
       evColor: rgb(toEv?.color ?? color.ev)?.map(c => c/255),

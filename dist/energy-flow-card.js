@@ -2831,6 +2831,7 @@ const finishes = {
   trim:     [0x17171a, 0x52555e],
   metal:    [0x676973, 0x9d9fa7],
   nickel:   [0x999ba3, 0xb5bac1],
+  fir:      [0x395b49, 0x41674d],
   solar:    [0x48484c, 0x808493],
   home:     [0x48484c, 0x808493],
   grid:     [0x48484c, 0x808493],
@@ -2853,6 +2854,73 @@ const chargerX = 2.22, chargerY = .835, carZ = -2.76;
 const rearAxle = 1.035, frontAxle = 4.23, wheelRadius = .355, archRadius = .389;
 const panelHeight = .54, trackDepth = .265;
 const packDepth = .16, packFront = packDepth+.012;
+
+// In the gap past the window, inside the card's crop even when the phone tilts.
+const firBase = [8.33,0,.73];
+
+// Separate, double-sided triangles so no branches are built or submitted out of season.
+// As in houseMesh: position, normal, UV (exposure along the bough, shoot tip), material.
+function firMesh() {
+  const data = [], id = Object.keys(finishes).indexOf("fir");
+  let seed = 74653;
+  const random = () => (seed = seed*16807%2147483647)/2147483647;
+  const radial = a => [Math.cos(a),0,Math.sin(a)];
+  function triangle(a,b,c,n,reach,tip) {
+    data.push(...a,...n,reach,0,id, ...b,...n,reach,0,id, ...c,...n,reach,tip,id);
+  }
+  const height = 2.88, crown = add(firBase,mul(Y,height));
+  for (let i=0; i<10; i++) {
+    const at = k => add(firBase,mul(radial(k*Math.PI/5),.063));
+    triangle(at(i),at(i+1),crown,radial((i+.5)*Math.PI/5),-1,0);
+  }
+  // A main shoot and two rows of shorter, rising tips form each flat spray.
+  function spray(root,axis,side,reach) {
+    const r = Math.min(.055,Math.hypot(...axis)*.24);
+    const normal = unit(add(unit(axis),mul(Y,.55+random())));
+    function blade(at,tip,across) {
+      triangle(sub(at,across),add(at,across),tip,normal,reach,1);
+    }
+    const end = add(root,axis);
+    blade(root,end,mul(side,r));
+    blade(root,end,mul(Y,r*.73));
+    for (const sign of [-1,1]) for (let k=0; k<4; k++) {
+      const t = .17*k+random()*.1;
+      const start = add(root,mul(axis,t));
+      const tip = add(add(start,mul(axis,.28+random()*.14)),
+        add(mul(side,sign*r*(1.8-t)),mul(Y,r*(random()-.27))));
+      blade(start,tip,mul(side,r*.54));
+    }
+  }
+  // Stagger successive whorls. Older limbs sweep down, then turn up at their ends.
+  for (let level=0; level<16; level++) {
+    const t = level/16, branches = 9-Math.floor(t*4);
+    const h = .5+t*2.32, radius = .83*(1-t)**.76;
+    for (let i=0; i<branches; i++) {
+      const a = level*2.4+(i+.42*random())*2*Math.PI/branches;
+      const out = radial(a), side = radial(a+Math.PI/2);
+      const length = radius*(.77+.25*random());
+      const base = add(firBase,mul(Y,h+random()*.095));
+      const droop = .54+random()*.26-.45*t;
+      function limb(s) {
+        return add(base,add(mul(out,length*s),mul(Y,length*s*(.45*s-droop))));
+      }
+      const steps = Math.ceil(3+length*5);
+      for (let k=0; k<steps; k++) {
+        const s = k/steps;
+        for (const sign of [-1,1]) {
+          const start = limb(s+.06*random());
+          const dir = unit(add(out,mul(side,sign*(.52+random()*.66))));
+          const span = (.065+length*.38)*(1-.57*s)*(.84+random()*.31);
+          const axis = mul(add(dir,mul(Y,.48*t+.48*s+random()*.46-.51)),span);
+          spray(start,axis,unit(cross(dir,Y)),s);
+        }
+      }
+      spray(limb(.77),add(mul(out,.31*length),mul(Y,.072+random()*.08)),side,1);
+    }
+  }
+  spray(add(crown,mul(Y,-.22)),mul(Y,.26),X,1);
+  return new Float32Array(data);
+}
 
 // A low-headroom door has two tracks. The hinges turn inside the opening,
 // while the top roller takes a tighter bend so the closed door sits flush.
@@ -3574,6 +3642,14 @@ uniform vec4 moon; // position, illumination, tilt (radians)
 uniform float moonlight;
 uniform sampler2D lunarMap;
 
+// Keep a hint of cool moonlight on charcoal after twilight in dark mode.
+// The warm windows and coloured power flows keep their own colours.
+vec3 nightLight(vec3 colour) {
+  float night = (1.-light)*(1.-smoothstep(0.,.36,day));
+  float grey = dot(colour,vec3(.2126,.7152,.0722));
+  return mix(colour,vec3(grey),.82*night);
+}
+
 uniform vec3 arc; // the arc's horizon, height and easing for this frame (scene.js)
 vec2 skyUV(vec3 ray) {
   return vec2(.5+${ARC.across}*(atan(ray.z,ray.x)+.19), arc.x-arc.y*sign(ray.y)*pow(abs(ray.y),arc.z));
@@ -3652,7 +3728,7 @@ vec3 sky(vec2 p, float aspect, bool camera) {
     lit += (sun+.58*day*cover)*glow(d*vec2(5.,9.))*vec3(.38,.328,.26)+snow*.13;
     col = mix(col,lit,(.09*haze+amount*.46)*(.69+.31*cover)*(1.-smoothstep(.23,.525,p.y)));
   }
-  return mix(col,vec3(.46,.49,.56)+light*.31,fog*.61);
+  return nightLight(mix(col,vec3(.46,.49,.56)+light*.31,fog*.61));
 }
 
 `;
@@ -3662,6 +3738,7 @@ ${common}
 ${atmosphere}
 in vec2 film;
 uniform sampler2D mirror;
+uniform float festive;
 
 // The mirror is rendered from below the floor. The cone of reflected light
 // widens away from the wall. Rain reduces the roughness and disturbs the normal.
@@ -3671,6 +3748,10 @@ vec3 floorColour(vec3 p) {
                        length(max(abs(p.xz-vec2(3.95,-7.68))-vec2(3.61,3.02),0.)));
   float occlusion = exp(-nearWall*1.15);
   vec3 col = base*(1.-(.46-.18*light)*occlusion-.24*exp(-nearWall*7.));
+  if (festive>.5) {
+    vec2 d = p.xz-vec2(${firBase[0]},${firBase[2]});
+    col *= 1.-.56*glow(d*1.65)-.39*glow(d*10.);
+  }
   col *= 1.-.28*(sun-daylightAt(p));
   col += snow*vec3(.24,.266,.3)*exp(-nearWall*.56);
 #if DETAIL < 2  // Low has no mirror
@@ -3698,6 +3779,57 @@ void main() {
   if (mist>0.) col = mix(col,floorColour(ground),mist);
   col *= 1.-.115*dot(p-vec2(.5,.602),p-vec2(.5,.602));
   pixel = vec4(col+grain()/255.,1.);
+}`;
+
+// Follow the underside of the garage roof in model space. One continuous
+// cable across both slopes and the eave, with a bulb in each shallow dip.
+const roofBulbs = 28*2+54, firBulbs = 82;
+const cableVertices = 2*roofBulbs+1, bulbCount = roofBulbs+firBulbs;
+const strandVertex = `#version 300 es
+uniform vec3 right, up, eye, target;
+uniform vec2 size;
+uniform float width, pass, strandWidth, shimmer;
+out float intensity;
+void main() {
+  const int wire = ${cableVertices};
+  bool bulb = gl_VertexID>=wire;
+  float s = bulb ? float(gl_VertexID-wire)+.5 : float(gl_VertexID)*.5;
+  vec3 p;
+  if (gl_VertexID>=wire+${roofBulbs}) {
+    // Spiral around the branch tips, using fewer bulbs per turn near the crown.
+    float t = 1.-pow(1.-(s-${roofBulbs}.)/${firBulbs}.,.62);
+    float a = 34.56*t+.7;
+    float r = .77*pow(1.-t,.76)+.025*sin(13.*s);
+    p = vec3(${firBase.join(",")})+vec3(r*cos(a),.47+2.36*t+.04*sin(3.*a),r*sin(a));
+  } else {
+    vec3 corner = vec3(-.205,2.276,.185);
+    p = corner + vec3(7.62*max(0.,s-56.)/54.,1.9*(1.-abs(min(s,56.)/28.-1.)),3.2*(min(s,56.)/28.-2.));
+    p.y -= .017*fract(s)*2.+(bulb ? .014 : 0.);
+  }
+  p.y *= pass;
+  p -= target;
+  gl_Position = vec4(dot(p,right)*2./width,dot(p,up)*2./width*size.x/size.y,-dot(p,eye)/22.,1.);
+  gl_PointSize = max(5.,.17*strandWidth/width);
+  float seed = fract(sin(s*19.17)*4732.);
+  float wave = sin(shimmer*(1.7+seed*2.3)+s*7.3);
+  intensity = bulb ? 1.-.62*pow(max(0.,wave),4.) : -1.;
+}`;
+const strandFragment = `#version 300 es
+precision highp float;
+in float intensity;
+uniform float fog;
+out vec4 pixel;
+void main() {
+  if (intensity<0.) {
+    pixel = vec4(.094,.09,.08,.45);
+    return;
+  }
+  float r = length(gl_PointCoord-.5)*2.;
+  float aa = .5*fwidth(r);
+  float core = 1.-smoothstep(.2-aa,.2+aa,r);
+  float halo = exp(-5.5*r*r);
+  vec3 warm = mix(vec3(1.,.59,.16),vec3(1.,.96,.81),core);
+  pixel = vec4(warm,min(1.,core+.63*halo)*intensity*(1.-.32*fog));
 }`;
 
 // The lens ghosts: where on the axis from the Sun's disc through the frame's centre (0 at the disc), radius (picture
@@ -3817,6 +3949,7 @@ uniform vec2 evMotion; // direction and beat, negative holds a steady light
 uniform vec3 evColor;
 uniform vec2 wallbox;
 uniform float pack2;
+uniform float bulbs;
 
 float shadow(vec2 p,vec2 halfSize,float spread) {
   vec2 dist = max(abs(p)-halfSize,0.);
@@ -4027,13 +4160,13 @@ void main() {
   float beam = daylightAt(world+.012*n);
   float key = max(0.,dot(n,source))*beam;
   float fill = .83+.246*n.y-.409*n.x-.179*n.z;
-  vec3 skyTint = mix(vec3(.66,.737,.916),vec3(1.),day);
+  vec3 skyTint = nightLight(mix(vec3(.66,.737,.916),vec3(1.),day));
   vec3 direct = mix(vec3(.79,.347,.12),vec3(.56,.517,.44),day);
   vec3 col = base*(fill*skyTint+key*direct);
   if (light>.5) col = mix(col,vec3(.80)+.18*(1.-exp(-max(col-.80,0.)*5.55)),step(.80,col));
   float alpha = 1.;
   if (mat==M_glass) {
-    col = panel(base*skyTint*.77,n);
+    col = nightLight(panel(base*skyTint*.77,n));
   } else if (mat==M_roof && n.y>.5) {
     vec2 centre = world.z < -4.48 ? vec2(3.95,-6.08) : vec2(3.61,-1.42);
     col *= 1.-.74*shadow(world.xz-centre,vec2(3.305,1.317),.054);
@@ -4048,6 +4181,7 @@ void main() {
   } else if (mat==M_porch) {
     col = base*(1.-.51*day);
   } else if (mat==M_shutter) {
+    col = nightLight(col);
     col *= .84-.46*exp(-abs(world.y-2.16)*8.)-.32*exp(-abs(abs(world.z+3.02)-2.347)*18.);
     // Only the part folding back into the bay passes into the lintel's shade.
     col *= 1.-.68*smoothstep(${trackDepth+.026},${trackDepth+.29},world.x);
@@ -4110,6 +4244,24 @@ void main() {
     vec3 body = colours[mat==M_led1 ? M_body1 : M_body2];
     vec3 sheen = (.07+.055*n.y)*skyTint+.045*environmentAt(reflect(-view,n));
     col = mix(body*(skyTint*(.8+.08*n.y)+.12*key)+sheen*(1.-body),base*1.055,lit);
+  } else if (mat==M_fir) {
+    float reach = max(0.,uv.x);
+    float tip = uv.y;
+    float needles = .74+.42*noiseAt(world.xz*88.+world.y*61.);
+    float ambient = .4+.41*day+.22*light;
+    col = base*needles*(ambient*(.48+.56*reach+.35*tip)+.6*key);
+    if (uv.x<0.) col = vec3(.23,.153,.092)*(.52+.4*day+.33*key);
+    else {
+      // Cool tips open to the sky, warm spill only on the house side.
+      col += (1.-day)*vec3(.065,.08,.1)*tip*reach;
+      col += vec3(.17,.106,.034)*bulbs*max(0.,-n.x)*reach;
+      // Catch snow in clumps on the outer fans, leaving shaded needles underneath.
+      if (snow>0.) {
+        float drift = noiseAt(world.xz*12.+world.y*17.);
+        float layer = smoothstep(.77,1.34,.53*drift+.46*n.y+.45*reach+.21*tip);
+        col = mix(col,vec3(.81,.857,.93)*skyTint*needles*(.63+.32*reach),layer*.92);
+      }
+    }
   } else if (mat==M_metal || mat==M_nickel) {
     vec3 ray = reflect(-view,n);
     vec3 env = mix(vec3(.094),environmentAt(ray),smoothstep(-.55,.33,ray.y));
@@ -4121,12 +4273,17 @@ void main() {
   }
   // Illumination from the strip under the porch, evaluated in metres.
   bool wire = mat>=M_solar;
+  if (bulbs>.5 && mat==M_wall) {
+    float gap = n.z>.9 ? 2.28-world.y : 4.18-.594*abs(world.z+3.02)-world.y;
+    if (world.z> -6.1 && (n.z>.9 || n.x<-.9))
+      col += vec3(.22,.128,.045)*exp(-abs(gap)*6.);
+  }
   if (!wire && world.z< -6.2 && world.x<.585 && world.y<2.206 && mat!=M_window) {
     vec3 lamp = vec3(-.16,2.212,clamp(world.z,-7.73,-6.93))-world;
     float spill = max(0.,dot(n,normalize(lamp))) * smoothstep(.0,.37,lamp.y);
     col += vec3(1.,.783,.61)*spill*(.28-.183*day)/(.45+dot(lamp,lamp));
   }
-  if (!wire && snow>0. && n.y>.45 && (mat<M_shutter || mat>M_indicator) && mat!=M_window) {
+  if (!wire && snow>0. && n.y>.45 && (mat<M_shutter || mat>M_indicator) && mat!=M_window && mat!=M_fir) {
     float dust = cloud(world.xz*vec2(1.4,3.2));
     float layer = mat==M_glass ? .76*smoothstep(.59,.81,dust+.22*pow(uv.y,4.)) : .76;
     col = mix(col,vec3(.81,.857,.93)*skyTint*(.81+.24*dust),layer*snow);
@@ -4285,6 +4442,7 @@ function uniforms(state) {
   const level = pack => saturate((pack?.soc ?? 0)/100);
   return {
     ...(sky?.horizon && starView(sky)),
+    festive: +!!state.festive, bulbs: +!!state.bulbs,
     twinkle: 1-smooth(.05,.4,cover), snowfall: state.snowfall ?? 1,
     cover, wet, storm: +(weather==="storm"), fog: +(weather==="fog"), snow: +(weather==="snow"),
     day: smooth(-12,12,sun.altitude), dusk: smooth(-12,-3,sun.altitude)*(1-smooth(-2,9,sun.altitude))*(1-wet*.74),
@@ -4321,7 +4479,7 @@ function pace(values, detail) {
   const falling = values.wet>0 || values.snow*values.snowfall>0;
   const low = detail==="low", fps = (DETAILS[detail] ?? DETAILS.high).fps;  // [flowing or falling, starry, otherwise]
   return {
-    moving: flowing || falling || !low && (values.cover>0 || starry),
+    moving: flowing || falling || !low && (values.cover>0 || starry || !!values.bulbs),
     fps: flowing || values.wet || values.snow ? fps[0] : starry ? fps[1] : fps[2],
   };
 }
@@ -4592,15 +4750,40 @@ function renderer(gl, { lunar, stars }, routes) {
   const depthPass = program(gl,vertex,depthOnly);
   const mesh = houseMesh(routes);
   const all = mesh.indices.length, [from,to] = linesSpan(mesh), near = occluders(mesh);
-  const vao = gl.createVertexArray();
-  gl.bindVertexArray(vao);
-  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
-  gl.bufferData(gl.ARRAY_BUFFER,mesh.vertices,gl.STATIC_DRAW);
+  function vertexArray(vertices) {
+    const array = gl.createVertexArray();
+    gl.bindVertexArray(array);
+    gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STATIC_DRAW);
+    for (const [i,count,offset] of [[0,3,0],[1,3,3],[2,2,6],[3,1,8]]) {
+      gl.enableVertexAttribArray(i);
+      gl.vertexAttribPointer(i,count,gl.FLOAT,false,36,offset*4);
+    }
+    return array;
+  }
+  const vao = vertexArray(mesh.vertices);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,Uint16Array.from([...mesh.indices,...near]),gl.STATIC_DRAW);  // the occluders after
-  for (const [i,count,offset] of [[0,3,0],[1,3,3],[2,2,6],[3,1,8]]) {
-    gl.enableVertexAttribArray(i);
-    gl.vertexAttribPointer(i,count,gl.FLOAT,false,36,offset*4);
+  let fir, firCount, strand;
+  function drawFir() {
+    if (!fir) {
+      const vertices = firMesh();
+      fir = vertexArray(vertices);
+      firCount = vertices.length/9;
+    }
+    gl.bindVertexArray(fir);
+    gl.drawArrays(gl.TRIANGLES,0,firCount);
+  }
+  function drawLights(values, viewportWidth) {
+    strand ??= program(gl,strandVertex,strandFragment);
+    values.strandWidth = viewportWidth;
+    strand(values);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.drawArrays(gl.LINE_STRIP,0,cableVertices);
+    gl.drawArrays(gl.POINTS,cableVertices,bulbCount);
+    gl.depthMask(true);
+    gl.disable(gl.DEPTH_TEST);
   }
   const starArray = gl.createVertexArray();
   gl.bindVertexArray(starArray);
@@ -4638,9 +4821,10 @@ function renderer(gl, { lunar, stars }, routes) {
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,sunDepth,0);
   gl.drawBuffers([gl.NONE]);
   gl.readBuffer(gl.NONE);
-  let lastSun, lastShadowDoor;
+  let lastSun, lastShadowDoor, lastFir;
   function updateShadow(values) {
-    if (!values.sun || lastShadowDoor===values.rollers && lastSun?.every((v,i) => v===values.source[i])) return;
+    if (!values.sun || lastFir===values.festive && lastShadowDoor===values.rollers && lastSun?.every((v,i) => v===values.source[i])) return;
+    lastFir = values.festive;
     lastSun = values.source;
     lastShadowDoor = values.rollers;
     gl.bindFramebuffer(gl.FRAMEBUFFER,sunBuffer);
@@ -4652,6 +4836,7 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.bindVertexArray(vao);
     shadow(values);
     gl.drawElements(gl.TRIANGLES,mesh.flatEnd,gl.UNSIGNED_SHORT,0);
+    if (values.festive) drawFir();
     gl.bindVertexArray(null);
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.disable(gl.DEPTH_TEST);
@@ -4684,8 +4869,10 @@ function renderer(gl, { lunar, stars }, routes) {
     house(values);
     for (const [start,end] of spans)
       if (end>start) gl.drawElements(gl.TRIANGLES,end-start,gl.UNSIGNED_SHORT,start*2);
-    gl.bindVertexArray(null);
     gl.disable(gl.CULL_FACE);
+    // Only the opaque house and its reflection start at index zero.
+    if (values.festive && spans[0][0]===0) drawFir();
+    gl.bindVertexArray(null);
     gl.disable(gl.DEPTH_TEST);
   }
   // The occluders' depth alone first, a little further off. The mesh lies some three deep where the arrays are, and
@@ -4722,6 +4909,7 @@ function renderer(gl, { lunar, stars }, routes) {
       gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.BLEND);
       drawHouse(house,values,-1,[0,end]);
+      if (values.bulbs) drawLights(values,rw);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolved);
       gl.blitFramebuffer(0,0,rw,rh,0,0,rw,rh,gl.COLOR_BUFFER_BIT,gl.NEAREST);
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);
@@ -4757,6 +4945,7 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.depthMask(true);
     gl.depthFunc(gl.LESS);
     gl.disable(gl.DEPTH_TEST);
+    if (values.bulbs) drawLights(values,w);
     drawHouse(house,values,1,[from,to]);
     if (values.sun>.4 && values.flare>0) {
       if (!detail.ghosts) return;
@@ -4903,6 +5092,7 @@ function createEnergyScene(canvas, options={}) {
     values.evMotion = [direction,still.matches ? -1 : beat];
     orient(values,45+yaw,state.elevation+pitch);
     values.clock = time;
+    values.shimmer = still.matches || state.detail==="low" ? 0 : time;
     values.size = [canvas.width,canvas.height];
     // Ease from the card's close crop to a view centred on both buildings.
     const aspect = canvas.width/canvas.height;
@@ -5205,6 +5395,8 @@ function christmasSeason(time) {
   const day = new Date(time ?? Date.now()), md = (day.getMonth() + 1) * 100 + day.getDate();
   return md >= 1206 || md <= 106;
 }
+
+const festiveLights = sky => sky?.sun?.altitude < -3;
 
 const DEFAULTS = {
   solar: { show: true, name: "Solar", color: "#d6a62c" },
@@ -7426,7 +7618,7 @@ class EnergyFlowView {
     const altitude = sun?.altitude ?? 90;
     this.svg.style.setProperty("--ef-darkness", 1 - smoothstep(-13, 10, altitude));
     // Christmas lights are either on or off: on once the sun is a few degrees down, like a timer switch.
-    this.svg.classList.toggle("ef-xmas-lit", altitude < -3);
+    this.svg.classList.toggle("ef-xmas-lit", festiveLights(sky));
     this.svg.style.setProperty("--ef-starlight", 1 - smoothstep(-14, -5, altitude));
     const twilight = smoothstep(-13, -3, altitude) * (1 - smoothstep(-2, 8, altitude));
     this.svg.style.setProperty("--ef-twilight", twilight * visibility);
@@ -7591,13 +7783,15 @@ class EnergyFlowView {
     this.alignBeats();
 
     // Festive decorations from 6 December to 6 January, unless switched off in the config (festive) or by a tap.
-    this.svg.classList.toggle("ef-christmas", cfg.festive !== false && christmasSeason(state.time));
+    const festive = cfg.festive !== false && christmasSeason(state.time);
+    this.svg.classList.toggle("ef-christmas", festive);
     this.svg.classList.toggle("ef-xmas-off", state.decorations === false);  // fades away (see the svg)
 
     const weather = WEATHERS.includes(state.weather) ? state.weather : "cloudy";
     this.rawWeather = weather;
     this.attr(this.svg, "data-weather", PICTURE_WEATHER[weather]);
     this.sceneUpdate({
+      festive, bulbs: festive && state.decorations !== false && state.lights !== false && festiveLights(state.sky),
       beatStart: this.beatStart, cycleDistance: this.cycleDistance,
       garage: open, ev: carIn === false && missing(state.evSoc) ? null : ev,
       evColor: rgb(toEv?.color ?? color.ev)?.map(c => c/255),
@@ -10602,11 +10796,11 @@ class EnergyFlowCard extends HTMLElement {
         .stage > svg { display: block; width: 100%; height: auto; fill: #000; stroke: none; stroke-width: 1; stroke-linecap: butt; stroke-linejoin: miter; letter-spacing: normal; }
         .efc-cog { position: absolute; top: 6px; right: 6px; z-index: 4; width: 28px; height: 28px; padding: 0;
           display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent;
-          color: rgba(255, 255, 255, .26); filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .32));
+          color: rgba(255, 255, 255, .13);
           cursor: pointer; transition: background .16s, color .16s; }
         .efc-cog::after { content: ""; position: absolute; inset: -8px; }
         .efc-cog svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
-        .light .efc-cog { color: rgba(20, 23, 28, .22); filter: drop-shadow(0 1px 1.5px rgba(255, 255, 255, .4)); }
+        .light .efc-cog { color: rgba(20, 23, 28, .13); }
         .efc-cog:hover, .efc-cog:focus-visible, .efc-cog[aria-expanded="true"] {
           background: rgba(8, 10, 13, .36); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
           color: rgba(255, 255, 255, .9); filter: none; outline: none; }
