@@ -245,6 +245,14 @@ function tallFrame(values, aspect) {
   values.target = [...CARD_TARGET];
   values.box = [0,1,(1-share)/2,share];
 }
+// The card's box wherever a dashboard puts it (state.fillBox: [left, width, top, height] as shares of the frame, the
+// box in the card's shape): the card's crop there, the scene going on all round it.
+function boxFrame(values, aspect, [left,share,top,tall]) {
+  const high = CARD_TALL/tall, wide = high*aspect, across = (left+share/2-.5)*wide, down = (top+tall/2-.5)*high;
+  values.width = wide;
+  values.target = CARD_TARGET.map((v,i) => v-across*values.right[i]+down*values.up[i]);
+  values.box = [left,share,top,tall];
+}
 // A share of the frame to one of the card's box (fillFrame), for what the card lays over the scene.
 const inBox = ([u,v], [left,share,top=0,tall=1]) => [(u-left)/share,(v-top)/tall];
 
@@ -700,9 +708,10 @@ export function createEnergyScene(canvas, options={}) {
     values.width = state.width ?? Math.max(10.05,aspect*(11.83-.56*wide));
     values.target = state.target ?? [3.55,2.36,-5.33*wide];
     values.box = [0,1,0,1];
-    const tall = state.fill && aspect<CARD_ASPECT;
-    if (state.fill && aspect>FILL_ASPECT || tall) {
-      if (tall) tallFrame(values,aspect);
+    const placed = state.fill && state.fillBox?.length===4, tall = state.fill && aspect<CARD_ASPECT;
+    if (placed || state.fill && aspect>FILL_ASPECT || tall) {
+      if (placed) boxFrame(values,aspect,state.fillBox);
+      else if (tall) tallFrame(values,aspect);
       else fillFrame(values,aspect);
       // the Sun and Moon over the card's box, where they are in the card
       values.arc = arcFor(0);
