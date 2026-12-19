@@ -88,6 +88,7 @@ function uniforms(state) {
     charge: [level(battery1),level(battery2)], storage: [battery1?.power ?? 0,battery2?.power ?? 0],
     power: [state.solar ?? 0,state.home ?? 0,state.grid ?? 0],
     ev: state.garage ? state.ev : 0,
+    pack2: state.pack2===false ? 0 : 1,  // battery 2 on the wall, unless the card leaves it out
     evColor: state.ev == null || !state.evColor ? [.4,.98,.74] : state.evColor,
   };
 }

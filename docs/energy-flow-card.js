@@ -3491,10 +3491,13 @@ layout(location=2) in vec2 tex;
 layout(location=3) in float id;
 ${solarProjection}
 ${moveShutter}
+uniform float pack2; // 0 when battery 2 is not there: it casts no shadow either
 void main() {
   vec3 p = position, n = vec3(0.);
   articulate(p,n);
-  gl_Position = id>${firstLine-.5} ? vec4(0.,0.,2.,1.) : vec4(fromSun(p),1.);
+  int m = int(id);
+  bool gone = pack2<.5 && (${["body2","face2","led2"].map(n => `m==${Object.keys(finishes).indexOf(n)}`).join(" || ")});
+  gl_Position = id>${firstLine-.5} || gone ? vec4(0.,0.,2.,1.) : vec4(fromSun(p),1.);
 }`;
 const depthOnly = `#version 300 es
 precision highp float;
@@ -3744,6 +3747,7 @@ layout(location=3) in float id;
 uniform vec3 right, up, eye, target;
 uniform vec2 size;
 uniform float width, pass;
+uniform float pack2; // 0 when battery 2 is not there: its pack, glass, light and power line leave the wall
 uniform vec3 colours[${names.length}];
 uniform vec2 wallbox; // how far the wallbox moves on the bay wall to stay in view (scene.js): along, up
 uniform vec3 lift; // how far the solar line's elbow moves from where it is laid, to face the camera as it turns
@@ -3768,6 +3772,10 @@ void main() {
   uv = tex;
   base = colours[mat];
   vec3 p = world*vec3(1.,pass,1.)-target;
+  if (pack2<.5 && (${["body2","face2","led2","pack2"].map(n => `mat==${names.indexOf(n)}`).join(" || ")})) {
+    gl_Position = vec4(0.,0.,2.,1.);  // beyond the far plane: not drawn
+    return;
+  }
   gl_Position = vec4(dot(p,right)*2./width, dot(p,up)*2./width*size.x/size.y,
                      -dot(p,eye)/22.,1.);
 }`;
@@ -3789,6 +3797,7 @@ uniform vec2 pulseBeat; // distance since the last junction crossing, cycle dist
 uniform vec2 evMotion; // direction and beat, negative holds a steady light
 uniform vec3 evColor;
 uniform vec2 wallbox;
+uniform float pack2;
 
 float shadow(vec2 p,vec2 halfSize,float spread) {
   vec2 dist = max(abs(p)-halfSize,0.);
@@ -3867,7 +3876,7 @@ vec3 facade(vec3 col) {
     // Occlusion beneath the eaves, behind both packs and around the sill.
     col *= 1.-.61*exp(-abs(world.y-2.4)*6.);
     col *= 1.-.73*shadow(world.xy-vec2(.84,.722),vec2(.41,.727),.078);
-    col *= 1.-.73*shadow(world.xy-vec2(2.,.661),vec2(.38,.66),.078);
+    col *= 1.-.73*pack2*shadow(world.xy-vec2(2.,.661),vec2(.38,.66),.078);
     col *= 1.-.52*shadow(world.xy-vec2(3.098,1.271),vec2(.167,.337),.058);
     col *= 1.-.31*lineFade*exp(-sq((world.x-3.1)*11.));
     col *= 1.-.17*shadow(world.xy-vec2(6.02,1.375),vec2(.94,.725),.03);
@@ -4267,6 +4276,7 @@ function uniforms(state) {
     charge: [level(battery1),level(battery2)], storage: [battery1?.power ?? 0,battery2?.power ?? 0],
     power: [state.solar ?? 0,state.home ?? 0,state.grid ?? 0],
     ev: state.garage ? state.ev : 0,
+    pack2: state.pack2===false ? 0 : 1,  // battery 2 on the wall, unless the card leaves it out
     evColor: state.ev == null || !state.evColor ? [.4,.98,.74] : state.evColor,
   };
 }
@@ -6544,6 +6554,7 @@ class EnergyFlowView {
     svg.classList.toggle("ef-no-solar", !cfg.solar.show);
     svg.classList.toggle("ef-no-b1", !cfg.battery1.show);
     svg.classList.toggle("ef-no-b2", !cfg.battery2.show);
+    this.sceneUpdate({ pack2: !!cfg.battery2.show });  // the 3D scene's pack leaves the wall too
     svg.classList.toggle("ef-light", !!cfg.light);  // changes seldom: restyling the whole picture once is fine
     // the car in the garage, a sedan or an SUV: one picture shows (an attribute, written only when it changes);
     // a config without a car, such as one a page builds for the view itself, gets the sedan

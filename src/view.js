@@ -1565,6 +1565,7 @@ export class EnergyFlowView {
     svg.classList.toggle("ef-no-solar", !cfg.solar.show);
     svg.classList.toggle("ef-no-b1", !cfg.battery1.show);
     svg.classList.toggle("ef-no-b2", !cfg.battery2.show);
+    this.sceneUpdate({ pack2: !!cfg.battery2.show });  // the 3D scene's pack leaves the wall too
     svg.classList.toggle("ef-light", !!cfg.light);  // changes seldom: restyling the whole picture once is fine
     // the car in the garage, a sedan or an SUV: one picture shows (an attribute, written only when it changes);
     // a config without a car, such as one a page builds for the view itself, gets the sedan

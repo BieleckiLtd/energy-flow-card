@@ -49,10 +49,13 @@ layout(location=2) in vec2 tex;
 layout(location=3) in float id;
 ${solarProjection}
 ${moveShutter}
+uniform float pack2; // 0 when battery 2 is not there: it casts no shadow either
 void main() {
   vec3 p = position, n = vec3(0.);
   articulate(p,n);
-  gl_Position = id>${firstLine-.5} ? vec4(0.,0.,2.,1.) : vec4(fromSun(p),1.);
+  int m = int(id);
+  bool gone = pack2<.5 && (${["body2","face2","led2"].map(n => `m==${Object.keys(finishes).indexOf(n)}`).join(" || ")});
+  gl_Position = id>${firstLine-.5} || gone ? vec4(0.,0.,2.,1.) : vec4(fromSun(p),1.);
 }`;
 export const depthOnly = `#version 300 es
 precision highp float;
