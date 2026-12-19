@@ -4365,27 +4365,35 @@ function blocks([lo,hi], from, eye) {
 }
 
 // Where the wallbox may go on the bay wall ([along, up], metres from its place; + deeper into the bay), nearest first:
-// up to a metre towards the doorway or 2.5 m deeper, and up to half a metre higher (moving up counts double).
+// up to a metre towards the doorway, as deep as the back wall allows, and up to 0.8 m higher (moving up counts double).
 const WALLBOX_PLACES = [];
-for (let i=-20; i<=50; i++) for (let j=0; j<=10; j++) WALLBOX_PLACES.push([i*.05,j*.05]);
+for (let i=-10; i<=44; i++) for (let j=0; j<=8; j++) WALLBOX_PLACES.push([i*.1,j*.1]);
 WALLBOX_PLACES.sort((a,b) => Math.abs(a[0])+2*a[1]-Math.abs(b[0])-2*b[1] || b[0]-a[0]);
-// How far the wallbox moves on the bay wall to stay in view for this frame's camera (values, see project): the
-// nearest place where all of its front shows through the doorway (under the lintel, past the jambs), past the car and
-// inside the frame. It stays put when it shows already, or when nowhere does.
+// Where the wallbox goes on the bay wall to stay in view for this frame's camera (values, see project): the nearest
+// place where all of its front shows through the doorway (under the lintel, past the jambs), past the car and inside
+// the frame; failing that, where most of it shows. It stays put when it shows already. Null where none of it can.
 function wallboxSlide(values) {
   const { centre, width, height } = garageBay;
   const aspect = values.size[0]/values.size[1];
   const flat = ([x,y]) => [x*aspect,y];
   const doorway = [[-1,height],[1,height],[1,0],[-1,0]].map(([side,y]) => flat(project([0,y,centre+side*width/2],values)));
   const front = bayWallZ+.171, margin = .012;
-  const shows = (dx,dy) => [[-1,-1],[1,-1],[1,1],[-1,1]].every(([sx,sy]) => {
-    const corner = [chargerX+dx+sx*.105,chargerY+dy+sy*.146,front], [u,v] = project(corner,values);
+  // the share of nine points over its front that show
+  const shows = (dx,dy) => [-1,0,1].flatMap(sx => [-1,0,1].map(sy => [sx,sy])).filter(([sx,sy]) => {
+    const point = [chargerX+dx+sx*.105,chargerY+dy+sy*.146,front], [u,v] = project(point,values);
     return u>margin && u<1-margin && v>margin && v<1-margin && outside(flat([u,v]),doorway)< -margin
-      && !CAR_BOXES.some(box => blocks(box,corner,values.eye));
-  });
-  for (const [dx,dy] of WALLBOX_PLACES) if (shows(dx,dy)) return [dx,dy];
-  return [0,0];
+      && !CAR_BOXES.some(box => blocks(box,point,values.eye));
+  }).length/9;
+  let best = null, most = 0;
+  for (const place of WALLBOX_PLACES) {
+    const share = shows(...place);
+    if (share===1) return place;
+    if (share>most) [best,most] = [place,share];
+  }
+  return best;
 }
+
+const WALLBOX_GLIDE = 900;  // ms
 
 // How far the solar line's elbow is lifted towards the camera at rest (model.js: .218 across, .09 up).
 const ELBOW_LIFT = .321;
@@ -4805,8 +4813,30 @@ function createEnergyScene(canvas, options={}) {
     const resting = [-Math.SQRT1_2*Math.cos(rest),Math.sin(rest),Math.SQRT1_2*Math.cos(rest)];
     values.lift = values.eye.map((v,i) => ELBOW_LIFT*(v-resting[i]));
     values.flare = values.sun>0 ? sunShows(values) : 0;
-    values.wallbox = wallboxSlide(values);
+    values.wallbox = box.at;
     values.lineFade = (1-smooth(16,30,Math.abs(yaw)))*(1-smooth(16,30,Math.abs(pitch)));
+  }
+  // The wallbox's place on the bay wall (wallboxSlide): looked for again only once the camera has settled, then
+  // glided to over WALLBOX_GLIDE ms from wherever it is; the first place is taken at once.
+  const box = { at: [0,0], from: [0,0], to: null, start: 0, key: "" };
+  function placeWallbox(now) {
+    const key = `${yaw} ${pitch} ${canvas.width} ${canvas.height}`;
+    if (yaw===aimX && pitch===aimY && key!==box.key) {
+      box.key = key;
+      frameValues(now);
+      const to = wallboxSlide(values);
+      if (to && (!box.to || to[0]!==box.to[0] || to[1]!==box.to[1])) {
+        const first = !box.to;
+        box.to = to;
+        box.from = [...box.at];
+        box.start = now;
+        if (first || still.matches) box.at = [...to];
+      }
+    }
+    if (!box.to || (box.at[0]===box.to[0] && box.at[1]===box.to[1])) return false;
+    const t = Math.min(1,(now-box.start)/WALLBOX_GLIDE), e = t*t*t*(t*(6*t-15)+10);
+    box.at = t<1 ? box.from.map((v,i) => v+(box.to[i]-v)*e) : [...box.to];
+    return t<1;
   }
   function render(now) {
     frame = 0;
@@ -4827,14 +4857,15 @@ function createEnergyScene(canvas, options={}) {
       }
     }
     lastMotion = yaw===aimX && pitch===aimY ? 0 : now;
+    const gliding = placeWallbox(now);
     view();
     const { moving: busy, fps } = pace(values,state.detail);
     const tracing = previewCable(now);
     const moving = !still.matches && (busy || tracing);
     const lifting = travel!==(state.garage ? 1 : 0);
     const detail = detailOf(state);
-    if (moving || lastMotion || lifting) frame = requestAnimationFrame(render);
-    const rate = orbiting || lifting ? detail.orbit : tracing ? detail.fps[0] : fps;
+    if (moving || lastMotion || lifting || gliding) frame = requestAnimationFrame(render);
+    const rate = orbiting || lifting || gliding ? detail.orbit : tracing ? detail.fps[0] : fps;
     if (frame && last && now-last<1000/rate-1) return;
     moveDoor(now);
     const dt = moving && last ? Math.min(.2,(now-last)/1000) : 0;
