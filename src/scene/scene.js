@@ -596,10 +596,19 @@ export function createEnergyScene(canvas, options={}) {
     viewed = key;
     options.onView?.();
   }
-  sceneAssets().then((a) => {
+  // How far the scene is from its first frame (0..1), for the card's progress bar: the assets decoded, the shaders
+  // built (a frame is let through first, so the bar shows the step before the main thread compiles), then drawn.
+  let shown = false;
+  const progress = f => { if (!gone) options.onProgress?.(f); };
+  progress(.1);
+  sceneAssets().then(async (a) => {
+    if (gone) return;
+    progress(.4);
+    await new Promise(r => requestAnimationFrame(() => setTimeout(r)));
     if (gone) return;
     loaded = a;
     if (!gl.isContextLost()) draw = renderer(gl,a,options.routes);
+    progress(.75);
     refresh();
   });
   function aim(x,y) {
@@ -720,6 +729,10 @@ export function createEnergyScene(canvas, options={}) {
     last = now;
     frameValues(now);
     draw(values,detail);
+    if (!shown) {
+      shown = true;
+      progress(1);
+    }
   }
   function refresh() {
     cancelAnimationFrame(frame);

@@ -4784,10 +4784,19 @@ function createEnergyScene(canvas, options={}) {
     viewed = key;
     options.onView?.();
   }
-  sceneAssets().then((a) => {
+  // How far the scene is from its first frame (0..1), for the card's progress bar: the assets decoded, the shaders
+  // built (a frame is let through first, so the bar shows the step before the main thread compiles), then drawn.
+  let shown = false;
+  const progress = f => { if (!gone) options.onProgress?.(f); };
+  progress(.1);
+  sceneAssets().then(async (a) => {
+    if (gone) return;
+    progress(.4);
+    await new Promise(r => requestAnimationFrame(() => setTimeout(r)));
     if (gone) return;
     loaded = a;
     if (!gl.isContextLost()) draw = renderer(gl,a,options.routes);
+    progress(.75);
     refresh();
   });
   function aim(x,y) {
@@ -4908,6 +4917,10 @@ function createEnergyScene(canvas, options={}) {
     last = now;
     frameValues(now);
     draw(values,detail);
+    if (!shown) {
+      shown = true;
+      progress(1);
+    }
   }
   function refresh() {
     cancelAnimationFrame(frame);
@@ -5002,6 +5015,7 @@ const SHORTEST_CYCLE = 275;  // very short routes should not flash rapidly
 const LANE_FADE = 700;  // ms: a lane going away has faded (.ef-line's .55 s slide and .4 s fade in the svg)
 const LANE_GAP = 19;  // between neighbouring lanes on the wall, in the picture's own units
 const MOON_RADIUS = 22;
+const LOAD_LIMIT = 10000;  // ms: the 3D scene's readings show by then even if it has not drawn
 const HORIZON = -.27;  // the apparent centre is just below the horizon when the upper edge rises
 const GRID_FLOWS = ["grid", "grid2", "grid3", "grid4"];
 const EV_FLOWS = ["ev", "ev2", "ev3", "ev4"];
@@ -6688,11 +6702,13 @@ class EnergyFlowView {
       canvas.className = "ef-scene";
       canvas.setAttribute("aria-hidden", "true");
       canvas.style.cssText = "position:absolute;pointer-events:none";
+      this.startLoading(canvas);
       try {
         this.scene = createEnergyScene(canvas, { light: !!this.cfg.light, pointer: this.svg.parentNode, routes: this.sceneRoutes,
-          onView: () => this.placeLeads(), ...this.sceneState });
+          onView: () => this.placeLeads(), onProgress: (f) => this.loadProgress(f), ...this.sceneState });
       } catch {
         this.sceneFailed = true;
+        this.endLoading(true);
         return;
       }
       this.sceneCanvas = canvas;
@@ -6727,7 +6743,64 @@ class EnergyFlowView {
     this.drops?.retake();
   }
 
+  // While the 3D scene loads, a thin bar shows how far it has got; the scene, the labels and their leaders stay
+  // unseen until its first frame is drawn and the first readings are in, then all fade in together (at the latest
+  // after LOAD_LIMIT, so a scene that never draws still shows the readings).
+  startLoading(canvas) {
+    this.endLoading(true);
+    this.loadScene = 0;
+    const box = this.loader = document.createElement("div");
+    box.setAttribute("role", "progressbar");
+    box.setAttribute("aria-label", "Loading");
+    box.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;display:flex;align-items:center;"
+      + "justify-content:center;pointer-events:none;transition:opacity .3s";
+    const track = document.createElement("div");
+    track.style.cssText = "position:relative;width:28%;height:3px;border-radius:2px;overflow:hidden;"
+      + "background:color-mix(in srgb,currentColor 15%,transparent)";
+    const fill = this.loaderFill = document.createElement("div");
+    fill.style.cssText = "position:absolute;inset:0;border-radius:2px;background:currentColor;opacity:.6;"
+      + "transform-origin:left;transform:scaleX(0);transition:transform .4s ease-out";
+    track.append(fill);
+    box.append(track);
+    this.overlay(box, 4);
+    canvas.style.opacity = "0";
+    this.fadeWithLines(this.lineShown ?? 1);
+    this.loadTimer = setTimeout(() => this.endLoading(), LOAD_LIMIT);
+  }
+
+  loadProgress(f) {
+    this.loadScene = Math.max(this.loadScene ?? 0, f);
+    this.showLoad();
+  }
+
+  showLoad() {
+    if (!this.loader) return;
+    const done = .85 * this.loadScene + (this.readingsIn ? .15 : 0);
+    this.loaderFill.style.transform = `scaleX(${done.toFixed(3)})`;
+    if (this.loadScene >= 1 && this.readingsIn) this.endLoading();
+  }
+
+  endLoading(now = false) {
+    clearTimeout(this.loadTimer);
+    const box = this.loader;
+    if (!box) return;
+    this.loader = this.loaderFill = null;
+    const fade = now ? "" : "opacity .5s", faded = [this.sceneCanvas, this.labelBox].filter(Boolean);
+    for (const el of faded) el.style.transition = fade;
+    if (this.sceneCanvas) this.sceneCanvas.style.opacity = "";
+    this.fadeWithLines(this.lineShown ?? 1);
+    if (now) box.remove();
+    else {
+      box.style.opacity = "0";
+      setTimeout(() => {
+        box.remove();
+        for (const el of faded) el.style.transition = "";
+      }, 500);
+    }
+  }
+
   sceneGone() {
+    this.endLoading(true);
     if (!this.scene) return;
     this.scene.destroy();
     this.sceneResizer?.disconnect();
@@ -6793,6 +6866,8 @@ class EnergyFlowView {
   fadeWithLines(fade) {
     const box = this.labelBox;
     if (!box) return;
+    this.lineShown = fade;
+    if (this.loader) fade = 0;  // unseen until the 3D scene has loaded (startLoading)
     const opacity = fade >= 1 ? "" : String(Math.round(fade * 100) / 100);
     if (box.style.opacity !== opacity) box.style.opacity = opacity;
     const hidden = fade <= 0 ? "hidden" : "";
@@ -7325,6 +7400,11 @@ class EnergyFlowView {
   // weather is one of WEATHERS; sky is energySky()'s result, or null for a plain daytime sky; time (ms) is the moment
   // shown, for the seasonal decorations; temperature (°C) brings heat shimmer or frost.
   update(state) {
+    if (!this.readingsIn && [state.solar, state.grid, state.home, state.battery1?.power, state.battery2?.power]
+      .some((v) => !missing(v))) {
+      this.readingsIn = true;
+      this.showLoad();
+    }
     const cfg = this.cfg, color = this.colors;
     const b1 = cfg.battery1.show ? state.battery1 || {} : {}, b2 = cfg.battery2.show ? state.battery2 || {} : {};
     const solar = cfg.solar.show ? Math.max(0, flow(state.solar)) : 0;
