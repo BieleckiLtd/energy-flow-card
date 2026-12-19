@@ -48,7 +48,6 @@ uniform vec2 storage;
 uniform vec2 pulseBeat; // distance since the last junction crossing, cycle distance
 uniform vec2 evMotion; // direction and beat, negative holds a steady light
 uniform vec3 evColor;
-uniform float lineFade; // the power lines fade out as the camera turns far from the picture's view
 
 float shadow(vec2 p,vec2 halfSize,float spread) {
   vec2 dist = max(abs(p)-halfSize,0.);
@@ -129,7 +128,7 @@ vec3 facade(vec3 col) {
     col *= 1.-.73*shadow(world.xy-vec2(.84,.722),vec2(.41,.727),.078);
     col *= 1.-.73*shadow(world.xy-vec2(2.,.661),vec2(.38,.66),.078);
     col *= 1.-.52*shadow(world.xy-vec2(3.098,1.271),vec2(.167,.337),.058);
-    col *= 1.-.31*exp(-sq((world.x-3.1)*11.));
+    col *= 1.-.31*lineFade*exp(-sq((world.x-3.1)*11.));
     col *= 1.-.17*shadow(world.xy-vec2(6.02,1.375),vec2(.94,.725),.03);
     col += vec3(.027,.017,.008)*glow((world.xy-vec2(6.02,1.375))*.91);
   } else if (N.x<-.9) {

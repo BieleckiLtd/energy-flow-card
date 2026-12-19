@@ -126,10 +126,50 @@ export function project(point, { right, up, target, width, size: [w,h] }) {
 
 // Where the card's leader lines meet the model (metres, see model.js), by label: each at the middle of its part, as
 // it looks from the camera at rest. Solar meets the middle of the front array; home the top rail of the window into
-// the home, at its middle; each battery the middle of its pack's foot; the grid the near edge of its pipe along the
-// ground, so its leader stops below the pipe's glowing line instead of crossing it; EV the top of the garage opening.
+// the home, at its middle; each battery the middle of its pack's foot; the grid a little below its pipe on the
+// ground, so its leader stops short of the pipe's glowing line instead of crossing it; EV the top of the garage opening.
 // "Slid": where a label that slides aside (see the svg: solar's with no car, the grid's with no battery 1) meets
 // the same part.
+// The two buildings as solids for the Sun's glare: the corners of each one's walls and roof (overhangs and all, see
+// model.js). Seen from anywhere, a solid's outline is the hull of its corners.
+const BUILDINGS = [[0,7.22,-.2,7.41,-3.02,4.24],[.34,7.56,.14,7.76,-7.68,4.88]].map(([l,r,rl,rr,ridge,height]) => [
+  ...[l,r].flatMap(x => [[x,0,ridge-3.02],[x,0,ridge+3.02]]),
+  ...[rl,rr].flatMap(x => [[x,height+.068,ridge],[x,height-.047-1.9,ridge-3.2],[x,height-.047-1.9,ridge+3.2]]),
+]);
+// The convex hull of points [x, y] (monotone chain), counter-clockwise in y-down screen terms not needed: any winding.
+function hull(points) {
+  const p = [...points].sort((a,b) => a[0]-b[0] || a[1]-b[1]);
+  const turn = (o,a,b) => (a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+  const half = list => list.reduce((h,q) => {
+    while (h.length>1 && turn(h[h.length-2],h[h.length-1],q)<=0) h.pop();
+    h.push(q);
+    return h;
+  },[]);
+  const lower = half(p), upper = half(p.reverse());
+  return [...lower.slice(0,-1),...upper.slice(0,-1)];
+}
+// How far a point lies outside a convex polygon (negative inside).
+function outside(q, poly) {
+  let inside = -Infinity, nearest = Infinity;
+  const area = poly.reduce((s,a,i) => { const b = poly[(i+1)%poly.length]; return s+a[0]*b[1]-b[0]*a[1]; },0);
+  poly.forEach((a,i) => {
+    const b = poly[(i+1)%poly.length], e = [b[0]-a[0],b[1]-a[1]], len = Math.hypot(...e) || 1;
+    const side = Math.sign(area)*((q[0]-a[0])*e[1]-(q[1]-a[1])*e[0])/len;  // + outside this edge
+    inside = Math.max(inside,side);
+    const t = Math.max(0,Math.min(1,((q[0]-a[0])*e[0]+(q[1]-a[1])*e[1])/(len*len)));
+    nearest = Math.min(nearest,Math.hypot(q[0]-a[0]-t*e[0],q[1]-a[1]-t*e[1]));
+  });
+  return inside>0 ? nearest : inside;
+}
+// How much of the Sun's disc shows past the buildings in this frame (0 to 1), in the sky shader's units (the frame's
+// height is 1.204, see sky in shaders.js): its glare and lens flare go as it goes behind a roof.
+export function sunShows(values) {
+  const [w,h] = values.size, aspect = 1.204*w/h;
+  const sun = [(values.disc[0]+values.skyShift[0])*aspect,values.disc[1]+values.skyShift[1]];
+  const at = point => { const [x,y] = project(point,values); return [x*aspect,y*1.204]; };
+  return BUILDINGS.reduce((shows,corners) => shows*smooth(-.035,.035,outside(sun,hull(corners.map(at)))),1);
+}
+
 // How far the solar line's elbow is lifted towards the camera at rest (model.js: .218 across, .09 up).
 const ELBOW_LIFT = .321;
 
@@ -137,7 +177,8 @@ export const ANCHORS = {
   solar: [3.61,3.413,-1.347], solarSlid: [2.966,3.305,-1.165],
   home: [6.02,2.1,-.05],
   battery1: [.84,.022,packFront], battery2: [2,.022,packFront],
-  grid: [3.3,0,4.236], gridSlid: [3.3,0,2.596],
+  // the pipe (y .033, about .065 thick) runs along z: straight below it on screen is straight down in y
+  grid: [3.08,-.15,4.236], gridSlid: [3.08,-.15,2.596],
   ev: [0,2.252,-3.02],
 };
 
@@ -424,7 +465,7 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.depthFunc(gl.LESS);
     gl.disable(gl.DEPTH_TEST);
     drawHouse(house,values,1,[from,to]);
-    if (values.sun>.4) {
+    if (values.sun>.4 && values.flare>0) {
       if (!detail.ghosts) return;
       gl.blendFunc(gl.ONE,gl.ONE);
       overlay(values);
@@ -546,6 +587,7 @@ export function createEnergyScene(canvas, options={}) {
     const rest = radians(state.elevation);
     const resting = [-Math.SQRT1_2*Math.cos(rest),Math.sin(rest),Math.SQRT1_2*Math.cos(rest)];
     values.lift = values.eye.map((v,i) => ELBOW_LIFT*(v-resting[i]));
+    values.flare = values.sun>0 ? sunShows(values) : 0;
     values.lineFade = (1-smooth(16,30,Math.abs(yaw)))*(1-smooth(16,30,Math.abs(pitch)));
   }
   function render(now) {

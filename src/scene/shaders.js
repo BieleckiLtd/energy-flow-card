@@ -64,6 +64,8 @@ ${solarProjection}
 uniform vec2 size;
 uniform vec3 right, up, eye, target;
 uniform float width, light, day, dusk, sun, clock, wet, snow, fog;
+uniform float flare; // how much of the Sun's disc shows past the buildings: its glare and lens flare go with it
+uniform float lineFade; // the power lines (and their painted shade) fade out as the camera turns far from rest
 uniform vec2 disc, skyShift;
 uniform sampler2D noiseMap;
 uniform highp sampler2DShadow shadowMap;
@@ -156,13 +158,13 @@ vec3 sky(vec2 p, float aspect, bool camera) {
   float core = exp(-sq(r/.032));
   float bloom = .59*exp(-r*11.)+.235*exp(-r*4.);
   // The sharp solar lobe on the glass is evaluated separately by its BRDF.
-  col += beam * (sun*(camera ? core+bloom : .43*bloom)+day*.248*cover*glow(d*vec2(5.,10.)));
-  if (camera && clear>0.) {
+  col += beam * (sun*(camera ? core+bloom*flare : .43*bloom)+day*.248*cover*glow(d*vec2(5.,10.)));
+  if (camera && clear*flare>0.) {
     float angle = atan(d.y,d.x);
     float rays = pow(abs(cos(angle*6.+.82)),28.)+.62*pow(abs(cos(angle*9.+1.9)),39.);
     float ring = (r-.264)*81.;
     vec3 spectrum = exp(-pow(abs(vec3(ring)+vec3(1.13,0.,-1.13)),vec3(2.)));
-    col += clear*(spectrum*.031+beam*(.192*rays*exp(-r*9.)+.062*exp(-r*2.)));
+    col += clear*flare*(spectrum*.031+beam*(.192*rays*exp(-r*9.)+.062*exp(-r*2.)));
   }
   if (moonlight > 0.) {
     vec2 q = (p-moon.xy)*vec2(aspect,1.)/.028;
@@ -218,7 +220,7 @@ vec3 floorColour(vec3 p) {
   col += (reflected.rgb-base*reflected.a)*amount;
 #endif
   if (p.z>.17 && p.x>2.7 && p.x<3.5)
-    col *= 1.-.47*exp(-sq((p.x-3.09)*11.))*(1.-smoothstep(3.,5.1,p.z));
+    col *= 1.-.47*lineFade*exp(-sq((p.x-3.09)*11.))*(1.-smoothstep(3.,5.1,p.z));
   return col;
 }
 
@@ -279,7 +281,7 @@ void main() {
     vec2 p = (vec2(film.x,film.y*ratio.x)-disc-skyShift)*ratio;
     vec2 axis = (vec2(.5,.548)-disc-skyShift)*ratio;
     vec3 c = ${GHOSTS.map(([at,r,colour,k]) => `vec3(${colour})*ghost(p-${at}*axis,${r})*${k}`).join("\n           + ")};
-    pixel = vec4(c*smoothstep(.4,1.,sun),1.);
+    pixel = vec4(c*smoothstep(.4,1.,sun)*flare,1.);
     return;
   }
   vec2 p = film;
