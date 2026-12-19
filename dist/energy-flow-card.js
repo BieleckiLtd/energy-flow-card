@@ -3745,6 +3745,7 @@ uniform vec3 right, up, eye, target;
 uniform vec2 size;
 uniform float width, pass;
 uniform vec3 colours[${names.length}];
+uniform vec2 wallbox; // how far the wallbox moves on the bay wall to stay in view (scene.js): along, up
 uniform vec3 lift; // how far the solar line's elbow moves from where it is laid, to face the camera as it turns
 out vec3 world, N, base;
 out vec2 uv;
@@ -3758,6 +3759,12 @@ void main() {
   // The elbow is lifted towards the camera at rest (model.js); it follows the camera, so from any side it clears the
   // eave the same way and keeps its smoke-pipe look.
   if (mat==${names.indexOf("solar")} && world.y>2.05) world += lift;
+  // The wallbox, its feed and the top of its cable slide along the bay wall; the cable keeps its plug on the car.
+  if (mat==${names.indexOf("charger")} || mat==${names.indexOf("indicator")} || mat==${names.indexOf("evFeed")}
+      || mat==${names.indexOf("rubber")} && world.z<${bayWallZ+.2} && world.y>.4 && world.y<1.2 && abs(world.x-${chargerX})<.25)
+    world.xy += wallbox;
+  else if (mat==${names.indexOf("evCable")})  // the cable's top rises with the box, its run on the floor stays down
+    world.xy += wallbox*(1.-smoothstep(${bayWallZ+.15},${carZ-1.3},world.z))*vec2(1.,smoothstep(.25,.6,world.y));
   uv = tex;
   base = colours[mat];
   vec3 p = world*vec3(1.,pass,1.)-target;
@@ -3781,6 +3788,7 @@ uniform vec2 storage;
 uniform vec2 pulseBeat; // distance since the last junction crossing, cycle distance
 uniform vec2 evMotion; // direction and beat, negative holds a steady light
 uniform vec3 evColor;
+uniform vec2 wallbox;
 
 float shadow(vec2 p,vec2 halfSize,float spread) {
   vec2 dist = max(abs(p)-halfSize,0.);
@@ -4020,10 +4028,10 @@ void main() {
     if (uv.x<.5 && uv.y<.068) col *= .25;
   } else if (mat>=M_lining && mat<=M_indicator) {
     // Soft ceiling light, with contact shade at the skirting and under the car.
-    float pool = glow((world.xy-vec2(${chargerX+.165},${chargerY+.09}))*vec2(.85,1.14));
+    float pool = glow((world.xy-vec2(${chargerX+.165},${chargerY+.09})-wallbox)*vec2(.85,1.14));
     if (mat==M_lining) {
       col = base*(.45+.42*pool)*(.58+.42*smoothstep(.0,.46,world.y));
-      if (n.z>.9) col *= 1.-.61*shadow(world.xy-vec2(${chargerX},${chargerY}),vec2(.16,.204),.086);
+      if (n.z>.9) col *= 1.-.61*shadow(world.xy-vec2(${chargerX},${chargerY})-wallbox,vec2(.16,.204),.086);
     } else if (mat==M_slab) {
       col = base*(.68+.32*pool)*(1.-.86*shadow(world.xz-vec2(2.72,${carZ}),vec2(2.12,.89),.3));
       col *= .63+.37*smoothstep(.0,.3,world.z-(${bayWallZ}));
@@ -4339,6 +4347,44 @@ function sunShows(values) {
   const sun = [(values.disc[0]+values.skyShift[0])*aspect,values.disc[1]+values.skyShift[1]];
   const at = point => { const [x,y] = project(point,values); return [x*aspect,y*1.204]; };
   return BUILDINGS.reduce((shows,corners) => shows*smooth(-.035,.035,outside(sun,hull(corners.map(at)))),1);
+}
+
+// The car as a box (metres) for what it hides on the bay wall, and whether a box lies on the ray from a point
+// towards the camera (slab test).
+const CAR_BOXES = [[[.05,0,carZ-.98],[4.95,.98,carZ+.98]],[[.75,.98,carZ-.72],[3.9,1.42,carZ+.72]]];
+function blocks([lo,hi], from, eye) {
+  let near = 0, far = Infinity;
+  for (let i=0; i<3; i++) {
+    if (Math.abs(eye[i])<1e-9) { if (from[i]<lo[i] || from[i]>hi[i]) return false; continue; }
+    let a = (lo[i]-from[i])/eye[i], b = (hi[i]-from[i])/eye[i];
+    if (a>b) [a,b] = [b,a];
+    near = Math.max(near,a);
+    far = Math.min(far,b);
+  }
+  return near<=far;
+}
+
+// Where the wallbox may go on the bay wall ([along, up], metres from its place; + deeper into the bay), nearest first:
+// up to a metre towards the doorway or 2.5 m deeper, and up to half a metre higher (moving up counts double).
+const WALLBOX_PLACES = [];
+for (let i=-20; i<=50; i++) for (let j=0; j<=10; j++) WALLBOX_PLACES.push([i*.05,j*.05]);
+WALLBOX_PLACES.sort((a,b) => Math.abs(a[0])+2*a[1]-Math.abs(b[0])-2*b[1] || b[0]-a[0]);
+// How far the wallbox moves on the bay wall to stay in view for this frame's camera (values, see project): the
+// nearest place where all of its front shows through the doorway (under the lintel, past the jambs), past the car and
+// inside the frame. It stays put when it shows already, or when nowhere does.
+function wallboxSlide(values) {
+  const { centre, width, height } = garageBay;
+  const aspect = values.size[0]/values.size[1];
+  const flat = ([x,y]) => [x*aspect,y];
+  const doorway = [[-1,height],[1,height],[1,0],[-1,0]].map(([side,y]) => flat(project([0,y,centre+side*width/2],values)));
+  const front = bayWallZ+.171, margin = .012;
+  const shows = (dx,dy) => [[-1,-1],[1,-1],[1,1],[-1,1]].every(([sx,sy]) => {
+    const corner = [chargerX+dx+sx*.105,chargerY+dy+sy*.146,front], [u,v] = project(corner,values);
+    return u>margin && u<1-margin && v>margin && v<1-margin && outside(flat([u,v]),doorway)< -margin
+      && !CAR_BOXES.some(box => blocks(box,corner,values.eye));
+  });
+  for (const [dx,dy] of WALLBOX_PLACES) if (shows(dx,dy)) return [dx,dy];
+  return [0,0];
 }
 
 // How far the solar line's elbow is lifted towards the camera at rest (model.js: .218 across, .09 up).
@@ -4759,6 +4805,7 @@ function createEnergyScene(canvas, options={}) {
     const resting = [-Math.SQRT1_2*Math.cos(rest),Math.sin(rest),Math.SQRT1_2*Math.cos(rest)];
     values.lift = values.eye.map((v,i) => ELBOW_LIFT*(v-resting[i]));
     values.flare = values.sun>0 ? sunShows(values) : 0;
+    values.wallbox = wallboxSlide(values);
     values.lineFade = (1-smooth(16,30,Math.abs(yaw)))*(1-smooth(16,30,Math.abs(pitch)));
   }
   function render(now) {

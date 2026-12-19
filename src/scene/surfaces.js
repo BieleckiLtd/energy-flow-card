@@ -12,6 +12,7 @@ uniform vec3 right, up, eye, target;
 uniform vec2 size;
 uniform float width, pass;
 uniform vec3 colours[${names.length}];
+uniform vec2 wallbox; // how far the wallbox moves on the bay wall to stay in view (scene.js): along, up
 uniform vec3 lift; // how far the solar line's elbow moves from where it is laid, to face the camera as it turns
 out vec3 world, N, base;
 out vec2 uv;
@@ -25,6 +26,12 @@ void main() {
   // The elbow is lifted towards the camera at rest (model.js); it follows the camera, so from any side it clears the
   // eave the same way and keeps its smoke-pipe look.
   if (mat==${names.indexOf("solar")} && world.y>2.05) world += lift;
+  // The wallbox, its feed and the top of its cable slide along the bay wall; the cable keeps its plug on the car.
+  if (mat==${names.indexOf("charger")} || mat==${names.indexOf("indicator")} || mat==${names.indexOf("evFeed")}
+      || mat==${names.indexOf("rubber")} && world.z<${bayWallZ+.2} && world.y>.4 && world.y<1.2 && abs(world.x-${chargerX})<.25)
+    world.xy += wallbox;
+  else if (mat==${names.indexOf("evCable")})  // the cable's top rises with the box, its run on the floor stays down
+    world.xy += wallbox*(1.-smoothstep(${bayWallZ+.15},${carZ-1.3},world.z))*vec2(1.,smoothstep(.25,.6,world.y));
   uv = tex;
   base = colours[mat];
   vec3 p = world*vec3(1.,pass,1.)-target;
@@ -48,6 +55,7 @@ uniform vec2 storage;
 uniform vec2 pulseBeat; // distance since the last junction crossing, cycle distance
 uniform vec2 evMotion; // direction and beat, negative holds a steady light
 uniform vec3 evColor;
+uniform vec2 wallbox;
 
 float shadow(vec2 p,vec2 halfSize,float spread) {
   vec2 dist = max(abs(p)-halfSize,0.);
@@ -287,10 +295,10 @@ void main() {
     if (uv.x<.5 && uv.y<.068) col *= .25;
   } else if (mat>=M_lining && mat<=M_indicator) {
     // Soft ceiling light, with contact shade at the skirting and under the car.
-    float pool = glow((world.xy-vec2(${chargerX+.165},${chargerY+.09}))*vec2(.85,1.14));
+    float pool = glow((world.xy-vec2(${chargerX+.165},${chargerY+.09})-wallbox)*vec2(.85,1.14));
     if (mat==M_lining) {
       col = base*(.45+.42*pool)*(.58+.42*smoothstep(.0,.46,world.y));
-      if (n.z>.9) col *= 1.-.61*shadow(world.xy-vec2(${chargerX},${chargerY}),vec2(.16,.204),.086);
+      if (n.z>.9) col *= 1.-.61*shadow(world.xy-vec2(${chargerX},${chargerY})-wallbox,vec2(.16,.204),.086);
     } else if (mat==M_slab) {
       col = base*(.68+.32*pool)*(1.-.86*shadow(world.xz-vec2(2.72,${carZ}),vec2(2.12,.89),.3));
       col *= .63+.37*smoothstep(.0,.3,world.z-(${bayWallZ}));
