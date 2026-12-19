@@ -124,18 +124,18 @@ export function project(point, { right, up, target, width, size: [w,h] }) {
   return [.5+along(right)/width, .5-along(up)/width*w/h];
 }
 
-// Where the card's leader lines meet the model (metres, see model.js), by label. At rest each meets the picture's
-// own leader where it ends (in 1170 x 1408 picture units): the front array under SOLAR (540, 585), the top rail of
-// the window into the home (844.5, 664), the foot of each battery pack (388, 1033 and 495, 1003), the grid's pipe
-// along the ground (895, 1069) and the garage door (102, 796). "Slid": where a label that slides aside (see the
-// svg: solar's with no car, the grid's with no battery 1) meets the same part.
+// Where the card's leader lines meet the model (metres, see model.js), by label: each at the middle of its part, as
+// it looks from the camera at rest. Solar meets the middle of the front array; home the top rail of the window into
+// the home, at its middle; each battery the middle of its pack's foot; the grid the near edge of its pipe along the
+// ground, so its leader stops below the pipe's glowing line instead of crossing it; EV the top of the garage opening.
+// "Slid": where a label that slides aside (see the svg: solar's with no car, the grid's with no battery 1) meets
+// the same part.
 export const ANCHORS = {
-  solar: [3.922,3.159,-.919], solarSlid: [2.966,3.305,-1.165],
-  home: [6.75,2.05,-.05],
-  // At 45 degrees the projected horizontal position depends on x + z.
-  battery1: [1.157-packFront,.022,packFront], battery2: [2.457-packFront,.022,packFront],
-  grid: [3.08,.063,4.236], gridSlid: [3.08,.063,2.596],
-  ev: [.17,1.721,-2.487],
+  solar: [3.61,3.413,-1.347], solarSlid: [2.966,3.305,-1.165],
+  home: [6.02,2.1,-.05],
+  battery1: [.84,.022,packFront], battery2: [2,.022,packFront],
+  grid: [3.3,0,4.236], gridSlid: [3.3,0,2.596],
+  ev: [0,2.252,-3.02],
 };
 
 // The wind for the rain and the snow, from the weather's ({ speed (m/s), from (degrees), gust }), read as the card's
@@ -496,9 +496,11 @@ export function createEnergyScene(canvas, options={}) {
     aimY = y;
     if (!frame && (yaw!==x || pitch!==y)) frame = requestAnimationFrame(render);
   }
-  function centre() { aim(0,0); }
+  // A view held from outside (the lab's turn and tilt, degrees), which the pointer's parallax then leaves alone.
+  let held = null;
+  function centre() { if (held) aim(...held); else aim(0,0); }
   function follow(event) {
-    if (event.pointerType!=="mouse" || still.matches || state.orbit===false) return;
+    if (held || event.pointerType!=="mouse" || still.matches || state.orbit===false) return;
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const x = saturate((event.clientX-rect.left)/rect.width);
@@ -539,7 +541,7 @@ export function createEnergyScene(canvas, options={}) {
   }
   function render(now) {
     frame = 0;
-    if (!visible || document.hidden || still.matches) {
+    if (!held && (!visible || document.hidden || still.matches)) {
       yaw = pitch = aimX = aimY = lastMotion = 0;
     }
     if (!draw || !visible || document.hidden || gl.isContextLost() || !canvas.width) return;
@@ -614,6 +616,12 @@ export function createEnergyScene(canvas, options={}) {
       values = uniforms(state);
       if (detailOf(state)!==detail) resize();  // drawn at the new level's resolution
       refresh();
+    },
+    // Turn and tilt the camera beyond the pointer's parallax (degrees from the resting view) and hold it there; null
+    // gives the camera back to the pointer.
+    hold(turn, tilt = 0) {
+      held = turn==null ? null : [turn, Math.max(-state.elevation+2, Math.min(70-state.elevation, tilt))];
+      centre();
     },
     // Where the leader lines' parts of the model (ANCHORS) are in the frame now, orbit and all: [across, down] as
     // shares of the canvas, by name. Null before the canvas has its size.

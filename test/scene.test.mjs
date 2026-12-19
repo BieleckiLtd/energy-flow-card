@@ -144,15 +144,18 @@ test("a point of the model lands where the house's vertex shader draws it", () =
   assert.ok(Math.abs(y - (.5 - 1170 / 1408 / values.width)) < 1e-9);
 });
 
-test("over the 3D scene each leader runs from its label straight down (or up) to its part, as the picture's does", () => {
+test("over the 3D scene each leader runs from its label straight down (or up) to the middle of its part", () => {
   const rest = anchorsFor(camera());
   const placed = (classes) => ({ contains: (c) => classes.includes(c) });
   for (const [id, lead] of Object.entries(LEADS_3D)) {
     const [x, y1, y2] = ends(svg.match(new RegExp(`<path class="ef-lead" id="${id}" d="([^"]+)"`))[1]);
     assert.ok(lead.from[0] === x && [y1, y2].includes(lead.from[1]), `${id} starts at its label's end of the picture's leader`);
     for (const classes of [["ef-ev-on"], ["ef-no-b1"]]) {
-      const [, , bx, by] = ends(leadPath(lead, rest, placed(classes)));
-      assert.ok(Math.abs(bx - x) < .5, `${id} (${classes}) is upright at rest: ${bx} against ${x}`);
+      const aside = !!lead.slid?.(placed(classes)), [u] = rest[aside ? lead.aside : lead.to];
+      const [ax, , bx, by] = ends(leadPath(lead, rest, placed(classes)));
+      assert.equal(ax, bx, `${id} (${classes}) is upright at rest`);
+      assert.ok(Math.abs(bx - (1170 * u - (aside ? lead.by : 0))) < .1, `${id} (${classes}) meets its part`);
+      assert.ok(Math.abs(bx - x) < 140, `${id} (${classes}) stays near the picture's leader: ${bx} against ${x}`);
       assert.ok(by > 0 && by < 1408, `${id} ends in the frame`);
     }
     if (!lead.by) continue;
@@ -160,7 +163,6 @@ test("over the 3D scene each leader runs from its label straight down (or up) to
     const rule = svg.match(new RegExp(`#${id}\\)\\{transform:translateX\\((-?\\d+)px\\)`));
     assert.ok(rule, `${id}: the svg slides it`);
     assert.equal(Number(rule[1]), lead.by, `${id} slides as far as the svg slides it`);
-    assert.ok(Math.abs(1170 * rest[lead.aside][0] - (x + lead.by)) < .5, `${id}: slid, it meets its part straight below`);
   }
 });
 
@@ -187,7 +189,8 @@ test("under the orbit each leader stays upright and its label slides across with
       assert.equal(ax, bx, `${id} is upright`);
       assert.equal(ay, lead.from[1], `${id} still starts at its label's height`);
       assert.ok(Math.abs(lead.from[0] + shift - ax) < .2, `${id}: its label slid as far as the leader (${shift})`);
-      assert.ok(lead.label.every((label) => svg.includes(`<g id="${label}">`)), `${id}: its label is a group`);
+      assert.ok(lead.label.every((label) => svg.includes(`<g id="${label}">`) || svg.includes(`<foreignObject id="${label}"`)),
+        `${id}: its label is a group (or the home's list of loads)`);
     }
   }
 });

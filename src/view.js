@@ -500,7 +500,7 @@ const LABEL_LAYER = "position:absolute;left:0;top:0;width:100%;height:100%;displ
 export const LEADS_3D = {
   "ef-solar-lead": { from: [540, 244], to: "solar", label: ["ef-solar-label"], aside: "solarSlid", by: -99,
     slid: (c) => !c.contains("ef-ev-on") },
-  "ef-home-lead": { from: [844.5, 369], to: "home", label: ["ef-home-label"] },
+  "ef-home-lead": { from: [844.5, 369], to: "home", label: ["ef-home-label", "ef-extras"] },
   "ef-b1-lead": { from: [388, 1132], to: "battery1", label: ["ef-b1-label"] },
   "ef-b2-lead": { from: [495, 1132], to: "battery2", label: ["ef-b2-label"] },
   "ef-grid-lead": { from: [895, 1132], to: "grid", label: ["ef-grid-label"], aside: "gridSlid", by: -135,
@@ -514,6 +514,30 @@ export function leadPlace(lead, anchors, classes) {
   const aside = !!lead.slid?.(classes), [u, v] = anchors[aside ? lead.aside : lead.to];
   const x = Math.round((1170 * u - (aside ? lead.by : 0)) * 10) / 10, y = Math.round(1408 * v * 10) / 10;
   return { x, y, shift: Math.round((x - lead.from[0]) * 10) / 10 };
+}
+
+// A label slides across with its part over the 3D scene. The home's list of loads is HTML in a foreignObject, which
+// Safari will not draw moved by a style, so that one moves by its own x.
+function slideLabel(label, shift, up) {
+  if (label.tagName.toLowerCase() === "foreignobject") {
+    label.dataset.x ??= label.getAttribute("x");
+    const x = String(Math.round((Number(label.dataset.x) + (up ? shift : 0)) * 10) / 10);
+    if (label.getAttribute("x") !== x) label.setAttribute("x", x);
+    return;
+  }
+  const across = up && shift ? `${shift}px 0` : "";
+  if (label.style.translate !== across) label.style.translate = across;
+}
+
+// The rects of a foreignObject's elements, cut to what it shows.
+function clipped(box, elements) {
+  const b = box.getBoundingClientRect();
+  // a range over the words: the spans themselves stretch across the row
+  const words = (e) => { const range = document.createRange(); range.selectNodeContents(e); return range.getBoundingClientRect(); };
+  return elements.map(words).map((r) => {
+    const top = Math.max(r.top, b.top), bottom = Math.min(r.bottom, b.bottom);
+    return { left: r.left, right: r.right, top, bottom, width: r.width, height: Math.max(0, bottom - top) };
+  });
 }
 
 // A leader's path over the 3D scene: straight down (or up) from its label, slid across, to its part.
@@ -1632,7 +1656,7 @@ export class EnergyFlowView {
     for (const place of this.labelPlaces || []) {
       const { el, x, anchor, centre } = place;
       let shift = 0;
-      if (!this.bothBatteries) {
+      if (!this.bothBatteries || (this.leadsUp && centre === 895)) {
         const w = el.getClientRects().length ? el.getBBox().width : 0;
         shift = anchor === "end" ? centre + w / 2 - x : anchor === "middle" ? centre - x : centre - w / 2 - x;
       }
@@ -1641,6 +1665,7 @@ export class EnergyFlowView {
       place.shift = shift;
       el.style.transform = shift ? `translateX(${shift}px)` : "";
     }
+    this.fadeCrowded();
   }
 
   applyEffects() {
@@ -1680,11 +1705,19 @@ export class EnergyFlowView {
       this.fit(canvas);
       this.liftLeads(true);
       this.sceneSwap();
+      if (this.held) this.scene.hold(...this.held);
     } else if (!want && this.scene) {
       this.sceneGone();
       this.sceneSwap();
     }
     this.scene?.update({ light: !!this.cfg.light, detail: this.level, packColours: this.packColours });
+  }
+
+  // The lab's turn and tilt of the 3D scene (degrees past the resting view), held beyond the pointer's parallax; null
+  // gives the camera back to the pointer.
+  orbit(turn, tilt = 0) {
+    this.held = turn == null ? null : [turn, tilt];
+    this.scene?.hold(...(this.held || [null]));
   }
 
   // The picture's own layers make way for the scene, or come back after it.
@@ -1704,6 +1737,8 @@ export class EnergyFlowView {
     this.scene = this.sceneCanvas = this.sceneResizer = null;
     this.attr(this.part("ef-tap-garage"), "d", this.garagePath);
     this.liftLeads(false);
+    this.unfadeLeads();
+    this.alignLabels();
   }
 
   // The leaders from the labels to their parts. The svg is unseen under the 3D scene, so they go up into the labels'
@@ -1729,8 +1764,9 @@ export class EnergyFlowView {
       if (!el.getAttribute("style")) el.removeAttribute("style");
       this.leadsHome.parent.insertBefore(el, this.leadsHome.before);
       el.setAttribute("d", d);
-      for (const id of LEADS_3D[el.id]?.label || []) { const label = this.part(id); if (label) label.style.translate = ""; }
+      for (const id of LEADS_3D[el.id]?.label || []) { const label = this.part(id); if (label) slideLabel(label, 0, false); }
     }
+    if (up) this.alignLabels();
     this.placeLeads();
   }
 
@@ -1745,10 +1781,49 @@ export class EnergyFlowView {
       const { x, y, shift } = leadPlace(lead, anchors, this.svg.classList);
       this.attr(el, "d", `M${x} ${lead.from[1]}L${x} ${y}`);
       // the label slides with its part (`translate`, apart from the svg's own slide aside in `transform`)
-      for (const id of lead.label) {
-        const label = this.part(id), across = shift ? `${shift}px 0` : "";
-        if (label && label.style.translate !== across) label.style.translate = across;
+      for (const id of lead.label) { const label = this.part(id); if (label) slideLabel(label, shift, true); }
+    }
+    this.fadeCrowded();
+  }
+
+  // Turned far enough, labels over the scene would run into each other: those that would fade out with their
+  // leaders, and come back once there is room again (a little more room than they faded at, so they do not flicker).
+  fadeCrowded() {
+    if (!this.leadsUp) return;
+    const shown = [];
+    for (const { el } of this.leads) {
+      const lead = LEADS_3D[el.id];
+      if (!lead || !el.getClientRects().length) continue;  // its part is not shown
+      const parts = lead.label.map((id) => this.part(id)).filter(Boolean);
+      // the home's loads by their words, not the whole width their list may take
+      const rects = parts.flatMap((p) => p.tagName.toLowerCase() === "foreignobject"
+        ? (p.getAttribute("display") === "none" ? [] : clipped(p, [...p.querySelectorAll(".ef-extra span")]))
+        : [p.getBoundingClientRect()]).filter((r) => r.width > 0 && r.height > 0);
+      if (!rects.length) continue;
+      const box = rects.reduce((a, r) => ({ left: Math.min(a.left, r.left), top: Math.min(a.top, r.top),
+        right: Math.max(a.right, r.right), bottom: Math.max(a.bottom, r.bottom) }));
+      shown.push({ el, parts, box, faded: el.style.opacity === "0", crowded: false });
+    }
+    for (let i = 0; i < shown.length; i++) for (let j = i + 1; j < shown.length; j++) {
+      const a = shown[i], b = shown[j], gap = a.faded || b.faded ? 10 : 2;
+      if (a.box.left < b.box.right + gap && b.box.left < a.box.right + gap
+        && a.box.top < b.box.bottom + gap && b.box.top < a.box.bottom + gap) a.crowded = b.crowded = true;
+    }
+    for (const { el, parts, crowded } of shown) {
+      const opacity = crowded ? "0" : "";
+      if (el.style.opacity === opacity) continue;
+      for (const part of [el, ...parts]) {
+        part.style.transition = "opacity .3s";
+        part.style.opacity = opacity;
       }
+    }
+  }
+
+  // Unfaded and back in the picture's own layout.
+  unfadeLeads() {
+    for (const { el } of this.leads || []) for (const id of [el.id, ...(LEADS_3D[el.id]?.label || [])]) {
+      const part = this.part(id);
+      if (part) part.style.opacity = part.style.transition = "";
     }
   }
 

@@ -180,6 +180,7 @@
     for (const b of $("effects").children) b.setAttribute("aria-pressed", b.dataset.key === state.effects);
     for (const b of $("theme").children) b.setAttribute("aria-pressed", b.dataset.key === state.theme);
     for (const b of $("scene").children) b.setAttribute("aria-pressed", b.dataset.key === state.scene);
+    $("orbit").hidden = state.scene !== "3d";
     $("temperature").value = state.temperature;
     $("temperature-out").textContent = `${state.temperature} °C`;
     $("wind").value = state.wind || 0;
@@ -290,6 +291,15 @@
     };
     $("scene").append(b);
   }
+  // Turn and tilt the 3D house past the pointer's parallax; not kept, so the card starts at rest next time.
+  function orbit() {
+    const turn = +$("turn").value, tilt = +$("tilt").value;
+    $("turn-out").textContent = `Turn ${turn}°`;
+    $("tilt-out").textContent = `Tilt ${tilt}°`;
+    card.view?.orbit?.(turn || tilt ? turn : null, tilt);
+  }
+  for (const id of ["turn", "tilt"]) $(id).addEventListener("input", orbit);
+  $("orbit-reset").addEventListener("click", () => { $("turn").value = $("tilt").value = 0; orbit(); });
   $("temperature").addEventListener("input", () => { state.temperature = +$("temperature").value; render(); });
   $("wind").addEventListener("input", () => { state.wind = +$("wind").value; render(); });
 

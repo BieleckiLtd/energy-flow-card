@@ -1,4 +1,4 @@
-import { finishes, trackDepth, bayWallZ, chargerX, chargerY, carZ } from "./model.js";
+import { finishes, trackDepth, bayWallZ, chargerX, chargerY, carZ, rearAxle, wheelRadius } from "./model.js";
 import { common, atmosphere, moveShutter } from "./shaders.js";
 
 export const names = Object.keys(finishes);

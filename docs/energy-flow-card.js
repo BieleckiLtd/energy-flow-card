@@ -2790,11 +2790,12 @@ const finishes = {
   lining:   [0x39393c, 0x928f8c],
   slab:     [0x343539, 0x777577],
   rubber:   [0x121318, 0x191a1e],
-  pearl:    [0xe8e9f2, 0xf3f4fc],
-  canopy:   [0x111420, 0x161b27],
-  tail:     [0x26151b, 0x30171c],
-  valance:  [0x33353e, 0x393b45],
-  alloy:    [0x8c909e, 0x999ca9],
+  silver:   [0xaab2bd, 0xb2bac4],
+  canopy:   [0x0c111a, 0x101620],
+  tail:     [0x140f15, 0x191319],
+  valance:  [0x1d2026, 0x24272d],
+  alloy:    [0xb5bbc4, 0xc1c7ce],
+  graphite: [0x343840, 0x3e424a],
   charger:  [0xebe9e6, 0xfaf9f6],
   evFeed:   [0x606169, 0x959599],
   evCable:  [0x202127, 0x28282d],
@@ -2831,7 +2832,8 @@ const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1]
 const garageBay = { centre: -3.02, width: 4.84, height: 2.252 };
 // The finished wall and its skirting sit beyond the left jamb.
 const bayWallZ = garageBay.centre-garageBay.width/2-.06;
-const chargerX = 2.22, chargerY = .835, carZ = -2.59;
+const chargerX = 2.22, chargerY = .835, carZ = -2.76;
+const rearAxle = 1.035, wheelRadius = .355;
 const panelHeight = .54, trackDepth = .265;
 const packDepth = .16, packFront = packDepth+.012;
 
@@ -3250,14 +3252,19 @@ function houseMesh(routes = {}) {
 
   // Horizontal body sections, nose in. Wrap each strip around the corners
   // and interpolate its normals across the width of the hatch.
-  function ring(rear,y,w,front,shoulder=0) {
+  function ring(rear,y,w,front,shoulder=0,haunch=0,corner=0) {
     const points = [];
     for (const side of [-1,1]) {
-      const flank = [[0,0],[.005,.27],[.019,.49],[.042,.66],[.071,.776],[.107,.852],
-        [.152,.912],[.209,.953],[.282,.98],[.371,.995],[.5,1],[(front-rear)*.64,1],
+      const flank = [[0,0],[.003,.22],[.009,.4],[.018,.54],[.032,.66],[.052,.745],
+        [.076,.81],[.108,.87],[.15,.917],[.205,.953],[.277,.979],[.366,.994],
+        [.49,1],[.72,1],[(front-rear)*.64,1],
         [front-rear-.31,.96],[front-rear-.09,.81],[front-rear,.55]];
-      for (const [x,z] of side<0 ? flank : flank.reverse())
-        if (z || side<0) points.push([rear+x,y+shoulder*z**4,carZ+side*z*w]);
+      for (const [x,z] of side<0 ? flank : flank.reverse()) {
+        // The rear wings rise either side of the glass, then roll into the sides.
+        const rise = shoulder*z**4 + haunch*Math.exp(-(((z-.84)/.15)**2))
+          + corner*Math.max(0,Math.min(1,(z-.4)/.14,(.87-z)/.125));
+        if (z || side<0) points.push([rear+x,y+rise,carZ+side*z*w]);
+      }
     }
     return points;
   }
@@ -3266,34 +3273,41 @@ function houseMesh(routes = {}) {
     paints.push(material);
     sections.push(ring(...shape));
   }
-  // Tuck the lower diffuser up into the bumper, with a thin painted lip.
-  band("rubber",.446,.205,.923,5.06,-.024);
-  band("valance",.389,.272,.957,5.08,-.061);
-  band("valance",.369,.356,.971,5.11,-.103);
-  band("valance",.365,.378,.975,5.11,-.104);
-  band("pearl",.361,.402,.982,5.12,-.102);
-  band("pearl",.361,.45,.988,5.13,-.065);
-  band("pearl",.381,.492,.992,5.13,-.033);
-  band("pearl",.426,.534,.991,5.13,-.006);
-  band("pearl",.463,.587,.982,5.11,.012);
-  band("pearl",.474,.658,.977,5.09,.026);
-  band("pearl",.449,.727,.974,5.07,.033);
-  band("pearl",.407,.773,.976,5.06,.036);
-  // The lamp wraps up over the haunches, under the kick of the deck lid.
-  band("tail",.385,.806,.978,5.05,.033);
-  band("tail",.378,.853,.975,5.04,.026);
-  band("pearl",.371,.878,.969,5.03,.02);
-  band("pearl",.387,.899,.957,5.02,.014);
-  band("pearl",.451,.905,.943,4.99,.018);
-  band("pearl",.574,.909,.923,4.59,.036);
-  band("pearl",.68,.935,.902,4.22,.049);
-  // A continuous sweep of glass from the hatch into the roof.
-  band("canopy",.791,.981,.874,4.07,.045);
-  band("canopy",1.022,1.11,.827,3.85,.019);
-  band("canopy",1.269,1.232,.792,3.6,-.012);
-  band("canopy",1.544,1.326,.75,3.37,-.042);
-  band("canopy",1.836,1.379,.71,3.11,-.053);
-  band("canopy",2.102,1.398,.68,2.95,-.049);
+  // The lower silver blade widens at each corner of the dark bumper.
+  band("rubber",.467,.184,.923,5.06,-.022);
+  band("valance",.423,.231,.949,5.08,-.042,0,-.011);
+  band("silver",.403,.245,.958,5.09,-.044,0,-.011);
+  band("silver",.38,.277,.964,5.1,-.046,0,.057);
+  band("silver",.374,.293,.968,5.11,-.048,0,.057);
+  band("valance",.392,.312,.972,5.11,-.048,0,.057);
+  band("valance",.393,.37,.983,5.12,-.04,0,.016);
+  band("valance",.378,.391,.988,5.13,-.032);
+  band("valance",.367,.433,.992,5.13,-.024);
+  band("valance",.374,.472,.995,5.13,-.017);
+  // The painted bumper projects below the hatch, with a shallow top ledge.
+  band("silver",.364,.483,.996,5.13,-.014);
+  band("silver",.365,.506,.998,5.12,-.007);
+  band("silver",.379,.526,.998,5.12,.003);
+  band("silver",.412,.548,.998,5.11,.015);
+  band("silver",.423,.57,.997,5.1,.021);
+  band("silver",.424,.632,.996,5.09,.028);
+  band("silver",.416,.691,.994,5.08,.033);
+  band("silver",.409,.731,.992,5.06,.04);
+  // Flush lenses and a rounded transition into the deck, without a spoiler.
+  band("tail",.411,.785,.99,5.05,.04);
+  band("tail",.418,.839,.986,5.04,.04);
+  band("silver",.429,.858,.98,5.03,.037);
+  band("silver",.451,.871,.97,5.02,.035,.006);
+  band("silver",.49,.88,.961,4.97,.032,.021);
+  band("silver",.575,.895,.946,4.65,.035,.049);
+  band("silver",.658,.918,.938,4.26,.03,.068);
+  band("canopy",.778,.972,.911,4.07,.015,.074);
+  band("canopy",.956,1.061,.869,3.94,-.013,.059);
+  band("canopy",1.184,1.172,.816,3.72,-.036,.025);
+  band("canopy",1.415,1.262,.767,3.52,-.052,.005);
+  band("canopy",1.656,1.319,.724,3.32,-.059);
+  band("canopy",1.902,1.348,.695,3.11,-.053);
+  band("canopy",2.165,1.357,.68,2.95,-.047);
   const count = sections[0].length;
   function bodyVertex(row,i,paint) {
     const points = sections[row];
@@ -3312,23 +3326,76 @@ function houseMesh(routes = {}) {
       indices.push(a,a+1,b,b,a+1,b+1);
     }
   });
-  face("pearl",sections.at(-1),Y);
-  for (const z of [-.48,-.22,.22,.48]) box("rubber",[.487,.237,carZ+z],[.152,.097,.021],.005);
-  for (const side of [-1,1]) {
-    for (const x of [1.091,4.23]) {
-      const hub = [x,.35,carZ+side*.883];
-      const rim = (i,d,r=.35) => add(hub,[r*Math.cos(i*Math.PI/12),r*Math.sin(i*Math.PI/12),side*d]);
-      for (let i=0; i<24; i++) {
-        const a = rim(i,.129), b = rim(i+1,.129);
-        face("rubber",[a,b,rim(i+1,-.129),rim(i,-.129)],sub(a,hub));
-        face("rubber",[a,b,add(hub,[0,0,side*.129])],mul(Z,side));
-        face("alloy",[rim(i,.131,.27),rim(i+1,.131,.27),rim(i+1,.131,.255),rim(i,.131,.255)],mul(Z,side));
-        if (i%3===0) face("alloy",[rim(i,.131,.255),rim(i+1,.131,.255),rim(i+2,.131,.06),
-          rim(i,.131,.06)],mul(Z,side));
+  // Keep the glass coordinates continuous across the crown of the roof.
+  const crown = vertex([2.55,1.36,carZ],Y,"canopy",0,1.36);
+  sections.at(-1).forEach((p,i) => {
+    const v = vertex(p,Y,"canopy",p[2]-carZ,p[1]);
+    indices.push(crown,crown+1+(i+1)%count,v);
+  });
+  function wheel(x,side,flat) {
+    const outward = mul(Z,side), segments = flat ? 30 : 48;
+    const point = (angle,r,depth) => [x+r*Math.cos(angle),wheelRadius+side*r*Math.sin(angle),carZ+side*depth];
+    // Revolve a radial section about the axle. Share normals around each
+    // circumference but keep the machined edges between sections crisp.
+    function lathe(material,...profile) {
+      for (let k=1; k<profile.length; k++) {
+        const [r,d] = profile[k-1], [s,e] = profile[k], start = vertices.length/9;
+        for (let i=0; i<segments; i++) {
+          const a = 2*Math.PI*i/segments;
+          const n = unit([(e-d)*Math.cos(a),side*(e-d)*Math.sin(a),side*(r-s)]);
+          vertex(point(a,r,d),n,material,0,0);
+          vertex(point(a,s,e),n,material,0,0);
+          const u = start+2*i, v = start+2*((i+1)%segments);
+          indices.push(u,v,u+1,u+1,v,v+1);
+        }
+      }
+    }
+    function disc(material,r,d) {
+      face(material,Array.from({length:segments},(_,i) => point(2*Math.PI*i/segments,r,d)),outward);
+    }
+    if (flat) {
+      lathe("rubber",[wheelRadius,.75],[wheelRadius,1.005]);
+      disc("rubber",wheelRadius,1.005);
+      lathe("alloy",[.285,1.007],[.269,1.007]);
+      disc("alloy",.054,1.011);
+      disc("rubber",.032,1.013);
+    } else {
+      lathe("rubber",[wheelRadius,.75],[wheelRadius,.99],[.349,1.009],[.33,1.026],[.308,1.03],[.28,1.024]);
+      lathe("alloy",[.285,1.024],[.28,1.041],[.268,1.041],[.259,1.033]);
+      lathe("graphite",[.259,1.033],[.25,1.001],[.221,1.001]);
+      disc("rubber",.223,1.001);
+      lathe("graphite",[.205,1.003],[.108,1.003],[.1,1.01]);
+      lathe("graphite",[.069,1.002],[.069,1.023]);
+      lathe("alloy",[.069,1.023],[.058,1.028],[.037,1.028],[.032,1.024]);
+      disc("graphite",.033,1.024);
+    }
+    // The paired spokes flare out from the recessed hub to the rim.
+    for (let i=0; i<5; i++) for (const s of [-1,1]) {
+      const a = i*2*Math.PI/5+.14;
+      const blade = (r,offset,d) => point(a+s*offset,r,flat ? 1.009 : d);
+      const front = [blade(.052,.015,1.012),blade(.274,.15,1.025),
+        blade(.274,.355,1.025),blade(.052,.51,1.012)];
+      if (s<0) front.reverse();
+      if (flat) {
+        face("alloy",front,outward);
+      } else {
+        // A raised ridge gives each spoke a bright bevel and a shaded face.
+        const [p,q,r,t] = front;
+        const inner = blade(.052,.21,1.018), outer = blade(.274,.22,1.035);
+        face("alloy",[p,q,outer,inner],outward);
+        face("alloy",[inner,outer,r,t],outward);
+        sides("graphite",front.map(p => sub(p,mul(outward,.014))),front);
       }
     }
   }
-  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices), interior };
+  // Only the rear wheels are in view through the garage opening. Keep both
+  // versions in the same buffer so switching detail needs no mesh rebuild.
+  for (const side of [-1,1]) wheel(4.23,side,true);
+  const rearWheels = indices.length;
+  for (const side of [-1,1]) wheel(rearAxle,side,true);
+  const flatEnd = indices.length;
+  for (const side of [-1,1]) wheel(rearAxle,side,false);
+  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices), interior, rearWheels, flatEnd };
 }
 
 
@@ -3784,52 +3851,69 @@ vec4 conduit(vec3 col, vec3 n, vec3 view, float beam) {
   return vec4(mix(tube,glow,pulse),mix(mix(.78,.4,facing),1.,sqrt(pulse)));
 }
 
-// The ceiling and the bright garage opening reflected in the clear coat.
-// UVs on the car are lateral distance from its centreline and height in metres.
+// A signed edge in metres, filtered down to the small dashboard view.
+float carMask(float edge) {
+  float aa = max(.001,.5*fwidth(edge));
+  return 1.-smoothstep(-aa,aa,edge);
+}
+
+// The car's UVs are lateral distance from its centreline and height in metres.
 vec3 fastback(vec3 n, vec3 view) {
   vec3 r = reflect(-view,n);
   float z = abs(uv.x), y = uv.y, x = world.x;
   float rim = pow(1.-clamp(dot(n,view),0.,1.),3.);
-  float strip = exp(-sq((r.y+.19-.22*r.z)*9.))+.72*exp(-sq((r.y-.66)*6.));
-  float sheen = .5+.5*smoothstep(-.48,.53,r.y);
-  vec3 paint = colours[M_pearl]*(.61+.27*n.y+.10*sheen-.066*n.z)
-      +vec3(.125,.13,.15)*strip+.14*rim;
+  // Cool silver base coat beneath the broad ceiling reflection and the
+  // narrower highlight from the opening. Both move with the camera.
+  float ceiling = smoothstep(.12,.91,r.y);
+  float strip = exp(-sq((r.y-.69-.13*r.z)*7.));
+  float sill = exp(-sq((r.y+.28-.15*r.z)*5.));
+  vec3 paint = colours[M_silver]*(.65+.215*n.y-.145*n.z+.25*ceiling)
+    +vec3(1.,.995,.98)*(.22*strip+.08*sill+.145*rim);
+  // Diffuse bounce from the garage opening across the curved rear panel.
+  paint += vec3(.125,.13,.14)*glow(vec2(1.1*z,(y-.63)*9.))*(1.-smoothstep(.42,.68,x));
   if (mat==M_canopy) {
-    // Rounded bottom corners, dark ceramic surround and a panoramic roof.
-    float edge = max(z+.37*(y-1.)+.142*exp(-sq((y-.94)*23.))-.69,max(.953-y,x-1.49+.25*z*z));
-    float aa = max(.002,.5*fwidth(edge));
-    float glass = 1.-smoothstep(-aa,aa,edge);
-    float inside = 1.-smoothstep(-.045,-.022,edge);
-    float reflection = glow(vec2((r.x-.41)*3.1,(r.z+.49)*3.8));
-    vec3 smoked = base*(.46+.54*inside)+vec3(.088,.098,.13)*(.29*strip+reflection+.6*rim);
-    // The backs of two headrests in silhouette behind the heated glass.
-    float seat = 1.-smoothstep(.025,.061,length(max(vec2(abs(z-.365)-.101,y-1.126),0.)));
-    float heater = lines(vec2(25.*(y-.98),.5),vec2(.048,0.));
-    float sheenLine = exp(-sq((r.y+.32*r.z-.73)*12.));
-    smoked += inside*(smoothstep(1.,1.29,y)*(.077-.064*seat)+.018*heater)+.032*sheenLine;
-    return mix(paint,smoked,glass);
-  }
-  if (mat==M_valance) {
-    float reflector = abs(y-.305+.083*pow(z,4.));
-    float insert = (1.-smoothstep(.011,.021,reflector))*(1.-smoothstep(.108,.13,abs(z-.655)));
-    return base*(.66+.28*n.y+.31*strip)+vec3(.71,.108,.065)*insert;
+    // Tapered backlight, ceramic border and a separate panoramic roof pane.
+    vec2 q = vec2(z-.626+.205*(x-.8),.816+.065*z*z-x);
+    float edge = length(max(q,0.))+min(max(q.x,q.y),0.)-.114;
+    float divider = abs(x-1.51+.27*z*z);
+    float quarter = max(1.054+1.27*(y-.985)-x,.904-.45*(y-1.)-z);
+    edge = min(edge,max(quarter,max(.985-y,y-1.26)));
+    float inside = smoothstep(.018,.053,min(-edge,divider));
+    float reflection = glow(vec2((r.x-.42)*2.6,(r.z+.47)*3.3));
+    vec3 smoked = base*(.52+.48*inside)+vec3(.105,.135,.17)*(.4*strip+reflection+.54*rim);
+    float seat = 1.-smoothstep(.023,.052,length(max(vec2(abs(z-.372)-.102,y-1.09),0.)));
+    float heater = lines(vec2(26.*(y-.96),.5),vec2(.04,0.));
+    smoked += inside*(smoothstep(.97,1.28,y)*(.065-.049*seat)+.024*heater)*(1.-step(1.51,x));
+    smoked += .054*smoothstep(.53,.62,r.y+.32*r.z);
+    smoked *= 1.-.62*carMask(divider-.009);
+    return mix(paint,smoked,carMask(edge));
   }
   if (mat==M_tail) {
-    // A slim continuous LED with brighter outer blades and tapered ends.
-    float end = smoothstep(.53,.78,x);
-    float d = abs(y-.817-.033*pow(z,4.)-.018*end);
-    float aa = max(.002,.5*fwidth(d));
-    float blade = .009+.007*smoothstep(.45,.8,z);
-    float core = 1.-smoothstep(blade-aa,blade+aa,d);
-    vec3 lightBar = base+.08*strip+vec3(.72,.092,.07)*(core+.13*exp(-sq(d/.033)));
-    return mix(lightBar,paint,smoothstep(.038-.05*end,.044-.05*end,d));
+    // Passive burgundy lenses behind smoked glass. No emission or halo.
+    float end = smoothstep(.52,.85,x);
+    float h = y-.79-.042*pow(z,4.)-.034*end;
+    float wing = smoothstep(.39,.78,z);
+    float surround = carMask(abs(h)-.036-.012*wing+.052*end);
+    float lens = carMask(abs(h-.006)-.009-.012*wing+.024*end);
+    vec3 trim = base+.042*strip+.036*rim;
+    float facets = lines(vec2(36.*(z-.7*h),.5),vec2(.068,0.))*wing;
+    trim = mix(trim,vec3(.29,.052,.062)*(.67+.31*wing+.28*strip-.2*facets),lens);
+    trim += vec3(.086,.062,.063)*carMask(abs(h-.016)-.003);
+    return mix(paint,trim,surround);
   }
-  // Inset hatch follows the shoulders and rounds into the bumper.
-  vec2 q = vec2(z-.598-.22*(y-.57),.602-y);
-  float seam = length(max(q,0.))+min(max(q.x,q.y),0.)-.072;
-  float aa = max(.003,fwidth(seam));
-  float joint = exp(-sq(seam/aa))*min(.38,.0034/aa)*(1.-smoothstep(.72,.9,x));
-  return paint*(1.-joint);
+  if (mat==M_valance || y<.37) {
+    vec3 trim = colours[M_valance]*(.85+.26*n.y+.27*strip+.32*rim)+.02*sill;
+    if (mat==M_silver) {
+      float blade = carMask(z-.753-.35*(.34-y));
+      return mix(trim,paint+.035,blade);
+    }
+    float h = y+.025*pow(z,4.);
+    float reflector = carMask(length(vec2(max(abs(z-.636)-.108,0.),h-.414))-.01);
+    return mix(trim,vec3(.29,.047,.059),reflector);
+  }
+  float arch = length(vec2(x-${rearAxle},y-${wheelRadius}))-${wheelRadius};
+  paint *= 1.+.16*exp(-sq((arch-.052)/.018))-.86*carMask(arch-.021);
+  return paint;
 }
 
 void main() {
@@ -3874,10 +3958,12 @@ void main() {
     } else if (mat==M_slab) {
       col = base*(.68+.32*pool)*(1.-.86*shadow(world.xz-vec2(2.72,${carZ}),vec2(2.12,.89),.3));
       col *= .63+.37*smoothstep(.0,.3,world.z-(${bayWallZ}));
-    } else if (mat>=M_pearl && mat<=M_valance) {
+    } else if (mat>=M_silver && mat<=M_valance) {
       col = fastback(n,view);
-    } else if (mat==M_alloy) {
-      col = base*(.43+.20*world.y);
+    } else if (mat==M_alloy || mat==M_graphite) {
+      float glint = exp(-sq((reflect(-view,n).y+.26)*5.));
+      col = base*(.32+.45*world.y+.32*n.y-.32*n.x+.33*glint);
+      if (mat==M_graphite) col *= .68;
     } else if (mat==M_rubber) {
       col = base*(1.+.57*n.y-.39*n.x);
     } else if (mat==M_charger) {
@@ -4136,18 +4222,18 @@ function project(point, { right, up, target, width, size: [w,h] }) {
   return [.5+along(right)/width, .5-along(up)/width*w/h];
 }
 
-// Where the card's leader lines meet the model (metres, see model.js), by label. At rest each meets the picture's
-// own leader where it ends (in 1170 x 1408 picture units): the front array under SOLAR (540, 585), the top rail of
-// the window into the home (844.5, 664), the foot of each battery pack (388, 1033 and 495, 1003), the grid's pipe
-// along the ground (895, 1069) and the garage door (102, 796). "Slid": where a label that slides aside (see the
-// svg: solar's with no car, the grid's with no battery 1) meets the same part.
+// Where the card's leader lines meet the model (metres, see model.js), by label: each at the middle of its part, as
+// it looks from the camera at rest. Solar meets the middle of the front array; home the top rail of the window into
+// the home, at its middle; each battery the middle of its pack's foot; the grid the near edge of its pipe along the
+// ground, so its leader stops below the pipe's glowing line instead of crossing it; EV the top of the garage opening.
+// "Slid": where a label that slides aside (see the svg: solar's with no car, the grid's with no battery 1) meets
+// the same part.
 const ANCHORS = {
-  solar: [3.922,3.159,-.919], solarSlid: [2.966,3.305,-1.165],
-  home: [6.75,2.05,-.05],
-  // At 45 degrees the projected horizontal position depends on x + z.
-  battery1: [1.157-packFront,.022,packFront], battery2: [2.457-packFront,.022,packFront],
-  grid: [3.08,.063,4.236], gridSlid: [3.08,.063,2.596],
-  ev: [.17,1.721,-2.487],
+  solar: [3.61,3.413,-1.347], solarSlid: [2.966,3.305,-1.165],
+  home: [6.02,2.1,-.05],
+  battery1: [.84,.022,packFront], battery2: [2,.022,packFront],
+  grid: [3.3,0,4.236], gridSlid: [3.3,0,2.596],
+  ev: [0,2.252,-3.02],
 };
 
 // The wind for the rain and the snow, from the weather's ({ speed (m/s), from (degrees), gust }), read as the card's
@@ -4326,7 +4412,7 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.polygonOffset(1.3,2);
     gl.bindVertexArray(vao);
     shadow(values);
-    gl.drawElements(gl.TRIANGLES,mesh.indices.length,gl.UNSIGNED_SHORT,0);
+    gl.drawElements(gl.TRIANGLES,mesh.flatEnd,gl.UNSIGNED_SHORT,0);
     gl.bindVertexArray(null);
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.disable(gl.DEPTH_TEST);
@@ -4376,7 +4462,7 @@ function renderer(gl, { lunar, stars }, routes) {
   }
   return (values, detail) => {
     const [w,h] = values.size;
-    const end = values.opening ? all : mesh.interior;
+    const end = values.opening ? mesh.flatEnd : mesh.interior;
     const { house, sky, overlay } = programs(detail);
     updateShadow(values);
     if (detail.mirror) {
@@ -4410,7 +4496,9 @@ function renderer(gl, { lunar, stars }, routes) {
     // the house.
     depthFirst(values,1);
     gl.disable(gl.BLEND);
-    drawHouse(house,values,1,[0,from],[to,end]);
+    if (values.opening && detail.level<2)
+      drawHouse(house,values,1,[0,from],[to,mesh.rearWheels],[mesh.flatEnd,all]);
+    else drawHouse(house,values,1,[0,from],[to,end]);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(false);
@@ -4506,9 +4594,11 @@ function createEnergyScene(canvas, options={}) {
     aimY = y;
     if (!frame && (yaw!==x || pitch!==y)) frame = requestAnimationFrame(render);
   }
-  function centre() { aim(0,0); }
+  // A view held from outside (the lab's turn and tilt, degrees), which the pointer's parallax then leaves alone.
+  let held = null;
+  function centre() { if (held) aim(...held); else aim(0,0); }
   function follow(event) {
-    if (event.pointerType!=="mouse" || still.matches || state.orbit===false) return;
+    if (held || event.pointerType!=="mouse" || still.matches || state.orbit===false) return;
     const rect = canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     const x = saturate((event.clientX-rect.left)/rect.width);
@@ -4549,7 +4639,7 @@ function createEnergyScene(canvas, options={}) {
   }
   function render(now) {
     frame = 0;
-    if (!visible || document.hidden || still.matches) {
+    if (!held && (!visible || document.hidden || still.matches)) {
       yaw = pitch = aimX = aimY = lastMotion = 0;
     }
     if (!draw || !visible || document.hidden || gl.isContextLost() || !canvas.width) return;
@@ -4624,6 +4714,12 @@ function createEnergyScene(canvas, options={}) {
       values = uniforms(state);
       if (detailOf(state)!==detail) resize();  // drawn at the new level's resolution
       refresh();
+    },
+    // Turn and tilt the camera beyond the pointer's parallax (degrees from the resting view) and hold it there; null
+    // gives the camera back to the pointer.
+    hold(turn, tilt = 0) {
+      held = turn==null ? null : [turn, Math.max(-state.elevation+2, Math.min(70-state.elevation, tilt))];
+      centre();
     },
     // Where the leader lines' parts of the model (ANCHORS) are in the frame now, orbit and all: [across, down] as
     // shares of the canvas, by name. Null before the canvas has its size.
@@ -5155,7 +5251,7 @@ const LABEL_LAYER = "position:absolute;left:0;top:0;width:100%;height:100%;displ
 const LEADS_3D = {
   "ef-solar-lead": { from: [540, 244], to: "solar", label: ["ef-solar-label"], aside: "solarSlid", by: -99,
     slid: (c) => !c.contains("ef-ev-on") },
-  "ef-home-lead": { from: [844.5, 369], to: "home", label: ["ef-home-label"] },
+  "ef-home-lead": { from: [844.5, 369], to: "home", label: ["ef-home-label", "ef-extras"] },
   "ef-b1-lead": { from: [388, 1132], to: "battery1", label: ["ef-b1-label"] },
   "ef-b2-lead": { from: [495, 1132], to: "battery2", label: ["ef-b2-label"] },
   "ef-grid-lead": { from: [895, 1132], to: "grid", label: ["ef-grid-label"], aside: "gridSlid", by: -135,
@@ -5169,6 +5265,30 @@ function leadPlace(lead, anchors, classes) {
   const aside = !!lead.slid?.(classes), [u, v] = anchors[aside ? lead.aside : lead.to];
   const x = Math.round((1170 * u - (aside ? lead.by : 0)) * 10) / 10, y = Math.round(1408 * v * 10) / 10;
   return { x, y, shift: Math.round((x - lead.from[0]) * 10) / 10 };
+}
+
+// A label slides across with its part over the 3D scene. The home's list of loads is HTML in a foreignObject, which
+// Safari will not draw moved by a style, so that one moves by its own x.
+function slideLabel(label, shift, up) {
+  if (label.tagName.toLowerCase() === "foreignobject") {
+    label.dataset.x ??= label.getAttribute("x");
+    const x = String(Math.round((Number(label.dataset.x) + (up ? shift : 0)) * 10) / 10);
+    if (label.getAttribute("x") !== x) label.setAttribute("x", x);
+    return;
+  }
+  const across = up && shift ? `${shift}px 0` : "";
+  if (label.style.translate !== across) label.style.translate = across;
+}
+
+// The rects of a foreignObject's elements, cut to what it shows.
+function clipped(box, elements) {
+  const b = box.getBoundingClientRect();
+  // a range over the words: the spans themselves stretch across the row
+  const words = (e) => { const range = document.createRange(); range.selectNodeContents(e); return range.getBoundingClientRect(); };
+  return elements.map(words).map((r) => {
+    const top = Math.max(r.top, b.top), bottom = Math.min(r.bottom, b.bottom);
+    return { left: r.left, right: r.right, top, bottom, width: r.width, height: Math.max(0, bottom - top) };
+  });
 }
 
 // A leader's path over the 3D scene: straight down (or up) from its label, slid across, to its part.
@@ -6287,7 +6407,7 @@ class EnergyFlowView {
     for (const place of this.labelPlaces || []) {
       const { el, x, anchor, centre } = place;
       let shift = 0;
-      if (!this.bothBatteries) {
+      if (!this.bothBatteries || (this.leadsUp && centre === 895)) {
         const w = el.getClientRects().length ? el.getBBox().width : 0;
         shift = anchor === "end" ? centre + w / 2 - x : anchor === "middle" ? centre - x : centre - w / 2 - x;
       }
@@ -6296,6 +6416,7 @@ class EnergyFlowView {
       place.shift = shift;
       el.style.transform = shift ? `translateX(${shift}px)` : "";
     }
+    this.fadeCrowded();
   }
 
   applyEffects() {
@@ -6335,11 +6456,19 @@ class EnergyFlowView {
       this.fit(canvas);
       this.liftLeads(true);
       this.sceneSwap();
+      if (this.held) this.scene.hold(...this.held);
     } else if (!want && this.scene) {
       this.sceneGone();
       this.sceneSwap();
     }
     this.scene?.update({ light: !!this.cfg.light, detail: this.level, packColours: this.packColours });
+  }
+
+  // The lab's turn and tilt of the 3D scene (degrees past the resting view), held beyond the pointer's parallax; null
+  // gives the camera back to the pointer.
+  orbit(turn, tilt = 0) {
+    this.held = turn == null ? null : [turn, tilt];
+    this.scene?.hold(...(this.held || [null]));
   }
 
   // The picture's own layers make way for the scene, or come back after it.
@@ -6359,6 +6488,8 @@ class EnergyFlowView {
     this.scene = this.sceneCanvas = this.sceneResizer = null;
     this.attr(this.part("ef-tap-garage"), "d", this.garagePath);
     this.liftLeads(false);
+    this.unfadeLeads();
+    this.alignLabels();
   }
 
   // The leaders from the labels to their parts. The svg is unseen under the 3D scene, so they go up into the labels'
@@ -6384,8 +6515,9 @@ class EnergyFlowView {
       if (!el.getAttribute("style")) el.removeAttribute("style");
       this.leadsHome.parent.insertBefore(el, this.leadsHome.before);
       el.setAttribute("d", d);
-      for (const id of LEADS_3D[el.id]?.label || []) { const label = this.part(id); if (label) label.style.translate = ""; }
+      for (const id of LEADS_3D[el.id]?.label || []) { const label = this.part(id); if (label) slideLabel(label, 0, false); }
     }
+    if (up) this.alignLabels();
     this.placeLeads();
   }
 
@@ -6400,10 +6532,49 @@ class EnergyFlowView {
       const { x, y, shift } = leadPlace(lead, anchors, this.svg.classList);
       this.attr(el, "d", `M${x} ${lead.from[1]}L${x} ${y}`);
       // the label slides with its part (`translate`, apart from the svg's own slide aside in `transform`)
-      for (const id of lead.label) {
-        const label = this.part(id), across = shift ? `${shift}px 0` : "";
-        if (label && label.style.translate !== across) label.style.translate = across;
+      for (const id of lead.label) { const label = this.part(id); if (label) slideLabel(label, shift, true); }
+    }
+    this.fadeCrowded();
+  }
+
+  // Turned far enough, labels over the scene would run into each other: those that would fade out with their
+  // leaders, and come back once there is room again (a little more room than they faded at, so they do not flicker).
+  fadeCrowded() {
+    if (!this.leadsUp) return;
+    const shown = [];
+    for (const { el } of this.leads) {
+      const lead = LEADS_3D[el.id];
+      if (!lead || !el.getClientRects().length) continue;  // its part is not shown
+      const parts = lead.label.map((id) => this.part(id)).filter(Boolean);
+      // the home's loads by their words, not the whole width their list may take
+      const rects = parts.flatMap((p) => p.tagName.toLowerCase() === "foreignobject"
+        ? (p.getAttribute("display") === "none" ? [] : clipped(p, [...p.querySelectorAll(".ef-extra span")]))
+        : [p.getBoundingClientRect()]).filter((r) => r.width > 0 && r.height > 0);
+      if (!rects.length) continue;
+      const box = rects.reduce((a, r) => ({ left: Math.min(a.left, r.left), top: Math.min(a.top, r.top),
+        right: Math.max(a.right, r.right), bottom: Math.max(a.bottom, r.bottom) }));
+      shown.push({ el, parts, box, faded: el.style.opacity === "0", crowded: false });
+    }
+    for (let i = 0; i < shown.length; i++) for (let j = i + 1; j < shown.length; j++) {
+      const a = shown[i], b = shown[j], gap = a.faded || b.faded ? 10 : 2;
+      if (a.box.left < b.box.right + gap && b.box.left < a.box.right + gap
+        && a.box.top < b.box.bottom + gap && b.box.top < a.box.bottom + gap) a.crowded = b.crowded = true;
+    }
+    for (const { el, parts, crowded } of shown) {
+      const opacity = crowded ? "0" : "";
+      if (el.style.opacity === opacity) continue;
+      for (const part of [el, ...parts]) {
+        part.style.transition = "opacity .3s";
+        part.style.opacity = opacity;
       }
+    }
+  }
+
+  // Unfaded and back in the picture's own layout.
+  unfadeLeads() {
+    for (const { el } of this.leads || []) for (const id of [el.id, ...(LEADS_3D[el.id]?.label || [])]) {
+      const part = this.part(id);
+      if (part) part.style.opacity = part.style.transition = "";
     }
   }
 

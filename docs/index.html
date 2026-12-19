@@ -81,6 +81,18 @@
         <div class="group">
           <div class="chips" id="scene" role="group" aria-label="Scene"></div>
           <p class="hint">The 3D house is in beta and needs WebGL 2. Each device can also switch it in the card's ⚙ menu.</p>
+          <div id="orbit" hidden>
+            <div class="clock-row">
+              <input id="turn" type="range" min="-90" max="90" step="1" value="0" aria-label="Turn">
+              <output id="turn-out" for="turn">Turn 0°</output>
+            </div>
+            <div class="clock-row">
+              <input id="tilt" type="range" min="-14" max="50" step="1" value="0" aria-label="Tilt">
+              <output id="tilt-out" for="tilt">Tilt 0°</output>
+            </div>
+            <button class="button" id="orbit-reset" type="button">Back to the pointer</button>
+            <p class="hint">Turns the 3D house further than the pointer's parallax does. Labels that would run into each other fade out.</p>
+          </div>
         </div>
       </details>
 
@@ -102,7 +114,7 @@
           <ol class="steps">
             <li><b>With HACS</b>: HACS → ⋮ → <i>Custom repositories</i> → add
               <code>https://github.com/BieleckiLtd/energy-flow-card</code> as <i>Dashboard</i>, then download <i>Energy Flow Card</i>.</li>
-            <li><b>Or by hand</b>: <a href="energy-flow-card.js?v=68989cc81a" download>download energy-flow-card.js</a>, put it in
+            <li><b>Or by hand</b>: <a href="energy-flow-card.js?v=9131cb2936" download>download energy-flow-card.js</a>, put it in
               <code>/config/www/</code> and add <code>/local/energy-flow-card.js</code> under
               Settings → Dashboards → ⋮ → Resources as a <i>JavaScript module</i>.</li>
             <li>Edit a dashboard → Add card → <i>Energy Flow Card</i>, or paste the YAML below into a Manual card.
@@ -125,8 +137,8 @@
     </div>
   </main>
 
-  <script src="energy-flow-card.js?v=68989cc81a"></script>
+  <script src="energy-flow-card.js?v=9131cb2936"></script>
   <script src="demo-hass.js?v=e2ce60d8b0"></script>
-  <script src="lab.js?v=ba674a5515"></script>
+  <script src="lab.js?v=517b0f7f49"></script>
 </body>
 </html>
