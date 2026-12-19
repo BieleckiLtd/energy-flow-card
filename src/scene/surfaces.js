@@ -1,7 +1,7 @@
-import { finishes } from "./model.js";
+import { finishes, trackDepth, bayWallZ, chargerX, chargerY, carZ } from "./model.js";
 import { common, atmosphere, moveShutter } from "./shaders.js";
 
-const names = Object.keys(finishes);
+export const names = Object.keys(finishes);
 
 export const vertex = `#version 300 es
 layout(location=0) in vec3 position;
@@ -239,18 +239,20 @@ void main() {
     col = base*(1.-.51*day);
   } else if (mat==M_shutter) {
     col *= .84-.46*exp(-abs(world.y-2.16)*8.)-.32*exp(-abs(abs(world.z+3.02)-2.347)*18.);
+    // Only the part folding back into the bay passes into the lintel's shade.
+    col *= 1.-.68*smoothstep(${trackDepth+.026},${trackDepth+.29},world.x);
     col *= .77+.23*smoothstep(.03,.45,world.y);
     col *= 1.-.5*lines(vec2(uv.y,.5),vec2(.011,0.));
     if (uv.x<.5 && uv.y<.068) col *= .25;
   } else if (mat>=M_lining && mat<=M_indicator) {
     // Soft ceiling light, with contact shade at the skirting and under the car.
-    float pool = glow((world.xy-vec2(1.53,1.04))*vec2(.85,1.14));
+    float pool = glow((world.xy-vec2(${chargerX+.165},${chargerY+.09}))*vec2(.85,1.14));
     if (mat==M_lining) {
       col = base*(.45+.42*pool)*(.58+.42*smoothstep(.0,.46,world.y));
-      col *= 1.-.61*shadow(world.xy-vec2(1.365,.95),vec2(.16,.204),.086);
+      if (n.z>.9) col *= 1.-.61*shadow(world.xy-vec2(${chargerX},${chargerY}),vec2(.16,.204),.086);
     } else if (mat==M_slab) {
-      col = base*(.68+.32*pool)*(1.-.86*shadow(world.xz-vec2(2.72,-2.59),vec2(2.12,.89),.3));
-      col *= .63+.37*smoothstep(-4.64,-4.34,world.z);
+      col = base*(.68+.32*pool)*(1.-.86*shadow(world.xz-vec2(2.72,${carZ}),vec2(2.12,.89),.3));
+      col *= .63+.37*smoothstep(.0,.3,world.z-(${bayWallZ}));
     } else if (mat>=M_pearl && mat<=M_valance) {
       col = fastback(n,view);
     } else if (mat==M_alloy) {
@@ -258,7 +260,7 @@ void main() {
     } else if (mat==M_rubber) {
       col = base*(1.+.57*n.y-.39*n.x);
     } else if (mat==M_charger) {
-      col = base*(.61+.26*n.z+.25*n.y-.065*n.x+.15*(world.y-.95));
+      col = base*(.61+.26*n.z+.25*n.y-.065*n.x+.15*(world.y-${chargerY}));
     } else {
       // The feed, LED and cable use the same distance coordinate so the
       // head of a pulse stays continuous in both charging directions.
@@ -274,12 +276,20 @@ void main() {
     float fresnel = .04+.96*pow(1.-clamp(dot(n,view),0.,1.),5.);
     vec3 tint = mix(base*.97,vec3(.518,.527,.541),day*.67);
     col = mix(tint,skyTint,fresnel);
-  } else if (mat==M_face && n.z>.98) {
-    // Two enamel finishes meet on the diagonal.
-    float polished = smoothstep(.98-1./size.y,.98+1./size.y,uv.x+.97*uv.y);
-    float finish = world.x<1.4 ? .62 : .23;
-    col = base*skyTint+polished*finish*(.28*skyTint+.26*environmentAt(reflect(-view,n)));
-    col += .056*key;
+  } else if (mat==M_body1 || mat==M_body2) {
+    // Satin metal, with a little reflected light even on a black finish.
+    vec3 sheen = (.07+.055*n.y)*skyTint+.045*environmentAt(reflect(-view,n));
+    col = base*(skyTint*(.8+.08*n.y)+.12*key)+sheen*(1.-base);
+  } else if (mat==M_face1 || mat==M_face2) {
+    if (n.z>.98) {
+      // Leave room for the diagonal reflection on white glass too.
+      float polished = smoothstep(.98-1./size.y,.98+1./size.y,uv.x+.97*uv.y);
+      float finish = mat==M_face1 ? .62 : .23;
+      col = base*skyTint*(1.-.15*base)+polished*finish*(.28*skyTint+.26*environmentAt(reflect(-view,n)));
+      col += .056*key;
+    } else {
+      col = .84*base*skyTint+(.065+.055*max(n.y,0.))*skyTint;
+    }
   } else if (mat==M_led1 || mat==M_led2) {
     float level = mat==M_led1 ? charge.x : charge.y;
     float aa = .5*fwidth(uv.x);

@@ -4,6 +4,7 @@ import { Blizzard, GlassFrost, WinterSnow } from "./winter.js";
 import { CloudSky, GlassDrops, RainFall, SunGlare } from "./skies.js";
 import { windStorm } from "./gpu-layer.js";
 import { createEnergyScene } from "./scene/scene.js";
+import { packBody, packGlass } from "./pack-colours.js";
 // The picture of the house and what it does: readings in, moving pulses, labels, sky and weather out.
 // One view per card. It owns the inlined SVG and updates it in place, so its animations run on between updates.
 
@@ -123,8 +124,9 @@ export const DEFAULTS = {
   home: { name: "Home" },
   ev: { name: "EV", color: "#9b7bea" },
   grid: { name: "Grid", color: "#cfd3d6" },
-  battery1: { show: true, name: "Battery 1", color: "#4dbd80", face: "#eeeeee" },
-  battery2: { show: true, name: "Battery 2", color: "#4aa5f2", face: "#4b4e54" },
+  // Leave the finishes unset so the SVG and the 3D scene keep their own theme defaults.
+  battery1: { show: true, name: "Battery 1", color: "#4dbd80" },
+  battery2: { show: true, name: "Battery 2", color: "#4aa5f2" },
   look: { glass: "#2d334d", roof: "#333333", wall: "#0a0a0a", window: "#d6d3ca", background: "#17181a" },
 };
 // Light mode: what replaces a default colour the owner left as it is. The house's own light colours are in the
@@ -1510,6 +1512,20 @@ export class EnergyFlowView {
     }
   }
 
+  // Base colour for a picker, before the scene's lighting or the picture's shading.
+  batteryColour(n, key) {
+    const chosen = this.cfg[`battery${n}`][key];
+    if (chosen) return chosen;
+    if (this.scene) {
+      const pair = key === "body" ? packBody : packGlass;
+      return "#" + pair[+!!this.cfg.light].toString(16).padStart(6, "0");
+    }
+    const stop = this.part(`ef-b${n}-${key}`).firstElementChild;
+    const colour = getComputedStyle(stop).stopColor;
+    const channels = colour.match(/^rgb\((\d+), (\d+), (\d+)\)$/);
+    return channels ? "#" + channels.slice(1).map(c => Number(c).toString(16).padStart(2, "0")).join("") : "#000000";
+  }
+
   // Names, colours and which parts are there. Takes the card's config, filled in from DEFAULTS.
   configure(cfg) {
     this.cfg = cfg;
@@ -1537,6 +1553,20 @@ export class EnergyFlowView {
     for (const key of this.colorKeys) if (!(key in vars)) svg.style.removeProperty(key);
     for (const [key, value] of Object.entries(vars)) svg.style.setProperty(key, value);
     this.colorKeys = Object.keys(vars);
+    this.packColours = {};
+    for (const n of [1, 2]) {
+      const pack = cfg[`battery${n}`];
+      for (const key of ["body", "face"]) {
+        const channels = rgb(pack[key]);
+        if (channels) this.packColours[key+n] = channels.map(c => c/255);
+      }
+      // The light theme sets these directly on the gradient, below the SVG root.
+      const body = this.part(`ef-b${n}-body`);
+      const c = validColor(pack.body) ? pack.body : "";
+      body.style.setProperty(`--ef-b${n}-body-top`, c);
+      body.style.setProperty(`--ef-b${n}-body-rim`, c && mix(c, "#ffffff", .32));
+      body.style.setProperty(`--ef-b${n}-body-side`, c && mix(c, "#000000", .24));
+    }
     this.colors = {
       solar: cfg.solar.color, grid: themed(cfg, "grid", "color"), b1: cfg.battery1.color, b2: cfg.battery2.color, ev: cfg.ev.color,
     };
@@ -1654,7 +1684,7 @@ export class EnergyFlowView {
       this.sceneGone();
       this.sceneSwap();
     }
-    this.scene?.update({ light: !!this.cfg.light, detail: this.level });
+    this.scene?.update({ light: !!this.cfg.light, detail: this.level, packColours: this.packColours });
   }
 
   // The picture's own layers make way for the scene, or come back after it.

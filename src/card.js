@@ -60,7 +60,7 @@ export function normalizeConfig(config = {}) {
     if (key.startsWith("battery") && c.glass && !c.face) c.face = c.glass;  // the battery's glass front
     delete c.glass;
     const part = { ...DEFAULTS[key], ...c };
-    for (const k of ["color", "face"]) if (part[k] && !validColor(part[k])) part[k] = DEFAULTS[key][k];
+    for (const k of ["color", "body", "face"]) if (part[k] && !validColor(part[k])) part[k] = DEFAULTS[key][k];
     if (key === "solar") {
       part.arrays = normalizeSolarArrays(c.arrays);
       part.latitude = Number.isFinite(Number(c.latitude)) && c.latitude !== "" && c.latitude !== null ? Number(c.latitude) : undefined;
@@ -767,7 +767,7 @@ export class EnergyFlowCard extends HTMLElement {
           { name: "show", selector: { boolean: {} } }, { name: "power", selector: power }, { name: "soc", selector: power },
           { name: "discharge", selector: power }, { name: "charge", selector: power },
           { name: "invert", selector: { boolean: {} } }, { name: "name", selector: text },
-          color("color"), color("face")] })),
+          color("color"), color("body"), color("face")] })),
         { type: "expandable", name: "look", title: "House colours", schema: [
           color("glass"), color("roof"), color("wall"), color("window"), color("background")] },
       ],
@@ -802,7 +802,7 @@ const LABELS = {
   title: "Title", weather: "Weather entity", temperature: "Outdoor temperature sensor (optional)", garage: "Garage (or a cover, switch or light entity; tap the shutter to toggle)", car: "Car in the garage", lights: "House lights (or a light or switch entity; tap the window to toggle)", scene: "Picture or 3D scene", effects: "Detail", theme: "Theme", popup: "Details popup", time_format: "Time format", arrays: "Solar arrays (for expected generation)", entity: "Power sensor", import: "Import sensor (instead of one signed sensor)",
   export: "Export sensor", invert: "Flip the sign", name: "Name", color: "Flow colour (#rrggbb)", show: "Show in picture",
   power: "Power sensor", soc: "Charge (%) sensor", discharge: "Discharge sensor (instead of one signed sensor)",
-  charge: "Charge sensor", face: "Glass cover colour (#rrggbb, any colour)", glass: "Solar glass", roof: "Roof", wall: "Wall",
+  charge: "Charge sensor", body: "Body colour (#rrggbb)", face: "Glass cover colour (#rrggbb)", glass: "Solar glass", roof: "Roof", wall: "Wall",
   window: "Window", background: "Background", extras: "Other loads (listed above home)",
 };
 const HELPERS = {

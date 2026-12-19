@@ -49,6 +49,7 @@ ${src("solar.js")}
 ${src("gpu-layer.js")}
 ${src("winter.js")}
 ${src("skies.js")}
+${src("pack-colours.js").trimEnd()}
 ${scene}
 ${src("view.js")}
 ${src("popup.js")}

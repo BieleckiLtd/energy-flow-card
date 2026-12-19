@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { ANCHORS, orient, pace, project, RAIN_SLANT, SNOW_DRIFT, windAim, windDrive } from "../src/scene/scene.js";
 import { windPush, windStorm } from "../src/gpu-layer.js";
 import { shadowVertex } from "../src/scene/shaders.js";
-import { finishes, garageBay, panelHeight, shutterPose } from "../src/scene/model.js";
+import { finishes, garageBay, houseMesh, panelHeight, shutterPose } from "../src/scene/model.js";
 import { LEADS_3D, leadPath, leadPlace } from "../src/view.js";
 
 const svg = readFileSync(new URL("../src/energy-flow.svg", import.meta.url), "utf8");
@@ -25,6 +25,29 @@ test("the four garage panels stay joined and rigid through the turn onto the cei
       if (!step) assert.ok(dx===0 && Math.abs(y-i/4*panelHeight)<1e-8);
       if (step===100) assert.ok(dy===0 && y>garageBay.height);
     }
+  }
+});
+
+test("the middle garage panels turn separately and the upper one levels off first", () => {
+  const pose = shutterPose(.57);
+  assert.equal(pose[2], 0);
+  assert.ok(pose[6] > .5 && pose[7] > .5);
+  assert.equal(pose[11], 0);
+  assert.equal(pose[15], 0);
+});
+
+test("the garage lining and adjoining house clear the full doorway", () => {
+  const { vertices, indices } = houseMesh();
+  const { centre, width, height } = garageBay;
+  const bounds = [[.01, 6.7], [.01, height], [centre-width/2, centre+width/2]];
+  const names = Object.keys(finishes);
+  for (let i=0; i<indices.length; i+=3) {
+    const material = names[vertices[indices[i]*9+8]];
+    if (material !== "lining" && material !== "wall") continue;
+    const triangle = Array.from(indices.subarray(i,i+3), index => index*9);
+    assert.ok(bounds.some(([low, high], axis) =>
+      triangle.every(v => vertices[v+axis] <= low+.001) ||
+      triangle.every(v => vertices[v+axis] >= high-.001)), material+" intrudes into the bay");
   }
 });
 

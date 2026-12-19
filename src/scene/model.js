@@ -1,3 +1,4 @@
+import { packBody, packGlass } from "../pack-colours.js";
 // Metres, +Y up. The origin is the foot of the garage's near corner.
 // Colours are sRGB under the overcast sky. Both finishes share the same mesh.
 export const finishes = {
@@ -23,8 +24,10 @@ export const finishes = {
   porch:    [0xffdaa1, 0xffe8bc],
   frame:    [0x101217, 0x22262c],
   glass:    [0x1e2736, 0x34435a],
-  enamel:   [0x27282d, 0x343539],
-  face:     [0x202126, 0x272a31],
+  body1:    packBody,
+  body2:    packBody,
+  face1:    packGlass,
+  face2:    packGlass,
   led1:     [0x97d7ae, 0x59bf87],
   led2:     [0x90bdf7, 0x569de1],
   window:   [0xc8a680, 0xefd4ac],
@@ -47,32 +50,44 @@ const dot = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
 const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
 
 export const garageBay = { centre: -3.02, width: 4.84, height: 2.252 };
+// The finished wall and its skirting sit beyond the left jamb.
+export const bayWallZ = garageBay.centre-garageBay.width/2-.06;
+export const chargerX = 2.22, chargerY = .835, carZ = -2.59;
 export const panelHeight = .54, trackDepth = .265;
+export const packDepth = .16, packFront = packDepth+.012;
 
-// The rollers follow a vertical track, a quarter circle and then the ceiling.
-// Find the next roller a rigid panel's length away, measured across the bend.
+// A low-headroom door has two tracks. The hinges turn inside the opening,
+// while the top roller takes a tighter bend so the closed door sits flush.
 export function shutterPose(open) {
-  const rise = 4*panelHeight, radius = .23, turn = radius*Math.PI/2;
-  function track(s) {
+  const ceiling = 2.26, radius = .22, bend = ceiling-radius;
+  const travel = bend+radius*Math.PI/2;
+  function track(s,rise=bend) {
     if (s<=rise) return [trackDepth,s];
-    if (s>=rise+turn) return [trackDepth+radius+s-rise-turn,rise+radius];
-    const a = (s-rise)/radius;
-    return [trackDepth+radius*(1-Math.cos(a)),rise+radius*Math.sin(a)];
+    const r = ceiling-rise, turn = r*Math.PI/2;
+    // Both rails run flat immediately after the quarter turn.
+    if (s>=rise+turn) return [trackDepth+r+s-rise-turn,ceiling];
+    const a = (s-rise)/r;
+    return [trackDepth+r*(1-Math.cos(a)),rise+r*Math.sin(a)];
   }
   const pose = [];
-  let s = open*(rise+turn);
+  // Ease at the stops and keep a steady speed through the middle hinges.
+  const ramp = .16, edge = Math.min(open,1-open);
+  const distance = edge<ramp ? edge*edge/(2*ramp) : edge-ramp/2;
+  let s = travel*(open<.5 ? distance/(1-ramp) : 1-distance/(1-ramp));
   for (let i=0; i<4; i++) {
     const [x,y] = track(s);
-    let lo = s+panelHeight, hi = lo+turn;
-    if (lo>rise && s<rise+turn) {
+    const rise = i===3 ? 4*panelHeight : bend;
+    // Measure across the bend, keeping each pair of hinges one panel apart.
+    if (s+panelHeight>rise && (s<travel || i===3)) {
+      let lo = s+panelHeight, hi = lo+radius;
       for (let j=0; j<16; j++) {
-        const mid = (lo+hi)/2, [u,v] = track(mid);
+        const mid = (lo+hi)/2, [u,v] = track(mid,rise);
         if (Math.hypot(u-x,v-y)<panelHeight) lo = mid;
         else hi = mid;
       }
-    }
-    s = lo;
-    const [u,v] = track(s);
+      s = lo;
+    } else s += panelHeight;
+    const [u,v] = track(s,rise);
     pose.push(x,y,(u-x)/panelHeight,(v-y)/panelHeight);
   }
   return pose;
@@ -181,6 +196,7 @@ export function houseMesh(routes = {}) {
       panel(l,r,0,bottom);
       panel(l,r,top,height);
       cursor = r;
+      if (!insert) continue;  // shared space between the two buildings
       const corners = [[l,bottom],[r,bottom],[r,top],[l,top]];
       corners.forEach(([u,y],i) => {
         const [v,z] = corners[(i+1)%4];
@@ -281,11 +297,15 @@ export function houseMesh(routes = {}) {
   ],[
     {centre:6.02,bottom:.65,width:1.88,height:1.45,insert:windowFrame},
   ]);
-  const entrance = -7.33;
-  building(.34,4.88,house,[
+  // The gables overlap. Stop both adjoining walls at the garage shell
+  // below the eaves so neither cuts through the bay or the door track.
+  const entrance = -7.33, setback = .34;
+  const shared = (l,r) => ({centre:(l+r)/2,width:r-l,bottom:0,height:2.45});
+  building(setback,4.88,house,[
     {centre:-9.43,bottom:.849,width:1.569,height:1.304,insert:windowFrame},
     {centre:entrance,bottom:.136,width:1.126,height:2.08,insert:entryDoor},
-  ]);
+    shared(garage-3.02,house+3.02),
+  ],[shared(setback,7.22)]);
 
   // Only the small canopy and the two steps extend beyond the house.
   box("edge",[.023,2.256,entrance],[.653,.079,1.401],.009);
@@ -334,69 +354,88 @@ export function houseMesh(routes = {}) {
     indices.push(tip,tip+1+i,tip+1+(i+1)%20);
   }
 
-  function battery(x,h,w,led) {
-    box("recess",[x,h/2+.022,.064],[w-.08,h-.094,.13],.025);
-    box("enamel",[x,h/2+.022,.171],[w,h,.211],.025);
-    box("face",[x,h/2+.022,.279],[w-.032,h-.038,.018],.007);
-    const left = x-w/2, bottom = .055, top = h-.045;
-    box("recess",[left,(bottom+top)/2,.175],[.016,top-bottom+.035,.141],.005);
-    // Only the diffuser emits. One UV interval from bottom to top, with
-    // the bevels and reveal on the separate non-emissive backing.
-    const at = (y,z) => [left-.011,y,z];
-    face(led,[at(bottom,.123),at(top,.123),at(top,.227),at(bottom,.227)],[-1,0,0]);
-  }
-  battery(pack1X,1.47,pack1Width,"led1");
-  battery(pack2X,1.311,pack2Width,"led2");
-
-  // Keep the bay last so the closed door can skip its geometry in both views.
-  const interior = indices.length;
-  box("slab",[3.62,-.025,-3.02],[6.8,.05,5.98]);
-  box("lining",[3.6,1.26,-4.72],[6.6,2.52,.16]);
-  box("lining",[6.9,1.26,-3.02],[.15,2.52,5.98]);
-  box("rubber",[3.6,.036,-4.62],[6.6,.072,.045]);
-
-  // Rounded backplate and a satin cover with a rolled edge. The only
-  // interruption on its face is the narrow vertical status light.
-  const wx = 1.365, wy = .95;
-  function cover(z, inset) {
+  // Keep the corner centres fixed as the outline grows or shrinks.
+  function roundedOutline(cx,cy,z,dx,dy,r) {
     const outline = [];
     for (let corner=0; corner<4; corner++) {
-      const x = wx+(corner===0 || corner===3 ? .105 : -.105);
-      const y = wy+(corner<2 ? .146 : -.146);
+      const x = cx+(corner===0 || corner===3 ? dx : -dx);
+      const y = cy+(corner<2 ? dy : -dy);
       for (let i=0; i<=6; i++) {
-        const a = (corner+i/6)*Math.PI/2, r = .086-inset;
+        const a = (corner+i/6)*Math.PI/2;
         outline.push([x+r*Math.cos(a),y+r*Math.sin(a),z]);
       }
     }
     return outline;
   }
-  let back = cover(-4.64,0);
-  function shell(material,z,inset) {
-    const front = cover(z,inset);
+  function sides(material,back,front) {
     back.forEach((p,i) => {
       const j = (i+1)%back.length;
       face(material,[p,back[j],front[j],front[i]]);
     });
+  }
+
+  function battery(x,h,w,n) {
+    const y = h/2+.022, radius = .03, overhang = .01;
+    const outline = (z,extra=0) => roundedOutline(x,y,z,w/2-radius,h/2-radius,radius+extra);
+    // Extrude straight out from the wall, rounding only the four depth edges.
+    sides("body"+n,outline(0),outline(packDepth));
+    const back = outline(packDepth,overhang), glass = outline(packFront,overhang);
+    face("face"+n,back,mul(Z,-1));
+    sides("face"+n,back,glass);
+    // Map the reflection continuously across the entire glass, including the arcs.
+    const start = vertices.length/9;
+    glass.forEach(p => vertex(p,Z,"face"+n,.5+(p[0]-x)/(w+2*overhang),.5+(p[1]-y)/(h+2*overhang)));
+    for (let i=2; i<glass.length; i++) indices.push(start,start+i-1,start+i);
+
+    // Flush charge strip with one UV interval from bottom to top.
+    const bottom = .065, top = 2*y-bottom;
+    const at = (y,t) => [x-w/2-.001,y,t*packDepth];
+    face("led"+n,[at(bottom,.3),at(top,.3),at(top,.7),at(bottom,.7)],[-1,0,0]);
+  }
+  battery(pack1X,1.47,pack1Width,1);
+  battery(pack2X,1.311,pack2Width,2);
+
+  // Keep the bay last so the closed door can skip its geometry in both views.
+  const interior = indices.length;
+  box("slab",[3.62,-.025,-3.02],[6.8,.05,5.98]);
+  for (const side of [-1,1]) {
+    const z = garage+side*(garage-bayWallZ);
+    box("lining",[3.55,1.225,z+side*.08],[6.66,2.45,.16]);
+    box("rubber",[3.55,.036,z-side*.02],[6.66,.072,.045]);
+  }
+  box("lining",[6.9,1.26,-3.02],[.15,2.52,5.98]);
+  box("lining",[3.55,2.41,garage],[6.66,.08,5.12]);
+
+  // Rounded backplate and a satin cover with a rolled edge. The only
+  // interruption on its face is the narrow vertical status light.
+  const wx = chargerX, wy = chargerY;
+  const cover = (depth,inset) => roundedOutline(wx,wy,bayWallZ+depth,.105,.146,.086-inset);
+  let back = cover(0,0);
+  function shell(material,depth,inset) {
+    const front = cover(depth,inset);
+    sides(material,back,front);
     back = front;
   }
-  shell("rubber",-4.548,0);
-  shell("rubber",-4.536,.009);
-  shell("charger",-4.493,.011);
-  shell("charger",-4.477,.016);
-  shell("charger",-4.469,.029);
+  shell("rubber",.092,0);
+  shell("rubber",.104,.009);
+  shell("charger",.147,.011);
+  shell("charger",.163,.016);
+  shell("charger",.171,.029);
   face("charger",back,Z);
   // Measure from the ceiling through the LED and onto the flex. Skip the
   // hidden runs in the case, then scale the whole run to the picture's.
-  const indicatorY = wy-.008, feedY = 1.74, feedHeight = 1.18, feedZero = 1.09;
+  const indicatorY = wy-.008, feedTop = 2.37, feedZero = wy+.14;
+  const feedHeight = feedTop-(wy+.20);
   const indicatorStart = vertices.length;
-  box("indicator",[wx,indicatorY,-4.468],[.021,.154,.004]);
+  box("indicator",[wx,indicatorY,bayWallZ+.172],[.021,.154,.004]);
   const feedStart = vertices.length;
-  box("evFeed",[wx,feedY,-4.59],[.098,feedHeight,.069],.008);
+  box("evFeed",[wx,feedTop-feedHeight/2,bayWallZ+.05],[.098,feedHeight,.069],.008);
   const feedEnd = vertices.length;
-  box("rubber",[wx,.707,-4.537],[.073,.066,.072],.012);
+  const cableZ = bayWallZ+.103;
+  box("rubber",[wx,wy-.243,cableZ],[.073,.066,.072],.012);
   // Two tangent cubic curves through the bottom of the hanging cable.
   // Carry a circular cross-section around the bend without twisting it.
-  const cable = [[wx,.718,-4.537]];
+  const cable = [[wx,wy-.232,cableZ]];
   function curve(b,c,d) {
     const a = cable.at(-1);
     for (let i=1; i<=16; i++) {
@@ -404,8 +443,8 @@ export function houseMesh(routes = {}) {
       cable.push(a.map((v,j) => s**3*v+3*s*s*t*b[j]+3*s*t*t*c[j]+t**3*d[j]));
     }
   }
-  curve([wx,.265,-4.537],[1.08,.135,-4.477],[.954,.135,-4.257]);
-  curve([.828,.135,-4.037],[.692,.65,-3.86],[.67,.65,-3.47]);
+  curve([wx,.24,cableZ],[wx-.32,.095,cableZ+.06],[wx-.58,.095,cableZ+.55]);
+  curve([wx-.84,.095,cableZ+1.04],[.84,.65,carZ-1.22],[.67,.65,carZ-.88]);
   const cableStart = vertices.length;
   let side = X, distance = .04;
   cable.forEach((p,i) => {
@@ -422,7 +461,7 @@ export function houseMesh(routes = {}) {
     }
   });
 
-  const feedLength = feedY+feedHeight/2-feedZero;
+  const feedLength = feedTop-feedZero;
   const evScale = (routes.ev ?? 1)/(feedLength+distance);
   for (let i=indicatorStart; i<feedEnd; i+=9) {
     const along = (i<feedStart ? indicatorY : feedZero)-vertices[i+1];
@@ -432,7 +471,6 @@ export function houseMesh(routes = {}) {
 
   // Horizontal body sections, nose in. Wrap each strip around the corners
   // and interpolate its normals across the width of the hatch.
-  const carZ = -2.59;
   function ring(rear,y,w,front,shoulder=0) {
     const points = [];
     for (const side of [-1,1]) {

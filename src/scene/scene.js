@@ -1,6 +1,6 @@
-import { houseMesh, finishes, garageBay, shutterPose } from "./model.js";
+import { houseMesh, finishes, garageBay, shutterPose, packFront } from "./model.js";
 import { ARC, GHOSTS, screenVertex, environment, optics, shadowVertex, depthOnly } from "./shaders.js";
-import { vertex, surface } from "./surfaces.js";
+import { vertex, surface, names } from "./surfaces.js";
 import { catalogue, starView, starVertex, starFragment } from "./stars.js";
 import { windPush, windStorm, WIND_EASE } from "../gpu-layer.js";
 import { RAIN_WIND } from "../skies.js";
@@ -83,7 +83,8 @@ function uniforms(state) {
     lunar: lunar.direction, moon: [0,0,moon.illuminated ?? 0,radians(moon.tilt ?? 0)],
     bodies: [solar,lunar],  // placed on the arc for each frame's shape (frameValues)
     moonlight: visibility*(1-smooth(-8,0,sun.altitude))*smooth(-.27,2,moon.altitude),
-    light: +light, colours: Object.values(finishes).flatMap(pair => [16,8,0].map(shift => ((pair[+light]>>shift)&255)/255)),
+    light: +light, colours: names.flatMap(name => state.packColours?.[name] ??
+      [16,8,0].map(shift => ((finishes[name][+light]>>shift)&255)/255)),
     charge: [level(battery1),level(battery2)], storage: [battery1?.power ?? 0,battery2?.power ?? 0],
     power: [state.solar ?? 0,state.home ?? 0,state.grid ?? 0],
     ev: state.garage ? state.ev : 0,
@@ -131,7 +132,8 @@ export function project(point, { right, up, target, width, size: [w,h] }) {
 export const ANCHORS = {
   solar: [3.922,3.159,-.919], solarSlid: [2.966,3.305,-1.165],
   home: [6.75,2.05,-.05],
-  battery1: [.88,.022,.277], battery2: [2.18,.022,.277],
+  // At 45 degrees the projected horizontal position depends on x + z.
+  battery1: [1.157-packFront,.022,packFront], battery2: [2.457-packFront,.022,packFront],
   grid: [3.08,.063,4.236], gridSlid: [3.08,.063,2.596],
   ev: [.17,1.721,-2.487],
 };
@@ -448,10 +450,10 @@ export function createEnergyScene(canvas, options={}) {
   const previewCable = now => values.ev == null && openedAt!=null && now-openedAt<5000 && !still.matches;
   function moveDoor(now) {
     const goal = state.garage ? 1 : 0;
-    const delta = Math.max(0,now-doorTime)/1600;
+    const delta = Math.max(0,now-doorTime)/1800;
     const next = still.matches || travel==null ? goal :
       goal ? Math.min(1,travel+delta) : Math.max(0,travel-delta);
-    if (next!==travel) rollers = shutterPose(smooth(0,1,next));
+    if (next!==travel) rollers = shutterPose(next);
     travel = next;
     if (travel<1) openedAt = null;
     else openedAt ??= now;
