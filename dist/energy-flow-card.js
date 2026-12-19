@@ -3195,7 +3195,9 @@ function houseMesh(routes = {}) {
 
   // Keep the bay last so the closed door can skip its geometry in both views.
   const interior = indices.length;
-  box("slab",[3.62,-.025,-3.02],[6.8,.05,5.98]);
+  // Only the top of the slab, level with the ground. The ground is painted
+  // behind everything, so a thicker slab's front edge showed below the wall.
+  face("slab",[[.22,0,-6.01],[7.02,0,-6.01],[7.02,0,-.03],[.22,0,-.03]],Y);
   for (const side of [-1,1]) {
     const z = garage+side*(garage-bayWallZ);
     box("lining",[3.55,1.225,z+side*.08],[6.66,2.45,.16]);
