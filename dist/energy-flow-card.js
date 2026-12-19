@@ -1644,7 +1644,7 @@ class GlassFrost {
   place(again = false) {
     if (!this.box.isConnected) return;
     const cap = Math.min(this.view.densityCap, 2);
-    const area = this.view.fillArea, key = area ? `${area.left},${area.width},${area.height}` : "";
+    const area = this.view.fillArea, key = area ? `${area.left},${area.top ?? 0},${area.width},${area.height},${area.boxHeight ?? ""}` : "";
     if (!again || !this.width || cap !== this.cap || key !== this.area) {
       this.cap = cap;
       this.area = key;
@@ -1662,11 +1662,11 @@ class GlassFrost {
   }
 
   // Filling a dashboard (view.fillArea, CSS pixels from the card's box): the frost keeps to the corners of the whole
-  // picture, each corner as big as on the card's box (the picture's height is the box's). Back in the card, its
-  // corners are shares of the box again. Returns the box's width in device pixels, as fit does.
+  // picture, each corner as big as on the card's box (the box's height: area.boxHeight, or the picture's). Back in
+  // the card, its corners are shares of the box again. Returns the box's width in device pixels, as fit does.
   cover(area, cap) {
-    const unit = area.height / 1408;
-    Object.assign(this.box.style, { left: `${area.left}px`, top: "0px", width: `${area.width}px`, height: `${area.height}px` });
+    const unit = (area.boxHeight ?? area.height) / 1408;
+    Object.assign(this.box.style, { left: `${area.left}px`, top: `${area.top ?? 0}px`, width: `${area.width}px`, height: `${area.height}px` });
     for (const { canvas, reach } of this.corners) Object.assign(canvas.style, { width: `${reach * unit}px`, height: `${reach * unit}px` });
     this.covering = true;
     return { w: Math.round(1170 * unit * Math.min(devicePixelRatio || 1, cap)) };
@@ -4428,7 +4428,9 @@ const WALLBOX_GLIDE = 900;  // ms
 
 // Filling a dashboard (state.fill): the card's own crop at full height, EXTEND metres in from the frame's left edge,
 // so the frame cuts through the house beside the garage; right of the card's box the scene goes on as empty sky and
-// ground, room for what the dashboard puts there. values.box: the card's box, [left, width] as shares of the frame.
+// ground, room for what the dashboard puts there. A frame taller than the card (a phone held upright) fills the same
+// way upwards and downwards: the card's crop in the middle, more sky above and more ground below.
+// values.box: the card's box, [left, width, top, height] as shares of the frame.
 const CARD_ASPECT = 1170/1408, CARD_WIDTH = Math.max(10.05,CARD_ASPECT*11.83), CARD_TALL = CARD_WIDTH/CARD_ASPECT;
 const CARD_TARGET = [3.55,2.36,0];
 const EXTEND = 2.6, FILL_LEAD = EXTEND/CARD_TALL;  // metres; the same as a share of the frame's height
@@ -4440,10 +4442,18 @@ function fillFrame(values, aspect) {
   const width = CARD_TALL*aspect, across = width/2-EXTEND-CARD_WIDTH/2;
   values.width = width;
   values.target = CARD_TARGET.map((v,i) => v+across*values.right[i]);
-  values.box = [EXTEND/width,CARD_WIDTH/width];
+  values.box = [EXTEND/width,CARD_WIDTH/width,0,1];
+}
+// A frame narrower than the card's: the card's own crop (its width and target, as the scene has it there anyway),
+// centred top to bottom.
+function tallFrame(values, aspect) {
+  const share = aspect/CARD_ASPECT;
+  values.width = CARD_WIDTH;
+  values.target = [...CARD_TARGET];
+  values.box = [0,1,(1-share)/2,share];
 }
 // A share of the frame to one of the card's box (fillFrame), for what the card lays over the scene.
-const inBox = ([u,v], [left,share]) => [(u-left)/share,v];
+const inBox = ([u,v], [left,share,top=0,tall=1]) => [(u-left)/share,(v-top)/tall];
 
 // How far the solar line's elbow is lifted towards the camera at rest (model.js: .218 across, .09 up).
 const ELBOW_LIFT = .321;
@@ -4896,12 +4906,14 @@ function createEnergyScene(canvas, options={}) {
     [values.moon[0],values.moon[1]] = skyPoint(values.arc,lunar.az,lunar.s);
     values.width = state.width ?? Math.max(10.05,aspect*(11.83-.56*wide));
     values.target = state.target ?? [3.55,2.36,-5.33*wide];
-    values.box = [0,1];
-    if (state.fill && aspect>FILL_ASPECT) {
-      fillFrame(values,aspect);
+    values.box = [0,1,0,1];
+    const tall = state.fill && aspect<CARD_ASPECT;
+    if (state.fill && aspect>FILL_ASPECT || tall) {
+      if (tall) tallFrame(values,aspect);
+      else fillFrame(values,aspect);
       // the Sun and Moon over the card's box, where they are in the card
       values.arc = arcFor(0);
-      const [left,share] = values.box, inFrame = ([x,y]) => [left+share*x,y];
+      const [left,share,top,height] = values.box, inFrame = ([x,y]) => [left+share*x,top+height*y];
       values.disc = inFrame(skyPoint(values.arc,solar.az,solar.s));
       [values.moon[0],values.moon[1]] = inFrame(skyPoint(values.arc,lunar.az,lunar.s));
     }
