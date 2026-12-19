@@ -222,14 +222,14 @@ const WALLBOX_GLIDE = 900;  // ms
 // very wide screen that comes closer than the card, at most to MIN_TALL metres from the frame's foot to its top; on
 // a narrower one it reaches less far. values.box: the card's box, [left, width] as shares of the frame.
 const CARD_ASPECT = 1170/1408, CARD_WIDTH = Math.max(10.05,CARD_ASPECT*11.83), CARD_TALL = CARD_WIDTH/CARD_ASPECT;
-const EXTEND = 2.6, MIN_TALL = 8.6;
+const CARD_TARGET = [3.55,2.36,0], EXTEND = 2.6, MIN_TALL = 7.6;
 // How much of the room the frame loses at the top (1) or the foot (0) as it comes closer.
-const DROP = .45;
+const DROP = .6;
 function extendFrame(values, aspect) {
   const width = Math.min(CARD_TALL*aspect,Math.max(CARD_WIDTH+EXTEND,MIN_TALL*aspect)), tall = width/aspect;
-  const across = (CARD_WIDTH-width)/2, down = -(CARD_TALL-tall)/2*(1-2*DROP);
+  const across = (CARD_WIDTH-width)/2, up = (CARD_TALL-tall)/2*(1-2*DROP);
   values.width = width;
-  values.target = values.target.map((v,i) => v+across*values.right[i]+down*values.up[i]);
+  values.target = CARD_TARGET.map((v,i) => v+across*values.right[i]+up*values.up[i]);
   const share = Math.min(1,tall*CARD_ASPECT/width);
   values.box = [1-share,share];
 }
@@ -775,13 +775,13 @@ export function createEnergyScene(canvas, options={}) {
     anchors() {
       if (!sized || !canvas.width || !canvas.height) return null;
       frameValues();
-      return Object.fromEntries(Object.entries(ANCHORS).map(([name,point]) => [name,project(point,values)]));
+      return Object.fromEntries(Object.entries(ANCHORS).map(([name,point]) => [name,inBox(project(point,values),values.box)]));
     },
     // Project the whole opening, including when the panels are overhead.
     doorway() {
       const { centre, width, height } = garageBay;
       return [[-1,height],[1,height],[1,0],[-1,0]].map(([side,y]) =>
-        project([0,y,centre+side*width/2],values));
+        inBox(project([0,y,centre+side*width/2],values),values.box));
     },
     // Draws a frame now and copies it into a 2D context, for what is laid over the scene (the drops on the glass
     // refract it). The drawing buffer is only good until the frame is shown, so it is drawn and copied at once.

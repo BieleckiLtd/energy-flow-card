@@ -4395,6 +4395,26 @@ function wallboxSlide(values) {
 
 const WALLBOX_GLIDE = 900;  // ms
 
+// Full screen (state.extend): the card's own crop keeps the right of the frame, where its labels are (the card lays
+// them over a box of the card's shape against the right edge), and the scene carries on to its left: the whole
+// garage and a strip of the house beyond it, EXTEND metres past the card's left edge, never the whole house. On a
+// very wide screen that comes closer than the card, at most to MIN_TALL metres from the frame's foot to its top; on
+// a narrower one it reaches less far. values.box: the card's box, [left, width] as shares of the frame.
+const CARD_ASPECT = 1170/1408, CARD_WIDTH = Math.max(10.05,CARD_ASPECT*11.83), CARD_TALL = CARD_WIDTH/CARD_ASPECT;
+const CARD_TARGET = [3.55,2.36,0], EXTEND = 2.6, MIN_TALL = 7.6;
+// How much of the room the frame loses at the top (1) or the foot (0) as it comes closer.
+const DROP = .6;
+function extendFrame(values, aspect) {
+  const width = Math.min(CARD_TALL*aspect,Math.max(CARD_WIDTH+EXTEND,MIN_TALL*aspect)), tall = width/aspect;
+  const across = (CARD_WIDTH-width)/2, up = (CARD_TALL-tall)/2*(1-2*DROP);
+  values.width = width;
+  values.target = CARD_TARGET.map((v,i) => v+across*values.right[i]+up*values.up[i]);
+  const share = Math.min(1,tall*CARD_ASPECT/width);
+  values.box = [1-share,share];
+}
+// A share of the frame to one of the card's box (extendFrame), for what the card lays over the scene.
+const inBox = ([u,v], [left,share]) => [(u-left)/share,v];
+
 // How far the solar line's elbow is lifted towards the camera at rest (model.js: .218 across, .09 up).
 const ELBOW_LIFT = .321;
 
@@ -4804,6 +4824,8 @@ function createEnergyScene(canvas, options={}) {
     [values.moon[0],values.moon[1]] = skyPoint(values.arc,lunar.az,lunar.s);
     values.width = state.width ?? Math.max(10.05,aspect*(11.83-.56*wide));
     values.target = state.target ?? [3.55,2.36,-5.33*wide];
+    values.box = [0,1];
+    if (state.extend && aspect>CARD_ASPECT) extendFrame(values,aspect);
     if (!drive) windNow(0,false);
     values.wind = [drive.lean,carried,fallen,drive.gale];
     values.drift = drive.carry/drive.fall;
@@ -4814,7 +4836,7 @@ function createEnergyScene(canvas, options={}) {
     values.lift = values.eye.map((v,i) => ELBOW_LIFT*(v-resting[i]));
     values.flare = values.sun>0 ? sunShows(values) : 0;
     values.wallbox = box.at;
-    values.lineFade = (1-smooth(16,30,Math.abs(yaw)))*(1-smooth(16,30,Math.abs(pitch)));
+    values.lineFade = lineFade();
   }
   // The wallbox's place on the bay wall (wallboxSlide): looked for again only once the camera has settled, then
   // glided to over WALLBOX_GLIDE ms from wherever it is; the first place is taken at once.
@@ -4838,6 +4860,8 @@ function createEnergyScene(canvas, options={}) {
     box.at = t<1 ? box.from.map((v,i) => v+(box.to[i]-v)*e) : [...box.to];
     return t<1;
   }
+  // Turned or tilted far past the pointer's parallax, the power lines fade away (and the card's labels with them).
+  const lineFade = () => (1-smooth(16,30,Math.abs(yaw)))*(1-smooth(16,30,Math.abs(pitch)));
   function render(now) {
     frame = 0;
     if (!held && (!visible || document.hidden || still.matches)) {
@@ -4919,6 +4943,8 @@ function createEnergyScene(canvas, options={}) {
     },
     // Turn and tilt the camera beyond the pointer's parallax (degrees from the resting view) and hold it there; null
     // gives the camera back to the pointer.
+    // How far the power lines show for the camera now (1 at rest, 0 turned far), for the labels to fade with them.
+    get lineFade() { return lineFade(); },
     hold(turn, tilt = 0) {
       held = turn==null ? null : [turn, Math.max(-state.elevation+2, Math.min(70-state.elevation, tilt))];
       centre();
@@ -4928,13 +4954,13 @@ function createEnergyScene(canvas, options={}) {
     anchors() {
       if (!sized || !canvas.width || !canvas.height) return null;
       frameValues();
-      return Object.fromEntries(Object.entries(ANCHORS).map(([name,point]) => [name,project(point,values)]));
+      return Object.fromEntries(Object.entries(ANCHORS).map(([name,point]) => [name,inBox(project(point,values),values.box)]));
     },
     // Project the whole opening, including when the panels are overhead.
     doorway() {
       const { centre, width, height } = garageBay;
       return [[-1,height],[1,height],[1,0],[-1,0]].map(([side,y]) =>
-        project([0,y,centre+side*width/2],values));
+        inBox(project([0,y,centre+side*width/2],values),values.box));
     },
     // Draws a frame now and copies it into a 2D context, for what is laid over the scene (the drops on the glass
     // refract it). The drawing buffer is only good until the frame is shown, so it is drawn and copied at once.
@@ -5467,6 +5493,14 @@ function leadPlace(lead, anchors, classes) {
   const aside = !!lead.slid?.(classes), [u, v] = anchors[aside ? lead.aside : lead.to];
   const x = Math.round((1170 * u - (aside ? lead.by : 0)) * 10) / 10, y = Math.round(1408 * v * 10) / 10;
   return { x, y, shift: Math.round((x - lead.from[0]) * 10) / 10 };
+}
+
+// Each row of a label (a text, or the home's list of loads) has its own nudge, by its label's leader and its place.
+const rowIds = new WeakMap();
+let rowCount = 0;
+function rowKey(id, row) {
+  if (!rowIds.has(row)) rowIds.set(row, ++rowCount);
+  return `${id}:${rowIds.get(row)}`;
 }
 
 // A label slides across with its part over the 3D scene. The home's list of loads is HTML in a foreignObject, which
@@ -6691,6 +6725,7 @@ class EnergyFlowView {
     this.attr(this.part("ef-tap-garage"), "d", this.garagePath);
     this.liftLeads(false);
     this.unfadeLeads();
+    this.fadeWithLines(1);
     this.alignLabels();
   }
 
@@ -6739,11 +6774,35 @@ class EnergyFlowView {
       this.slideWith(el.id);
     }
     this.arrangeLabels();
+    this.fadeWithLines(this.scene.lineFade ?? 1);
   }
 
+  // Turned or tilted far enough that the scene fades its power lines out (scene.js, lineFade), the labels and their
+  // leaders fade with them, as far; fully faded, they take no taps. 1: shown as they are.
+  fadeWithLines(fade) {
+    const box = this.labelBox;
+    if (!box) return;
+    const opacity = fade >= 1 ? "" : String(Math.round(fade * 100) / 100);
+    if (box.style.opacity !== opacity) box.style.opacity = opacity;
+    const hidden = fade <= 0 ? "hidden" : "";
+    if (box.style.visibility !== hidden) box.style.visibility = hidden;
+  }
+
+  // A label slides with its part; each of its rows (its texts, the home's list of loads) is then nudged on its own,
+  // so that on another side of the leader every row ends at it, is centred on it or starts from it alike.
   slideWith(id) {
-    const shift = (this.leadShift?.[id] ?? 0) + (this.nudge?.[id]?.now ?? 0);
-    for (const part of LEADS_3D[id].label) { const label = this.part(part); if (label) slideLabel(label, shift, true); }
+    const shift = this.leadShift?.[id] ?? 0;
+    for (const part of LEADS_3D[id].label) {
+      const label = this.part(part);
+      if (!label) continue;
+      const nudge = (row) => this.nudge?.[rowKey(id, row)]?.now ?? 0;
+      if (label.tagName.toLowerCase() === "foreignobject") { slideLabel(label, shift + nudge(label), true); continue; }
+      slideLabel(label, shift, true);
+      for (const row of label.querySelectorAll("text")) {
+        const across = nudge(row) ? `${nudge(row)}px 0` : "";
+        if (row.style.translate !== across) row.style.translate = across;
+      }
+    }
   }
 
   // Turned far enough, labels over the scene would run into each other. Each may then sit the other way round its
@@ -6759,22 +6818,30 @@ class EnergyFlowView {
       const lead = LEADS_3D[el.id];
       if (!lead || !el.getClientRects().length) continue;  // its part is not shown
       const parts = lead.label.map((id) => this.part(id)).filter(Boolean);
-      // the home's loads by their words, not the whole width their list may take
-      const rects = parts.flatMap((p) => p.tagName.toLowerCase() === "foreignobject"
-        ? (p.getAttribute("display") === "none" ? [] : clipped(p, [...p.querySelectorAll(".ef-extra span")]))
-        : [p.getBoundingClientRect()]).filter((r) => r.width > 0 && r.height > 0);
-      if (!rects.length) continue;
-      // where the label would be with no nudge
-      const now = (this.nudge?.[el.id]?.now ?? 0) * scale;
-      const box = rects.reduce((a, r) => ({ left: Math.min(a.left, r.left - now), top: Math.min(a.top, r.top),
-        right: Math.max(a.right, r.right - now), bottom: Math.max(a.bottom, r.bottom) }), { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
+      // its rows where they would be with no nudge: each text, and the home's loads by their words, not the whole
+      // width their list may take
+      const rows = parts.flatMap((p) => {
+        const fo = p.tagName.toLowerCase() === "foreignobject";
+        if (fo && p.getAttribute("display") === "none") return [];
+        const seen = (rects) => rects.filter((r) => r.width > 0 && r.height > 0);
+        return (fo ? [[p, seen(clipped(p, [...p.querySelectorAll(".ef-extra span")]))]]
+          : [...p.querySelectorAll("text")].map((t) => [t, seen([t.getBoundingClientRect()])]))
+          .filter(([, r]) => r.length).map(([row, r]) => {
+            const now = (this.nudge?.[rowKey(el.id, row)]?.now ?? 0) * scale;
+            return { row, left: Math.min(...r.map((q) => q.left)) - now, right: Math.max(...r.map((q) => q.right)) - now,
+              top: Math.min(...r.map((q) => q.top)), bottom: Math.max(...r.map((q) => q.bottom)) };
+          });
+      });
+      if (!rows.length) continue;
+      const box = rows.reduce((a, r) => ({ left: Math.min(a.left, r.left), top: Math.min(a.top, r.top),
+        right: Math.max(a.right, r.right), bottom: Math.max(a.bottom, r.bottom) }), { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
       const line = el.getBoundingClientRect(), x = (line.left + line.right) / 2;
       const ways = [["", 0]];
       for (const [way, dx] of [["start", x - margin - box.left], ["middle", x - (box.left + box.right) / 2], ["end", x + margin - box.right]]) {
         if (box.left + dx < frame.left || box.right + dx > frame.right) continue;
         if (ways.every(([, d]) => Math.abs(d - dx) > 1)) ways.push([way, dx]);
       }
-      shown.push({ el, parts, box, ways, way: this.labelWay?.[el.id] ?? "" });
+      shown.push({ el, parts, rows, x, box, ways, way: this.labelWay?.[el.id] ?? "" });
     }
     const clear = (a, da, b, db, gap) => a.left + da >= b.right + db + gap || b.left + db >= a.right + da + gap
       || a.top >= b.bottom + gap || b.top >= a.bottom + gap;
@@ -6799,9 +6866,14 @@ class EnergyFlowView {
     this.labelsHidden = !chosen;
     this.labelWay = {};
     shown.forEach((s, i) => {
-      const [way, dx] = chosen?.[i] ?? ["", 0];
+      const [way] = chosen?.[i] ?? [""];
       this.labelWay[s.el.id] = way;
-      this.nudgeTo(s.el.id, dx / scale);
+      // every row lines up the same way on the leader
+      for (const r of s.rows) {
+        const dx = way === "start" ? s.x - margin - r.left : way === "middle" ? s.x - (r.left + r.right) / 2
+          : way === "end" ? s.x + margin - r.right : 0;
+        this.nudgeTo(s.el.id, rowKey(s.el.id, r.row), dx / scale);
+      }
       const opacity = chosen ? "" : "0";
       if (s.el.style.opacity === opacity) return;
       for (const part of [s.el, ...s.parts]) {
@@ -6812,8 +6884,8 @@ class EnergyFlowView {
   }
 
   // A label eases to its new side of its leader (picture units), apart from its slide with the part.
-  nudgeTo(id, to) {
-    const n = (this.nudge ??= {})[id] ??= { now: 0, to: 0 };
+  nudgeTo(id, key, to) {
+    const n = (this.nudge ??= {})[key] ??= { now: 0, to: 0, id };
     n.to = Math.round(to * 10) / 10;
     if (Math.abs(n.to - n.now) < .2 || this.nudging) { if (!this.nudging) { n.now = n.to; this.slideWith(id); } return; }
     let last = performance.now();
@@ -6825,7 +6897,7 @@ class EnergyFlowView {
         if (m.now === m.to) continue;
         m.now = Math.abs(m.to - m.now) < .2 ? m.to : m.now + (m.to - m.now) * k;
         moving ||= m.now !== m.to;
-        if (this.leadsUp) this.slideWith(key);
+        if (this.leadsUp) this.slideWith(m.id);
       }
       this.nudging = moving ? requestAnimationFrame(step) : 0;
     };
@@ -6837,6 +6909,8 @@ class EnergyFlowView {
     cancelAnimationFrame(this.nudging);
     this.nudging = 0;
     this.nudge = {};
+    for (const { el } of this.leads || []) for (const id of LEADS_3D[el.id]?.label || [])
+      for (const row of this.part(id)?.querySelectorAll?.("text") || []) row.style.translate = "";
     this.labelWay = {};
     this.labelsHidden = false;
     for (const { el } of this.leads || []) for (const id of [el.id, ...(LEADS_3D[el.id]?.label || [])]) {
@@ -10326,6 +10400,11 @@ const UNIT = { w: 1, kw: 1000, mw: 1e6 };
 const RELEASE_AFTER = 10000;  // ms off the page before a card counts as thrown away
 const CARD_EFFECTS_STORAGE_KEY = "energy-flow-card.effects";
 const CARD_LEVEL_LABELS = { high: "high", medium: "med", low: "low" };
+// Full screen: four corners out, and in again to leave it.
+const CARD_FULL_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>';
+const CARD_EXIT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg>';
+const fullscreenElement = () => document.fullscreenElement ?? document.webkitFullscreenElement ?? null;
+
 const CARD_COG_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>';
 
 class EnergyFlowCard extends HTMLElement {
@@ -10348,17 +10427,20 @@ class EnergyFlowCard extends HTMLElement {
         .light .title { color: #1d1e20; }
         /* Not an icon: back to SVG's own defaults, whatever the page around it inherits. */
         .stage > svg { display: block; width: 100%; height: auto; fill: #000; stroke: none; stroke-width: 1; stroke-linecap: butt; stroke-linejoin: miter; letter-spacing: normal; }
-        .efc-cog { position: absolute; top: 6px; right: 6px; z-index: 4; width: 28px; height: 28px; padding: 0;
+        .efc-cog, .efc-full { position: absolute; top: 6px; right: 6px; z-index: 4; width: 28px; height: 28px; padding: 0;
           display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent;
           color: rgba(255, 255, 255, .26); filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .32));
           cursor: pointer; transition: background .16s, color .16s; }
-        .efc-cog::after { content: ""; position: absolute; inset: -8px; }
-        .efc-cog svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
-        .light .efc-cog { color: rgba(20, 23, 28, .22); filter: drop-shadow(0 1px 1.5px rgba(255, 255, 255, .4)); }
-        .efc-cog:hover, .efc-cog:focus-visible, .efc-cog[aria-expanded="true"] {
+        .efc-cog::after, .efc-full::after { content: ""; position: absolute; inset: -8px; }
+        .efc-full { right: 40px; }
+        .efc-full[hidden] { display: none; }
+        .efc-cog svg, .efc-full svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+        .light .efc-cog, .light .efc-full { color: rgba(20, 23, 28, .22); filter: drop-shadow(0 1px 1.5px rgba(255, 255, 255, .4)); }
+        .efc-cog:hover, .efc-cog:focus-visible, .efc-cog[aria-expanded="true"], .efc-full:hover, .efc-full:focus-visible {
           background: rgba(8, 10, 13, .36); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
           color: rgba(255, 255, 255, .9); filter: none; outline: none; }
-        .light .efc-cog:hover, .light .efc-cog:focus-visible, .light .efc-cog[aria-expanded="true"] {
+        .light .efc-cog:hover, .light .efc-cog:focus-visible, .light .efc-cog[aria-expanded="true"],
+        .light .efc-full:hover, .light .efc-full:focus-visible {
           background: rgba(255, 255, 255, .52); color: rgba(20, 23, 28, .88); filter: none; }
         .efc-menu { --m-bg: rgba(29, 32, 37, .96); --m-seg: #262a30; --m-border: #2e3239; --m-text: #eceae6; --m-muted: #9a978f;
           --m-accent: #3f7ae6; --m-on: #3cc485; --m-track: #3a3f47;
@@ -10392,10 +10474,21 @@ class EnergyFlowCard extends HTMLElement {
         .efc-beta { margin-left: 3px; padding: 1px 5px; border: 1px solid var(--m-border); border-radius: 6px; color: var(--m-muted);
           font-size: 10px; letter-spacing: .4px; text-transform: uppercase; vertical-align: 1px; }
         .efc-sw[aria-checked="true"]::after { transform: translateX(16px); }
+        /* Full screen (3D scene only): the card's box at full height against the right edge, the scene carrying on to
+           its left across the screen (scene.js, extendFrame). */
+        .picture:fullscreen { display: flex; justify-content: flex-end; align-items: center; width: 100vw; height: 100vh; }
+        .picture:-webkit-full-screen { display: flex; justify-content: flex-end; align-items: center; width: 100vw; height: 100vh; }
+        .picture:fullscreen .stage { flex: none; height: min(100vh, calc(100vw * 1408 / 1170)); aspect-ratio: 1170 / 1408; }
+        .picture:-webkit-full-screen .stage { flex: none; height: min(100vh, calc(100vw * 1408 / 1170)); aspect-ratio: 1170 / 1408; }
+        .picture:fullscreen .stage > svg { width: 100%; height: 100%; }
+        .picture:-webkit-full-screen .stage > svg { width: 100%; height: 100%; }
+        .picture:fullscreen canvas.ef-scene { left: auto !important; right: 0 !important; top: 0 !important; width: 100vw !important; height: 100% !important; }
+        .picture:-webkit-full-screen canvas.ef-scene { left: auto !important; right: 0 !important; top: 0 !important; width: 100vw !important; height: 100% !important; }
         ${POPUP_CSS}
       </style>
       <div class="card" part="card"><h2 class="title" hidden></h2><div class="picture">
         <div class="stage"></div>
+        <button type="button" class="efc-full" aria-label="Full screen" title="Full screen" hidden>${CARD_FULL_ICON}</button>
         <button type="button" class="efc-cog" aria-haspopup="menu" aria-expanded="false" aria-label="Card display settings" title="Display settings">${CARD_COG_ICON}</button>
         <div class="efc-menu" role="menu" aria-label="Display settings" hidden>
           <div class="efc-group">
@@ -10432,6 +10525,7 @@ class EnergyFlowCard extends HTMLElement {
     this.picture = this.shadowRoot.querySelector(".picture");
     this.stage = this.shadowRoot.querySelector(".stage");
     this.cogBtn = this.shadowRoot.querySelector(".efc-cog");
+    this.fullBtn = this.shadowRoot.querySelector(".efc-full");
     this.menuEl = this.shadowRoot.querySelector(".efc-menu");
     this.titleEl = this.shadowRoot.querySelector(".title");
     this.view = EnergyFlowCard.createView(this.stage);
@@ -10444,6 +10538,8 @@ class EnergyFlowCard extends HTMLElement {
     this.view.part("ef-tap-garage").addEventListener("click", () => this.toggle("garage"));
     this.view.part("ef-tap-window").addEventListener("click", () => this.tapWindow());
     this.cogBtn.addEventListener("click", (e) => { e.stopPropagation(); this.setMenuOpen(!this.menuOpen); });
+    this.fullBtn.addEventListener("click", (e) => { e.stopPropagation(); this.toggleFullscreen(); });
+    this.onFullscreen = () => this.syncFullscreen();
     this.menuEl.addEventListener("click", (e) => this.onMenuClick(e));
     this.stage.addEventListener("click", (e) => {
       if (this.menuOpen) { this.setMenuOpen(false); e.stopPropagation(); }
@@ -10484,6 +10580,8 @@ class EnergyFlowCard extends HTMLElement {
     window.addEventListener(DEVICE_PREFS_KEY, this.onPrefsSync);
     window.addEventListener(CARD_EFFECTS_STORAGE_KEY, this.onEffectsSync);
     window.addEventListener("storage", this.onStorage);
+    document.addEventListener("fullscreenchange", this.onFullscreen);
+    document.addEventListener("webkitfullscreenchange", this.onFullscreen);
     this.devicePrefs = readDevicePrefs();
     this.applyEffects();
     if (!this.applyTheme() && this.view.cfg) this.view.cfg = { ...this.view.cfg, festive: this.effectiveFestive() };
@@ -10508,6 +10606,8 @@ class EnergyFlowCard extends HTMLElement {
     window.removeEventListener(DEVICE_PREFS_KEY, this.onPrefsSync);
     window.removeEventListener(CARD_EFFECTS_STORAGE_KEY, this.onEffectsSync);
     window.removeEventListener("storage", this.onStorage);
+    document.removeEventListener("fullscreenchange", this.onFullscreen);
+    document.removeEventListener("webkitfullscreenchange", this.onFullscreen);
     this.setMenuOpen(false);
     this.popup?.close();
     this.view.suspend();
@@ -10929,8 +11029,31 @@ class EnergyFlowCard extends HTMLElement {
     return /F/i.test(unit || "") ? (value - 32) * 5 / 9 : value;
   }
 
+  // Full screen, for the 3D scene where the browser lets an element have the screen (not an iPhone's Safari).
+  toggleFullscreen() {
+    if (fullscreenElement() === this.picture) (document.exitFullscreen ?? document.webkitExitFullscreen)?.call(document);
+    else (this.picture.requestFullscreen ?? this.picture.webkitRequestFullscreen)?.call(this.picture)?.catch?.(() => {});
+  }
+
+  // The button shows with the 3D scene; in full screen the scene carries on to the left of the card's box.
+  syncFullscreen() {
+    const full = fullscreenElement() === this.picture, can = !!(document.fullscreenEnabled ?? document.webkitFullscreenEnabled);
+    this.fullBtn.hidden = !full && !(can && this.effectiveScene() === "3d");
+    if (this.fullBtn.dataset.full !== String(full)) {
+      this.fullBtn.dataset.full = String(full);
+      this.fullBtn.innerHTML = full ? CARD_EXIT_ICON : CARD_FULL_ICON;
+      this.fullBtn.title = this.fullBtn.ariaLabel = full ? "Leave full screen" : "Full screen";
+    }
+    if (!!this.view.scene?.extended !== full && this.view.scene) {
+      this.view.scene.extended = full;
+      this.view.scene.update({ extend: full });
+      requestAnimationFrame(() => this.view.placeLeads?.());
+    }
+  }
+
   render() {
     if (this.view.suspended) return;  // off the page: drawn again when it is back (connectedCallback)
+    this.syncFullscreen();
     this.readingsPending = false;
     const state = this.previewState || (this._hass ? this.readHass() : null);
     if (state) {
