@@ -41,7 +41,8 @@ uniform float pass;
 uniform vec2 charge;
 uniform vec3 power; // solar, home, grid
 uniform vec2 storage;
-uniform vec2 evMotion; // direction and elapsed seconds, negative time holds a steady light
+uniform vec2 pulseBeat; // distance since the last junction crossing, cycle distance
+uniform vec2 evMotion; // direction and beat, negative holds a steady light
 uniform vec3 evColor;
 
 float shadow(vec2 p,vec2 halfSize,float spread) {
@@ -140,18 +141,22 @@ const vec3 mint = vec3(.48,.915,.634);
 const vec3 blue = vec3(.436,.675,1.);
 const vec3 gold = vec3(1.,.782,.24);
 const vec3 white = vec3(.96,.98,1.);
+// U is zero at the box. An incoming head reaches zero exactly as the
+// outgoing head leaves it. Modulo also allows several heads on the grid.
+float wirePulse(float direction) {
+  float behind = mod(pulseBeat.x-direction*uv.x,pulseBeat.y);
+  return smoothstep(0.,2.,behind)*(1.-smoothstep(4.,148.,behind));
+}
 // The power lines are translucent tubes: the wall and the ground show through the faces turned to the eye, the sides
 // read denser, and each pulse glows inside with a light of its own, whatever the daylight, solid at its head (as the
 // picture's lanes). Nothing of it spills onto the wall.
 vec4 conduit(vec3 col, vec3 n, vec3 view, float beam) {
-  float watts = mat==M_solar ? power.x : mat==M_grid ? -power.z :
+  float watts = mat==M_solar ? -power.x : mat==M_grid ? -power.z :
     mat==M_pack1 ? -storage.x : mat==M_pack2 ? -storage.y : power.y;
   vec3 colour = mat==M_solar ? gold : mat==M_grid ? white : mat==M_pack1 ? mint :
     mat==M_pack2 ? blue : normalize(gold*power.x + mint*max(storage.x,0.) +
     blue*max(storage.y,0.) + white*max(power.z,.001));
-  // a pulse every 3.1 m, running 1.52 m/s along the line
-  float phase = fract((uv.x*sign(watts)-clock*1.515)/3.1+.832);
-  float pulse = step(50.,abs(watts)) * smoothstep(.59,.964,phase)*(1.-smoothstep(.964,.99,phase));
+  float pulse = step(50.,abs(watts))*wirePulse(sign(watts));
   float facing = clamp(dot(n,view),0.,1.);
   vec3 tube = col*(.74+.38*facing)+beam*specular(n,view,source,.38);
   vec3 glow = colour*(1.+.35*pulse)+.1*pulse*pulse;
@@ -258,10 +263,7 @@ void main() {
       // The feed, LED and cable use the same distance coordinate so the
       // head of a pulse stays continuous in both charging directions.
       bool led = mat==M_indicator;
-      float along = led ? .942-world.y : mat==M_evFeed ? 1.09-world.y : uv.x;
-      float behind = mod(evMotion.y*1.14,2.85)-(evMotion.x>0. ? .65+along : 2.04-along);
-      float pulse = smoothstep(-.045,.0,behind)*(1.-smoothstep(.04,.59,behind));
-      float lit = abs(evMotion.x)*(evMotion.y<0. ? .58 : pulse);
+      float lit = abs(evMotion.x)*(evMotion.y<0. ? .58 : wirePulse(evMotion.x));
       col = led ? base : base*(.67+.47*abs(dot(n,view)));
       if (mat==M_evCable) col += .115*pow(max(0.,dot(n,normalize(view+vec3(-.45,.6,-.24)))),12.);
       col = mix(col,evColor*1.24+.12*lit,lit);

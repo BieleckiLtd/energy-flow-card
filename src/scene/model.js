@@ -78,7 +78,7 @@ export function shutterPose(open) {
   return pose;
 }
 
-export function houseMesh() {
+export function houseMesh(routes = {}) {
   // Each face has its own UVs, including a full 0..1 rectangle for each module.
   const vertices = [], indices = [], materials = Object.keys(finishes);
   function vertex(p, n, material, u, v) {
@@ -86,12 +86,12 @@ export function houseMesh() {
     vertices.push(...p, ...n, u, v, materials.indexOf(material));
     return index;
   }
-  function face(material, points, normal) {
+  function face(material, points, normal, u) {
     const [a,b,c] = points;
     const n = unit(cross(sub(b,a), sub(c,a)));
     const flip = normal && dot(n, normal) < 0;
     const start = vertices.length / 9;
-    points.forEach((p, i) => vertex(p, flip ? mul(n,-1) : n, material, +(i===1 || i===2), +(i>=2)));
+    points.forEach((p, i) => vertex(p, flip ? mul(n,-1) : n, material, u ?? +(i===1 || i===2), +(i>=2)));
     for (let i = 2; i < points.length; i++) {
       if (flip) indices.push(start, start+i, start+i-1);
       else indices.push(start, start+i-1, start+i);
@@ -126,8 +126,10 @@ export function houseMesh() {
   }
 
   // Sweep a rectangular section around the bends. Adjacent lengths meet on
-  // the angle bisector. U counts metres, including around the eave and foot.
-  function line(material, path, width = .112, thickness = .06) {
+  // the angle bisector. U counts picture units away from the meter box.
+  // The pipe continues under its fittings, but the pulse runs edge to edge.
+  function line(material, path, width, inset = 0, sharedScale) {
+    const thickness = .06, start = vertices.length;
     const across = path[0][0] === path[1][0] ? X : Y;
     let along = 0, previous;
     path.forEach((p, i) => {
@@ -138,7 +140,7 @@ export function houseMesh() {
       const depth = mul(cross(tangent,across), thickness/(2*dot(tangent,incoming || outgoing)));
       const section = [add(add(p,side),depth), add(sub(p,side),depth),
                        sub(sub(p,side),depth), sub(add(p,side),depth)];
-      if (!i) face(material,section,mul(tangent,-1));
+      if (!i) face(material,section,mul(tangent,-1),0);
       else {
         const end = along+Math.hypot(...sub(p,path[i-1]));
         for (let j=0; j<4; j++) {
@@ -152,9 +154,11 @@ export function houseMesh() {
         }
         along = end;
       }
-      if (!outgoing) face(material,section,tangent);
+      if (!outgoing) face(material,section,tangent,along);
       previous = section;
     });
+    const scale = sharedScale ?? (routes[material] ?? 1)/(along-inset);
+    for (let i=start+6; i<vertices.length; i+=9) vertices[i] = (vertices[i]-inset)*scale;
   }
 
   // Tile the outer wall around the openings. All inserts use the same local
@@ -290,30 +294,38 @@ export function houseMesh() {
   box("trim",[-.088,.031,entrance],[.89,.062,1.474],.009);
 
   // Solar string, home supply, two storage circuits and the service entrance.
-  const mx = 3.08, my = 1.292;
+  const mx = 3.08, my = 1.292, halfWidth = .162, halfHeight = .329;
+  const pack1X = .84, pack2X = 2, pack1Width = .826, pack2Width = .769;
   const point = (y,z) => [mx,y,z];
   // Lift the elbow towards the dimetric camera along its viewing direction.
   // It clears the lip of the eave without a second visible bend. The offset
   // tapers to zero where the straight section enters the fuse box.
   const elbow = vertices.length;
-  line("solar",[point(2.556,-.164),point(2.454,-.003),point(2.43,.027),point(2.4,.046),
-    point(2.364,.057),point(2.325,.06),point(1.51,.06)]);
+  // End the taper on the lid. Extending it inside the case let the lifted
+  // front of the tube stick out through the face just below the top edge.
+  line("solar",[point(my+halfHeight,.06),point(2.325,.06),point(2.364,.057),point(2.4,.046),
+    point(2.43,.027),point(2.454,-.003),point(2.556,-.164)],.112);
   for (let i=elbow; i<vertices.length; i+=9) {
     if (vertices[i+1]<2) continue;
     vertices[i] -= .218;
     vertices[i+1] += .09;
     vertices[i+2] += .218;
   }
-  line("home", [[mx,my+.037,.06],[5.018,my+.037,.06]],.098);
-  line("pack1", [[mx,1.414,.06],[.84,1.414,.06]],.09);
-  line("pack2", [[mx,1.264,.06],[2.00,1.264,.06]],.09);
+  line("home", [[mx,my+.037,.06],[5.018,my+.037,.06]],.098,halfWidth);
+  // Both pack fronts stand equally far out from the wall, hiding the same
+  // extra length of pipe. Taking the difference cancels that overlap and
+  // gives both parallel lines one scale, so their heads travel abreast.
+  const spacing = (pack2X+pack2Width/2)-(pack1X+pack1Width/2);
+  const packScale = routes.pack1 > routes.pack2 ? (routes.pack1-routes.pack2)/spacing : 1;
+  line("pack1", [[mx,1.414,.06],[pack1X,1.414,.06]],.09,halfWidth,packScale);
+  line("pack2", [[mx,1.264,.06],[pack2X,1.264,.06]],.09,halfWidth,packScale);
   const bend = [point(1.02,.06),point(.2,.06)];
   for (let i=1; i<=10; i++) {
     const a = i*Math.PI/20;
     bend.push(point(.2-.167*Math.sin(a),.227-.167*Math.cos(a)));
   }
-  line("grid", [...bend,point(.033,5.18)],.129);
-  box("metal",[mx,my,.055],[.324,.658,.11],.009);
+  line("grid", [...bend,point(.033,5.18)],.129,1.02-(my-halfHeight));
+  box("metal",[mx,my,.055],[2*halfWidth,2*halfHeight,.11],.009);
   // Low domed push button, lit by the same environment as the fuse box.
   const tip = vertex(point(my-.19,.137),Z,"nickel",0,0);
   for (let i=0; i<20; i++) {
@@ -333,8 +345,8 @@ export function houseMesh() {
     const at = (y,z) => [left-.011,y,z];
     face(led,[at(bottom,.123),at(top,.123),at(top,.227),at(bottom,.227)],[-1,0,0]);
   }
-  battery(.84,1.47,.826,"led1");
-  battery(2.00,1.311,.769,"led2");
+  battery(pack1X,1.47,pack1Width,"led1");
+  battery(pack2X,1.311,pack2Width,"led2");
 
   // Keep the bay last so the closed door can skip its geometry in both views.
   const interior = indices.length;
@@ -373,11 +385,14 @@ export function houseMesh() {
   shell("charger",-4.477,.016);
   shell("charger",-4.469,.029);
   face("charger",back,Z);
-  box("indicator",[wx,wy-.008,-4.468],[.021,.154,.004]);
-
-  // U is distance along the route, zero at the LED. Skip the hidden
-  // runs within the case so the pulse passes straight onto the flex.
-  box("evFeed",[wx,1.74,-4.59],[.098,1.18,.069],.008);
+  // Measure from the ceiling through the LED and onto the flex. Skip the
+  // hidden runs in the case, then scale the whole run to the picture's.
+  const indicatorY = wy-.008, feedY = 1.74, feedHeight = 1.18, feedZero = 1.09;
+  const indicatorStart = vertices.length;
+  box("indicator",[wx,indicatorY,-4.468],[.021,.154,.004]);
+  const feedStart = vertices.length;
+  box("evFeed",[wx,feedY,-4.59],[.098,feedHeight,.069],.008);
+  const feedEnd = vertices.length;
   box("rubber",[wx,.707,-4.537],[.073,.066,.072],.012);
   // Two tangent cubic curves through the bottom of the hanging cable.
   // Carry a circular cross-section around the bend without twisting it.
@@ -391,6 +406,7 @@ export function houseMesh() {
   }
   curve([wx,.265,-4.537],[1.08,.135,-4.477],[.954,.135,-4.257]);
   curve([.828,.135,-4.037],[.692,.65,-3.86],[.67,.65,-3.47]);
+  const cableStart = vertices.length;
   let side = X, distance = .04;
   cable.forEach((p,i) => {
     const tangent = unit(sub(cable[i+1] || p,cable[i-1] || p));
@@ -405,6 +421,14 @@ export function houseMesh() {
       if (i) indices.push(u-10,v-10,u,u,v-10,v);
     }
   });
+
+  const feedLength = feedY+feedHeight/2-feedZero;
+  const evScale = (routes.ev ?? 1)/(feedLength+distance);
+  for (let i=indicatorStart; i<feedEnd; i+=9) {
+    const along = (i<feedStart ? indicatorY : feedZero)-vertices[i+1];
+    vertices[i+6] = (feedLength+along)*evScale;
+  }
+  for (let i=cableStart+6; i<vertices.length; i+=9) vertices[i] = (feedLength+vertices[i])*evScale;
 
   // Horizontal body sections, nose in. Wrap each strip around the corners
   // and interpolate its normals across the width of the hatch.

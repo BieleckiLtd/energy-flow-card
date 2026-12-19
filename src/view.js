@@ -1216,10 +1216,12 @@ export class EnergyFlowView {
       flow.append(pulse);
       use.replaceWith(flow);
     }
+    const lengths = {};
     for (const lane of svg.querySelectorAll("[data-route]")) {
+      const route = lane.dataset.route;
+      const length = lengths[route] ??= this.part(route).getTotalLength();
       // The grid can carry several pulses. It follows the beat set by the shorter wires.
       if (lane.id.startsWith("ef-f-grid")) continue;
-      const length = this.part(lane.dataset.route).getTotalLength();
       const junctionEnd = lane.hasAttribute("data-junction-end");
       if (junctionEnd) lane.style.setProperty("--ef-junction", length);
       // Parts of a pulse drawn in their own frame start part-way along the route.
@@ -1228,6 +1230,13 @@ export class EnergyFlowView {
       }
       this.cadenceRoutes.push({ lane, length, junctionEnd });
     }
+    // The EV cable skips the hidden run through the wallbox, just as in the picture.
+    const cable = this.part("ef-f-ev").querySelector('[href="#ef-route-ev-cable"]').parentNode;
+    this.sceneRoutes = {
+      solar: lengths["ef-route-solar"], home: lengths["ef-route-house"], grid: lengths["ef-route-grid"],
+      pack1: lengths["ef-route-b1"], pack2: lengths["ef-route-b2"],
+      ev: Number(cable.style.getPropertyValue("--ef-junction")),
+    };
     svg.classList.add("ef-still");  // the first readings go in as they are; lanes animate only on later changes
 
     // Nothing moves while the picture is off the screen or the page is in the background.
@@ -1627,7 +1636,7 @@ export class EnergyFlowView {
       canvas.setAttribute("aria-hidden", "true");
       canvas.style.cssText = "position:absolute;pointer-events:none";
       try {
-        this.scene = createEnergyScene(canvas, { light: !!this.cfg.light, pointer: this.svg.parentNode,
+        this.scene = createEnergyScene(canvas, { light: !!this.cfg.light, pointer: this.svg.parentNode, routes: this.sceneRoutes,
           onView: () => this.placeLeads(), ...this.sceneState });
       } catch {
         this.sceneFailed = true;
@@ -2217,9 +2226,12 @@ export class EnergyFlowView {
     this.rawWeather = weather;
     this.attr(this.svg, "data-weather", PICTURE_WEATHER[weather]);
     this.sceneUpdate({
+      beatStart: this.beatStart, cycleDistance: this.cycleDistance,
       garage: open, ev: carIn === false && missing(state.evSoc) ? null : ev,
       evColor: rgb(toEv?.color ?? color.ev)?.map(c => c/255),
-      weather, sky: state.sky || undefined, solar, home: missing(home) ? 0 : home, grid: offgrid ? 0 : grid,
+      weather, sky: state.sky || undefined, solar, grid,
+      // The single house pipe runs whenever at least one picture lane feeds it, even without a home reading.
+      home: count ? (missing(home) ? FLOW_MIN : home) : 0,
       battery1: { soc: b1.soc ?? 0, power: b1w }, battery2: { soc: b2.soc ?? 0, power: b2w }, wind: state.wind || null,
     });
     // { speed (m/s), from (degrees), gust (m/s, if given) }: leans the rain, blows the drops on the glass, drives the

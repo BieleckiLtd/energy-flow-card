@@ -2857,7 +2857,7 @@ function shutterPose(open) {
   return pose;
 }
 
-function houseMesh() {
+function houseMesh(routes = {}) {
   // Each face has its own UVs, including a full 0..1 rectangle for each module.
   const vertices = [], indices = [], materials = Object.keys(finishes);
   function vertex(p, n, material, u, v) {
@@ -2865,12 +2865,12 @@ function houseMesh() {
     vertices.push(...p, ...n, u, v, materials.indexOf(material));
     return index;
   }
-  function face(material, points, normal) {
+  function face(material, points, normal, u) {
     const [a,b,c] = points;
     const n = unit(cross(sub(b,a), sub(c,a)));
     const flip = normal && dot(n, normal) < 0;
     const start = vertices.length / 9;
-    points.forEach((p, i) => vertex(p, flip ? mul(n,-1) : n, material, +(i===1 || i===2), +(i>=2)));
+    points.forEach((p, i) => vertex(p, flip ? mul(n,-1) : n, material, u ?? +(i===1 || i===2), +(i>=2)));
     for (let i = 2; i < points.length; i++) {
       if (flip) indices.push(start, start+i, start+i-1);
       else indices.push(start, start+i-1, start+i);
@@ -2905,8 +2905,10 @@ function houseMesh() {
   }
 
   // Sweep a rectangular section around the bends. Adjacent lengths meet on
-  // the angle bisector. U counts metres, including around the eave and foot.
-  function line(material, path, width = .112, thickness = .06) {
+  // the angle bisector. U counts picture units away from the meter box.
+  // The pipe continues under its fittings, but the pulse runs edge to edge.
+  function line(material, path, width, inset = 0, sharedScale) {
+    const thickness = .06, start = vertices.length;
     const across = path[0][0] === path[1][0] ? X : Y;
     let along = 0, previous;
     path.forEach((p, i) => {
@@ -2917,7 +2919,7 @@ function houseMesh() {
       const depth = mul(cross(tangent,across), thickness/(2*dot(tangent,incoming || outgoing)));
       const section = [add(add(p,side),depth), add(sub(p,side),depth),
                        sub(sub(p,side),depth), sub(add(p,side),depth)];
-      if (!i) face(material,section,mul(tangent,-1));
+      if (!i) face(material,section,mul(tangent,-1),0);
       else {
         const end = along+Math.hypot(...sub(p,path[i-1]));
         for (let j=0; j<4; j++) {
@@ -2931,9 +2933,11 @@ function houseMesh() {
         }
         along = end;
       }
-      if (!outgoing) face(material,section,tangent);
+      if (!outgoing) face(material,section,tangent,along);
       previous = section;
     });
+    const scale = sharedScale ?? (routes[material] ?? 1)/(along-inset);
+    for (let i=start+6; i<vertices.length; i+=9) vertices[i] = (vertices[i]-inset)*scale;
   }
 
   // Tile the outer wall around the openings. All inserts use the same local
@@ -3069,30 +3073,38 @@ function houseMesh() {
   box("trim",[-.088,.031,entrance],[.89,.062,1.474],.009);
 
   // Solar string, home supply, two storage circuits and the service entrance.
-  const mx = 3.08, my = 1.292;
+  const mx = 3.08, my = 1.292, halfWidth = .162, halfHeight = .329;
+  const pack1X = .84, pack2X = 2, pack1Width = .826, pack2Width = .769;
   const point = (y,z) => [mx,y,z];
   // Lift the elbow towards the dimetric camera along its viewing direction.
   // It clears the lip of the eave without a second visible bend. The offset
   // tapers to zero where the straight section enters the fuse box.
   const elbow = vertices.length;
-  line("solar",[point(2.556,-.164),point(2.454,-.003),point(2.43,.027),point(2.4,.046),
-    point(2.364,.057),point(2.325,.06),point(1.51,.06)]);
+  // End the taper on the lid. Extending it inside the case let the lifted
+  // front of the tube stick out through the face just below the top edge.
+  line("solar",[point(my+halfHeight,.06),point(2.325,.06),point(2.364,.057),point(2.4,.046),
+    point(2.43,.027),point(2.454,-.003),point(2.556,-.164)],.112);
   for (let i=elbow; i<vertices.length; i+=9) {
     if (vertices[i+1]<2) continue;
     vertices[i] -= .218;
     vertices[i+1] += .09;
     vertices[i+2] += .218;
   }
-  line("home", [[mx,my+.037,.06],[5.018,my+.037,.06]],.098);
-  line("pack1", [[mx,1.414,.06],[.84,1.414,.06]],.09);
-  line("pack2", [[mx,1.264,.06],[2.00,1.264,.06]],.09);
+  line("home", [[mx,my+.037,.06],[5.018,my+.037,.06]],.098,halfWidth);
+  // Both pack fronts stand equally far out from the wall, hiding the same
+  // extra length of pipe. Taking the difference cancels that overlap and
+  // gives both parallel lines one scale, so their heads travel abreast.
+  const spacing = (pack2X+pack2Width/2)-(pack1X+pack1Width/2);
+  const packScale = routes.pack1 > routes.pack2 ? (routes.pack1-routes.pack2)/spacing : 1;
+  line("pack1", [[mx,1.414,.06],[pack1X,1.414,.06]],.09,halfWidth,packScale);
+  line("pack2", [[mx,1.264,.06],[pack2X,1.264,.06]],.09,halfWidth,packScale);
   const bend = [point(1.02,.06),point(.2,.06)];
   for (let i=1; i<=10; i++) {
     const a = i*Math.PI/20;
     bend.push(point(.2-.167*Math.sin(a),.227-.167*Math.cos(a)));
   }
-  line("grid", [...bend,point(.033,5.18)],.129);
-  box("metal",[mx,my,.055],[.324,.658,.11],.009);
+  line("grid", [...bend,point(.033,5.18)],.129,1.02-(my-halfHeight));
+  box("metal",[mx,my,.055],[2*halfWidth,2*halfHeight,.11],.009);
   // Low domed push button, lit by the same environment as the fuse box.
   const tip = vertex(point(my-.19,.137),Z,"nickel",0,0);
   for (let i=0; i<20; i++) {
@@ -3112,8 +3124,8 @@ function houseMesh() {
     const at = (y,z) => [left-.011,y,z];
     face(led,[at(bottom,.123),at(top,.123),at(top,.227),at(bottom,.227)],[-1,0,0]);
   }
-  battery(.84,1.47,.826,"led1");
-  battery(2.00,1.311,.769,"led2");
+  battery(pack1X,1.47,pack1Width,"led1");
+  battery(pack2X,1.311,pack2Width,"led2");
 
   // Keep the bay last so the closed door can skip its geometry in both views.
   const interior = indices.length;
@@ -3152,11 +3164,14 @@ function houseMesh() {
   shell("charger",-4.477,.016);
   shell("charger",-4.469,.029);
   face("charger",back,Z);
-  box("indicator",[wx,wy-.008,-4.468],[.021,.154,.004]);
-
-  // U is distance along the route, zero at the LED. Skip the hidden
-  // runs within the case so the pulse passes straight onto the flex.
-  box("evFeed",[wx,1.74,-4.59],[.098,1.18,.069],.008);
+  // Measure from the ceiling through the LED and onto the flex. Skip the
+  // hidden runs in the case, then scale the whole run to the picture's.
+  const indicatorY = wy-.008, feedY = 1.74, feedHeight = 1.18, feedZero = 1.09;
+  const indicatorStart = vertices.length;
+  box("indicator",[wx,indicatorY,-4.468],[.021,.154,.004]);
+  const feedStart = vertices.length;
+  box("evFeed",[wx,feedY,-4.59],[.098,feedHeight,.069],.008);
+  const feedEnd = vertices.length;
   box("rubber",[wx,.707,-4.537],[.073,.066,.072],.012);
   // Two tangent cubic curves through the bottom of the hanging cable.
   // Carry a circular cross-section around the bend without twisting it.
@@ -3170,6 +3185,7 @@ function houseMesh() {
   }
   curve([wx,.265,-4.537],[1.08,.135,-4.477],[.954,.135,-4.257]);
   curve([.828,.135,-4.037],[.692,.65,-3.86],[.67,.65,-3.47]);
+  const cableStart = vertices.length;
   let side = X, distance = .04;
   cable.forEach((p,i) => {
     const tangent = unit(sub(cable[i+1] || p,cable[i-1] || p));
@@ -3184,6 +3200,14 @@ function houseMesh() {
       if (i) indices.push(u-10,v-10,u,u,v-10,v);
     }
   });
+
+  const feedLength = feedY+feedHeight/2-feedZero;
+  const evScale = (routes.ev ?? 1)/(feedLength+distance);
+  for (let i=indicatorStart; i<feedEnd; i+=9) {
+    const along = (i<feedStart ? indicatorY : feedZero)-vertices[i+1];
+    vertices[i+6] = (feedLength+along)*evScale;
+  }
+  for (let i=cableStart+6; i<vertices.length; i+=9) vertices[i] = (feedLength+vertices[i])*evScale;
 
   // Horizontal body sections, nose in. Wrap each strip around the corners
   // and interpolate its normals across the width of the hatch.
@@ -3600,7 +3624,8 @@ uniform float pass;
 uniform vec2 charge;
 uniform vec3 power; // solar, home, grid
 uniform vec2 storage;
-uniform vec2 evMotion; // direction and elapsed seconds, negative time holds a steady light
+uniform vec2 pulseBeat; // distance since the last junction crossing, cycle distance
+uniform vec2 evMotion; // direction and beat, negative holds a steady light
 uniform vec3 evColor;
 
 float shadow(vec2 p,vec2 halfSize,float spread) {
@@ -3699,18 +3724,22 @@ const vec3 mint = vec3(.48,.915,.634);
 const vec3 blue = vec3(.436,.675,1.);
 const vec3 gold = vec3(1.,.782,.24);
 const vec3 white = vec3(.96,.98,1.);
+// U is zero at the box. An incoming head reaches zero exactly as the
+// outgoing head leaves it. Modulo also allows several heads on the grid.
+float wirePulse(float direction) {
+  float behind = mod(pulseBeat.x-direction*uv.x,pulseBeat.y);
+  return smoothstep(0.,2.,behind)*(1.-smoothstep(4.,148.,behind));
+}
 // The power lines are translucent tubes: the wall and the ground show through the faces turned to the eye, the sides
 // read denser, and each pulse glows inside with a light of its own, whatever the daylight, solid at its head (as the
 // picture's lanes). Nothing of it spills onto the wall.
 vec4 conduit(vec3 col, vec3 n, vec3 view, float beam) {
-  float watts = mat==M_solar ? power.x : mat==M_grid ? -power.z :
+  float watts = mat==M_solar ? -power.x : mat==M_grid ? -power.z :
     mat==M_pack1 ? -storage.x : mat==M_pack2 ? -storage.y : power.y;
   vec3 colour = mat==M_solar ? gold : mat==M_grid ? white : mat==M_pack1 ? mint :
     mat==M_pack2 ? blue : normalize(gold*power.x + mint*max(storage.x,0.) +
     blue*max(storage.y,0.) + white*max(power.z,.001));
-  // a pulse every 3.1 m, running 1.52 m/s along the line
-  float phase = fract((uv.x*sign(watts)-clock*1.515)/3.1+.832);
-  float pulse = step(50.,abs(watts)) * smoothstep(.59,.964,phase)*(1.-smoothstep(.964,.99,phase));
+  float pulse = step(50.,abs(watts))*wirePulse(sign(watts));
   float facing = clamp(dot(n,view),0.,1.);
   vec3 tube = col*(.74+.38*facing)+beam*specular(n,view,source,.38);
   vec3 glow = colour*(1.+.35*pulse)+.1*pulse*pulse;
@@ -3817,10 +3846,7 @@ void main() {
       // The feed, LED and cable use the same distance coordinate so the
       // head of a pulse stays continuous in both charging directions.
       bool led = mat==M_indicator;
-      float along = led ? .942-world.y : mat==M_evFeed ? 1.09-world.y : uv.x;
-      float behind = mod(evMotion.y*1.14,2.85)-(evMotion.x>0. ? .65+along : 2.04-along);
-      float pulse = smoothstep(-.045,.0,behind)*(1.-smoothstep(.04,.59,behind));
-      float lit = abs(evMotion.x)*(evMotion.y<0. ? .58 : pulse);
+      float lit = abs(evMotion.x)*(evMotion.y<0. ? .58 : wirePulse(evMotion.x));
       col = led ? base : base*(.67+.47*abs(dot(n,view)));
       if (mat==M_evCable) col += .115*pow(max(0.,dot(n,normalize(view+vec3(-.45,.6,-.24)))),12.);
       col = mix(col,evColor*1.24+.12*lit,lit);
@@ -4175,7 +4201,7 @@ function ghostBoxes({ size: [w,h], disc, skyShift }) {
   return boxes.map(([left,top,right,bottom]) => [left,h-bottom,right-left,bottom-top]);
 }
 
-function renderer(gl, { lunar, stars }) {
+function renderer(gl, { lunar, stars }, routes) {
   // Each detail level's own shaders (DETAIL and MIRROR in them), made the first time it draws.
   const variants = [];
   function programs({ level, mirror }) {
@@ -4189,7 +4215,7 @@ function renderer(gl, { lunar, stars }) {
   const starlight = program(gl,starVertex,starFragment);
   const shadow = program(gl,shadowVertex,depthOnly);
   const depthPass = program(gl,vertex,depthOnly);
-  const mesh = houseMesh();
+  const mesh = houseMesh(routes);
   const all = mesh.indices.length, [from,to] = linesSpan(mesh), near = occluders(mesh);
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
@@ -4422,7 +4448,7 @@ function createEnergyScene(canvas, options={}) {
   sceneAssets().then((a) => {
     if (gone) return;
     loaded = a;
-    if (!gl.isContextLost()) draw = renderer(gl,a);
+    if (!gl.isContextLost()) draw = renderer(gl,a,options.routes);
     refresh();
   });
   function aim(x,y) {
@@ -4439,15 +4465,21 @@ function createEnergyScene(canvas, options={}) {
     const y = saturate((event.clientY-rect.top)/rect.height);
     aim(3.2*(1-2*x),1.65*(1-2*y));
   }
+  let beat;
   // The camera and the picture's size into the uniforms, ready to draw.
-  function frameValues() {
+  function frameValues(now = document.timeline?.currentTime ?? performance.now()) {
     values.rollers = rollers;
     values.opening = travel;
-    // With no EV meter, trace the connection twice when the door opens.
+    // Use the picture's absolute beat even after a skipped frame, poll or scene switch.
+    // The weather clock below intentionally caps elapsed time and would drift.
+    const cycle = state.cycleDistance || 1;
+    if (!still.matches || beat == null) beat = (now - (state.beatStart ?? 0))*PULSE_SPEED/1000 % cycle;
+    values.pulseBeat = [beat, cycle];
+    // With no EV meter, briefly trace the connection when the door opens.
     // An idle or unavailable configured meter always leaves the cable still.
     const tracing = previewCable(doorTime);
     const direction = tracing ? 1 : Math.sign(values.ev ?? 0);
-    values.evMotion = [direction,still.matches ? -1 : tracing ? (doorTime-openedAt)/1000 : time];
+    values.evMotion = [direction,still.matches ? -1 : beat];
     orient(values,45+yaw,state.elevation+pitch);
     values.clock = time;
     values.size = [canvas.width,canvas.height];
@@ -4498,7 +4530,7 @@ function createEnergyScene(canvas, options={}) {
     time += dt;
     windNow(dt,moving);
     last = now;
-    frameValues();
+    frameValues(now);
     draw(values,detail);
   }
   function refresh() {
@@ -4532,7 +4564,7 @@ function createEnergyScene(canvas, options={}) {
   listen(document,"visibilitychange",refresh);
   listen(still,"change",refresh);
   listen(canvas,"webglcontextlost",e => { e.preventDefault(); draw = null; });
-  listen(canvas,"webglcontextrestored",() => { if (loaded) draw = renderer(gl,loaded); resize(); });
+  listen(canvas,"webglcontextrestored",() => { if (loaded) draw = renderer(gl,loaded,options.routes); resize(); });
   return {
     get ready() { return !!draw; },
     update(patch) {
@@ -5790,10 +5822,12 @@ class EnergyFlowView {
       flow.append(pulse);
       use.replaceWith(flow);
     }
+    const lengths = {};
     for (const lane of svg.querySelectorAll("[data-route]")) {
+      const route = lane.dataset.route;
+      const length = lengths[route] ??= this.part(route).getTotalLength();
       // The grid can carry several pulses. It follows the beat set by the shorter wires.
       if (lane.id.startsWith("ef-f-grid")) continue;
-      const length = this.part(lane.dataset.route).getTotalLength();
       const junctionEnd = lane.hasAttribute("data-junction-end");
       if (junctionEnd) lane.style.setProperty("--ef-junction", length);
       // Parts of a pulse drawn in their own frame start part-way along the route.
@@ -5802,6 +5836,13 @@ class EnergyFlowView {
       }
       this.cadenceRoutes.push({ lane, length, junctionEnd });
     }
+    // The EV cable skips the hidden run through the wallbox, just as in the picture.
+    const cable = this.part("ef-f-ev").querySelector('[href="#ef-route-ev-cable"]').parentNode;
+    this.sceneRoutes = {
+      solar: lengths["ef-route-solar"], home: lengths["ef-route-house"], grid: lengths["ef-route-grid"],
+      pack1: lengths["ef-route-b1"], pack2: lengths["ef-route-b2"],
+      ev: Number(cable.style.getPropertyValue("--ef-junction")),
+    };
     svg.classList.add("ef-still");  // the first readings go in as they are; lanes animate only on later changes
 
     // Nothing moves while the picture is off the screen or the page is in the background.
@@ -6201,7 +6242,7 @@ class EnergyFlowView {
       canvas.setAttribute("aria-hidden", "true");
       canvas.style.cssText = "position:absolute;pointer-events:none";
       try {
-        this.scene = createEnergyScene(canvas, { light: !!this.cfg.light, pointer: this.svg.parentNode,
+        this.scene = createEnergyScene(canvas, { light: !!this.cfg.light, pointer: this.svg.parentNode, routes: this.sceneRoutes,
           onView: () => this.placeLeads(), ...this.sceneState });
       } catch {
         this.sceneFailed = true;
@@ -6791,9 +6832,12 @@ class EnergyFlowView {
     this.rawWeather = weather;
     this.attr(this.svg, "data-weather", PICTURE_WEATHER[weather]);
     this.sceneUpdate({
+      beatStart: this.beatStart, cycleDistance: this.cycleDistance,
       garage: open, ev: carIn === false && missing(state.evSoc) ? null : ev,
       evColor: rgb(toEv?.color ?? color.ev)?.map(c => c/255),
-      weather, sky: state.sky || undefined, solar, home: missing(home) ? 0 : home, grid: offgrid ? 0 : grid,
+      weather, sky: state.sky || undefined, solar, grid,
+      // The single house pipe runs whenever at least one picture lane feeds it, even without a home reading.
+      home: count ? (missing(home) ? FLOW_MIN : home) : 0,
       battery1: { soc: b1.soc ?? 0, power: b1w }, battery2: { soc: b2.soc ?? 0, power: b2w }, wind: state.wind || null,
     });
     // { speed (m/s), from (degrees), gust (m/s, if given) }: leans the rain, blows the drops on the glass, drives the

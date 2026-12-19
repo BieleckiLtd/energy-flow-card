@@ -41,6 +41,48 @@ test("every pixel a lens ghost lights lies in exactly one of the boxes drawn", (
   }
 });
 
+test("every 3D power line measures its picture route from the edge of the box", () => {
+  const routes = { solar: 141, home: 160, pack1: 139, pack2: 33.5, grid: 463, ev: 132 };
+  const { vertices } = houseMesh(routes);
+  const range = name => {
+    const id = Object.keys(finishes).indexOf(name), u = [];
+    for (let i=0; i<vertices.length; i+=9) if (vertices[i+8] === id) u.push(vertices[i+6]);
+    return [Math.min(...u), Math.max(...u)];
+  };
+  assert.deepEqual(range("solar"), [0, routes.solar]);
+  // The solar elbow must finish on the lid, clear of the chamfer at the front.
+  const solar = Object.keys(finishes).indexOf("solar");
+  for (let i=0; i<vertices.length; i+=9) if (vertices[i+8] === solar) {
+    assert.ok(vertices[i+1] >= 1.621 - 1e-6);
+    if (vertices[i+6] === 0) {
+      assert.ok(Math.abs(vertices[i+1] - 1.621) < 1e-6);
+      assert.ok(vertices[i+2] < .11 - .009);
+    }
+  }
+  assert.equal(range("grid")[1], routes.grid);
+  assert.equal(range("home")[1], routes.home);
+  assert.equal(range("evFeed")[0], 0);
+  assert.equal(range("evCable")[1], routes.ev);
+});
+
+test("both battery pulse heads cross the box edge together and stay aligned in either direction", () => {
+  const { vertices } = houseMesh({pack1: 139, pack2: 33.5});
+  const names = Object.keys(finishes);
+  // Sample the shader's interpolated U at equal distances left of the box.
+  const at = (name, distance) => {
+    const points = new Map();
+    for (let i=0; i<vertices.length; i+=9) {
+      if (names[vertices[i+8]] === name) points.set(vertices[i], vertices[i+6]);
+    }
+    const [[x0,u0],[x1,u1]] = points;
+    return u0 + (u1-u0)*(3.08-.162-distance-x0)/(x1-x0);
+  };
+  assert.ok(Math.abs(at("pack1", 0)) < .001);
+  for (const distance of [0, .1, .2, .3]) {
+    assert.ok(Math.abs(at("pack1", distance)-at("pack2", distance)) < .001);
+  }
+});
+
 // The power lines may be see-through, so they are drawn last, over the sky; nothing else may be drawn with them, and
 // none of them may go down in the depth pass (what lies behind would not be drawn).
 test("the power lines are one span of the house's indices, and none of them is an occluder", () => {

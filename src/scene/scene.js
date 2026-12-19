@@ -5,6 +5,7 @@ import { catalogue, starView, starVertex, starFragment } from "./stars.js";
 import { windPush, windStorm, WIND_EASE } from "../gpu-layer.js";
 import { RAIN_WIND } from "../skies.js";
 import { SNOW_CARRY, BLIZZARD_CARRY, BLIZZARD_FALL } from "../winter.js";
+import { PULSE_SPEED } from "../pulse-painter.js";
 
 // The Moon's near side and the bright stars ride in the card as base64 (SCENE_LUNAR and SCENE_STARS, see build.mjs),
 // decoded once, the first time a scene is made.
@@ -236,7 +237,7 @@ export function ghostBoxes({ size: [w,h], disc, skyShift }) {
   return boxes.map(([left,top,right,bottom]) => [left,h-bottom,right-left,bottom-top]);
 }
 
-function renderer(gl, { lunar, stars }) {
+function renderer(gl, { lunar, stars }, routes) {
   // Each detail level's own shaders (DETAIL and MIRROR in them), made the first time it draws.
   const variants = [];
   function programs({ level, mirror }) {
@@ -250,7 +251,7 @@ function renderer(gl, { lunar, stars }) {
   const starlight = program(gl,starVertex,starFragment);
   const shadow = program(gl,shadowVertex,depthOnly);
   const depthPass = program(gl,vertex,depthOnly);
-  const mesh = houseMesh();
+  const mesh = houseMesh(routes);
   const all = mesh.indices.length, [from,to] = linesSpan(mesh), near = occluders(mesh);
   const vao = gl.createVertexArray();
   gl.bindVertexArray(vao);
@@ -483,7 +484,7 @@ export function createEnergyScene(canvas, options={}) {
   sceneAssets().then((a) => {
     if (gone) return;
     loaded = a;
-    if (!gl.isContextLost()) draw = renderer(gl,a);
+    if (!gl.isContextLost()) draw = renderer(gl,a,options.routes);
     refresh();
   });
   function aim(x,y) {
@@ -500,15 +501,21 @@ export function createEnergyScene(canvas, options={}) {
     const y = saturate((event.clientY-rect.top)/rect.height);
     aim(3.2*(1-2*x),1.65*(1-2*y));
   }
+  let beat;
   // The camera and the picture's size into the uniforms, ready to draw.
-  function frameValues() {
+  function frameValues(now = document.timeline?.currentTime ?? performance.now()) {
     values.rollers = rollers;
     values.opening = travel;
-    // With no EV meter, trace the connection twice when the door opens.
+    // Use the picture's absolute beat even after a skipped frame, poll or scene switch.
+    // The weather clock below intentionally caps elapsed time and would drift.
+    const cycle = state.cycleDistance || 1;
+    if (!still.matches || beat == null) beat = (now - (state.beatStart ?? 0))*PULSE_SPEED/1000 % cycle;
+    values.pulseBeat = [beat, cycle];
+    // With no EV meter, briefly trace the connection when the door opens.
     // An idle or unavailable configured meter always leaves the cable still.
     const tracing = previewCable(doorTime);
     const direction = tracing ? 1 : Math.sign(values.ev ?? 0);
-    values.evMotion = [direction,still.matches ? -1 : tracing ? (doorTime-openedAt)/1000 : time];
+    values.evMotion = [direction,still.matches ? -1 : beat];
     orient(values,45+yaw,state.elevation+pitch);
     values.clock = time;
     values.size = [canvas.width,canvas.height];
@@ -559,7 +566,7 @@ export function createEnergyScene(canvas, options={}) {
     time += dt;
     windNow(dt,moving);
     last = now;
-    frameValues();
+    frameValues(now);
     draw(values,detail);
   }
   function refresh() {
@@ -593,7 +600,7 @@ export function createEnergyScene(canvas, options={}) {
   listen(document,"visibilitychange",refresh);
   listen(still,"change",refresh);
   listen(canvas,"webglcontextlost",e => { e.preventDefault(); draw = null; });
-  listen(canvas,"webglcontextrestored",() => { if (loaded) draw = renderer(gl,loaded); resize(); });
+  listen(canvas,"webglcontextrestored",() => { if (loaded) draw = renderer(gl,loaded,options.routes); resize(); });
   return {
     get ready() { return !!draw; },
     update(patch) {
