@@ -6,6 +6,7 @@ import { energySky } from "./sky.js";
 import { normalizeSolarArrays } from "./solar.js";
 import { EnergyFlowPopup, POPUP_CSS } from "./popup.js";
 import { SVG, VERSION, PULSE_PROFILE, PULSE_WORKER } from "./svg.js";
+import { FILL_LEAD, FILL_ASPECT } from "./scene/scene.js";
 
 // Home Assistant's weather states -> the picture's weather
 const HA_WEATHER = {
@@ -33,6 +34,9 @@ export function normalizeConfig(config = {}) {
     time_format: tf === "12" || tf === "24" ? tf : "auto",
     // The picture as a 3D scene (beta): a WebGL 2 model of the house under the same sky and weather. 2d by default.
     scene: String(config.scene ?? "").trim().toLowerCase() === "3d" ? "3d" : "2d",
+    // With the 3D scene, fill the dashboard down to the foot of the window: the scene at the left, cut through the
+    // house, and empty sky and ground to the right. auto: in a panel view. true or false: always or never.
+    fill: config.fill === true || config.fill === false ? config.fill : "auto",
     // auto, high, medium or low — or an entity (input_select / select) whose state chooses the detail level.
     effectsEntity: isEntity(config.effects) ? config.effects.trim() : "",
     // light or dark, or auto: Home Assistant's own dark mode (outside it, the device's). Or an entity (an input_select,
@@ -87,11 +91,6 @@ const UNIT = { w: 1, kw: 1000, mw: 1e6 };
 const RELEASE_AFTER = 10000;  // ms off the page before a card counts as thrown away
 const CARD_EFFECTS_STORAGE_KEY = "energy-flow-card.effects";
 const CARD_LEVEL_LABELS = { high: "high", medium: "med", low: "low" };
-// Full screen: four corners out, and in again to leave it.
-const CARD_FULL_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>';
-const CARD_EXIT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg>';
-const fullscreenElement = () => document.fullscreenElement ?? document.webkitFullscreenElement ?? null;
-
 const CARD_COG_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>';
 
 export class EnergyFlowCard extends HTMLElement {
@@ -114,20 +113,17 @@ export class EnergyFlowCard extends HTMLElement {
         .light .title { color: #1d1e20; }
         /* Not an icon: back to SVG's own defaults, whatever the page around it inherits. */
         .stage > svg { display: block; width: 100%; height: auto; fill: #000; stroke: none; stroke-width: 1; stroke-linecap: butt; stroke-linejoin: miter; letter-spacing: normal; }
-        .efc-cog, .efc-full { position: absolute; top: 6px; right: 6px; z-index: 4; width: 28px; height: 28px; padding: 0;
+        .efc-cog { position: absolute; top: 6px; right: 6px; z-index: 4; width: 28px; height: 28px; padding: 0;
           display: grid; place-items: center; border: 0; border-radius: 50%; background: transparent;
           color: rgba(255, 255, 255, .26); filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, .32));
           cursor: pointer; transition: background .16s, color .16s; }
-        .efc-cog::after, .efc-full::after { content: ""; position: absolute; inset: -8px; }
-        .efc-full { right: 40px; }
-        .efc-full[hidden] { display: none; }
-        .efc-cog svg, .efc-full svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
-        .light .efc-cog, .light .efc-full { color: rgba(20, 23, 28, .22); filter: drop-shadow(0 1px 1.5px rgba(255, 255, 255, .4)); }
-        .efc-cog:hover, .efc-cog:focus-visible, .efc-cog[aria-expanded="true"], .efc-full:hover, .efc-full:focus-visible {
+        .efc-cog::after { content: ""; position: absolute; inset: -8px; }
+        .efc-cog svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+        .light .efc-cog { color: rgba(20, 23, 28, .22); filter: drop-shadow(0 1px 1.5px rgba(255, 255, 255, .4)); }
+        .efc-cog:hover, .efc-cog:focus-visible, .efc-cog[aria-expanded="true"] {
           background: rgba(8, 10, 13, .36); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
           color: rgba(255, 255, 255, .9); filter: none; outline: none; }
-        .light .efc-cog:hover, .light .efc-cog:focus-visible, .light .efc-cog[aria-expanded="true"],
-        .light .efc-full:hover, .light .efc-full:focus-visible {
+        .light .efc-cog:hover, .light .efc-cog:focus-visible, .light .efc-cog[aria-expanded="true"] {
           background: rgba(255, 255, 255, .52); color: rgba(20, 23, 28, .88); filter: none; }
         .efc-menu { --m-bg: rgba(29, 32, 37, .96); --m-seg: #262a30; --m-border: #2e3239; --m-text: #eceae6; --m-muted: #9a978f;
           --m-accent: #3f7ae6; --m-on: #3cc485; --m-track: #3a3f47;
@@ -161,21 +157,19 @@ export class EnergyFlowCard extends HTMLElement {
         .efc-beta { margin-left: 3px; padding: 1px 5px; border: 1px solid var(--m-border); border-radius: 6px; color: var(--m-muted);
           font-size: 10px; letter-spacing: .4px; text-transform: uppercase; vertical-align: 1px; }
         .efc-sw[aria-checked="true"]::after { transform: translateX(16px); }
-        /* Full screen (3D scene only): the card's box at full height against the right edge, the scene carrying on to
-           its left across the screen (scene.js, extendFrame). */
-        .picture:fullscreen { display: flex; justify-content: flex-end; align-items: center; width: 100vw; height: 100vh; }
-        .picture:-webkit-full-screen { display: flex; justify-content: flex-end; align-items: center; width: 100vw; height: 100vh; }
-        .picture:fullscreen .stage { flex: none; height: min(100vh, calc(100vw * 1408 / 1170)); aspect-ratio: 1170 / 1408; }
-        .picture:-webkit-full-screen .stage { flex: none; height: min(100vh, calc(100vw * 1408 / 1170)); aspect-ratio: 1170 / 1408; }
-        .picture:fullscreen .stage > svg { width: 100%; height: 100%; }
-        .picture:-webkit-full-screen .stage > svg { width: 100%; height: 100%; }
-        .picture:fullscreen canvas.ef-scene { left: auto !important; right: 0 !important; top: 0 !important; width: 100vw !important; height: 100% !important; }
-        .picture:-webkit-full-screen canvas.ef-scene { left: auto !important; right: 0 !important; top: 0 !important; width: 100vw !important; height: 100% !important; }
+        /* Filling the dashboard (fill): the card's box at full height, --efc-lead in from the left, the 3D scene across
+           the whole picture behind it (scene.js, fillFrame), so what is right of the box stays empty sky and ground. */
+        :host(.efc-fill) { height: var(--efc-fill-height); }
+        :host(.efc-fill) ha-card, :host(.efc-fill) .card { height: 100%; display: flex; flex-direction: column; }
+        :host(.efc-fill) .picture { flex: 1; min-height: 0; }
+        :host(.efc-fill) .stage { position: absolute; top: 0; left: var(--efc-lead); height: 100%; width: var(--efc-box); }
+        :host(.efc-fill) .stage > svg { width: 100%; height: 100%; }
+        :host(.efc-fill) canvas.ef-scene { left: calc(-1 * var(--efc-lead)) !important; top: 0 !important;
+          width: var(--efc-width) !important; height: 100% !important; }
         ${POPUP_CSS}
       </style>
       <div class="card" part="card"><h2 class="title" hidden></h2><div class="picture">
         <div class="stage"></div>
-        <button type="button" class="efc-full" aria-label="Full screen" title="Full screen" hidden>${CARD_FULL_ICON}</button>
         <button type="button" class="efc-cog" aria-haspopup="menu" aria-expanded="false" aria-label="Card display settings" title="Display settings">${CARD_COG_ICON}</button>
         <div class="efc-menu" role="menu" aria-label="Display settings" hidden>
           <div class="efc-group">
@@ -212,7 +206,6 @@ export class EnergyFlowCard extends HTMLElement {
     this.picture = this.shadowRoot.querySelector(".picture");
     this.stage = this.shadowRoot.querySelector(".stage");
     this.cogBtn = this.shadowRoot.querySelector(".efc-cog");
-    this.fullBtn = this.shadowRoot.querySelector(".efc-full");
     this.menuEl = this.shadowRoot.querySelector(".efc-menu");
     this.titleEl = this.shadowRoot.querySelector(".title");
     this.view = EnergyFlowCard.createView(this.stage);
@@ -225,8 +218,8 @@ export class EnergyFlowCard extends HTMLElement {
     this.view.part("ef-tap-garage").addEventListener("click", () => this.toggle("garage"));
     this.view.part("ef-tap-window").addEventListener("click", () => this.tapWindow());
     this.cogBtn.addEventListener("click", (e) => { e.stopPropagation(); this.setMenuOpen(!this.menuOpen); });
-    this.fullBtn.addEventListener("click", (e) => { e.stopPropagation(); this.toggleFullscreen(); });
-    this.onFullscreen = () => this.syncFullscreen();
+    this.onFillResize = () => this.syncFill();
+    this.fillObserver = typeof ResizeObserver === "function" ? new ResizeObserver(this.onFillResize) : null;
     this.menuEl.addEventListener("click", (e) => this.onMenuClick(e));
     this.stage.addEventListener("click", (e) => {
       if (this.menuOpen) { this.setMenuOpen(false); e.stopPropagation(); }
@@ -267,8 +260,8 @@ export class EnergyFlowCard extends HTMLElement {
     window.addEventListener(DEVICE_PREFS_KEY, this.onPrefsSync);
     window.addEventListener(CARD_EFFECTS_STORAGE_KEY, this.onEffectsSync);
     window.addEventListener("storage", this.onStorage);
-    document.addEventListener("fullscreenchange", this.onFullscreen);
-    document.addEventListener("webkitfullscreenchange", this.onFullscreen);
+    window.addEventListener("resize", this.onFillResize);
+    this.fillObserver?.observe(this);
     this.devicePrefs = readDevicePrefs();
     this.applyEffects();
     if (!this.applyTheme() && this.view.cfg) this.view.cfg = { ...this.view.cfg, festive: this.effectiveFestive() };
@@ -293,8 +286,8 @@ export class EnergyFlowCard extends HTMLElement {
     window.removeEventListener(DEVICE_PREFS_KEY, this.onPrefsSync);
     window.removeEventListener(CARD_EFFECTS_STORAGE_KEY, this.onEffectsSync);
     window.removeEventListener("storage", this.onStorage);
-    document.removeEventListener("fullscreenchange", this.onFullscreen);
-    document.removeEventListener("webkitfullscreenchange", this.onFullscreen);
+    window.removeEventListener("resize", this.onFillResize);
+    this.fillObserver?.disconnect();
     this.setMenuOpen(false);
     this.popup?.close();
     this.view.suspend();
@@ -716,31 +709,47 @@ export class EnergyFlowCard extends HTMLElement {
     return /F/i.test(unit || "") ? (value - 32) * 5 / 9 : value;
   }
 
-  // Full screen, for the 3D scene where the browser lets an element have the screen (not an iPhone's Safari).
-  toggleFullscreen() {
-    if (fullscreenElement() === this.picture) (document.exitFullscreen ?? document.webkitExitFullscreen)?.call(document);
-    else (this.picture.requestFullscreen ?? this.picture.webkitRequestFullscreen)?.call(this.picture)?.catch?.(() => {});
+  // Whether the card is the one card of a panel view, through the shadow roots it sits in.
+  inPanel() {
+    for (let node = this.parentNode; node; node = node.parentNode || node.host) {
+      if (node.localName === "hui-panel-view") return true;
+    }
+    return false;
   }
 
-  // The button shows with the 3D scene; in full screen the scene carries on to the left of the card's box.
-  syncFullscreen() {
-    const full = fullscreenElement() === this.picture, can = !!(document.fullscreenEnabled ?? document.webkitFullscreenEnabled);
-    this.fullBtn.hidden = !full && !(can && this.effectiveScene() === "3d");
-    if (this.fullBtn.dataset.full !== String(full)) {
-      this.fullBtn.dataset.full = String(full);
-      this.fullBtn.innerHTML = full ? CARD_EXIT_ICON : CARD_FULL_ICON;
-      this.fullBtn.title = this.fullBtn.ariaLabel = full ? "Leave full screen" : "Full screen";
+  // Fill (config fill): with the 3D scene, as tall as the window below the card's top, where that is wide enough
+  // for the card's box and the strip of the house left of it (FILL_ASPECT); otherwise the card as it always is.
+  syncFill() {
+    const want = this.effectiveScene() === "3d" && (this.config.fill === "auto" ? this.inPanel() : this.config.fill);
+    let fill = false;
+    if (want && this.isConnected) {
+      const rect = this.getBoundingClientRect(), height = Math.round(window.innerHeight - Math.max(0, rect.top));
+      const title = this.titleEl && !this.titleEl.hidden ? this.titleEl.offsetHeight : 0, picture = height - title;
+      fill = rect.width > 0 && picture > 200 && rect.width / picture > FILL_ASPECT;
+      if (fill) {
+        const lead = Math.round(picture * FILL_LEAD), box = picture * 1170 / 1408;
+        this.style.setProperty("--efc-fill-height", `${height}px`);
+        this.style.setProperty("--efc-lead", `${lead}px`);
+        this.style.setProperty("--efc-box", `${box}px`);
+        this.style.setProperty("--efc-width", `${rect.width}px`);
+        this.view.fillArea = { left: -lead, width: rect.width, height: picture };
+      }
     }
-    if (!!this.view.scene?.extended !== full && this.view.scene) {
-      this.view.scene.extended = full;
-      this.view.scene.update({ extend: full });
-      requestAnimationFrame(() => this.view.placeLeads?.());
+    if (!fill) this.view.fillArea = null;
+    const key = fill ? `${this.style.getPropertyValue("--efc-width")}x${this.style.getPropertyValue("--efc-fill-height")}` : "";
+    if (this.classList.contains("efc-fill") === fill && this.fillKey === key && !!this.view.scene?.filled === fill) return;
+    this.fillKey = key;
+    this.classList.toggle("efc-fill", fill);
+    if (this.view.scene && !!this.view.scene.filled !== fill) {
+      this.view.scene.filled = fill;
+      this.view.scene.update({ fill });
     }
+    requestAnimationFrame(() => { this.view.placeLeads?.(); this.view.glass?.place(); });
   }
 
   render() {
     if (this.view.suspended) return;  // off the page: drawn again when it is back (connectedCallback)
-    this.syncFullscreen();
+    this.syncFill();
     this.readingsPending = false;
     const state = this.previewState || (this._hass ? this.readHass() : null);
     if (state) {

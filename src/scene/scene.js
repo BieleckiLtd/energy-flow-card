@@ -22,6 +22,8 @@ function sceneAssets() {
 
 const radians = n => n * Math.PI / 180;
 const saturate = x => Math.max(0, Math.min(1, x));
+// The device's tilt, asked for once a page (iOS); once granted its events reach every open scene.
+let tiltAsked = false;
 function smooth(a,b,x) {
   const v = saturate((x-a)/(b-a));
   return v*v*(3-2*v);
@@ -217,24 +219,21 @@ export function wallboxSlide(values) {
 
 const WALLBOX_GLIDE = 900;  // ms
 
-// Full screen (state.extend): the card's own crop keeps the right of the frame, where its labels are (the card lays
-// them over a box of the card's shape against the right edge), and the scene carries on to its left: the whole
-// garage and a strip of the house beyond it, EXTEND metres past the card's left edge, never the whole house. On a
-// very wide screen that comes closer than the card, at most to MIN_TALL metres from the frame's foot to its top; on
-// a narrower one it reaches less far. values.box: the card's box, [left, width] as shares of the frame.
+// Filling a dashboard (state.fill): the card's own crop at full height, EXTEND metres in from the frame's left edge,
+// so the frame cuts through the house beside the garage; right of the card's box the scene goes on as empty sky and
+// ground, room for what the dashboard puts there. values.box: the card's box, [left, width] as shares of the frame.
 const CARD_ASPECT = 1170/1408, CARD_WIDTH = Math.max(10.05,CARD_ASPECT*11.83), CARD_TALL = CARD_WIDTH/CARD_ASPECT;
-const CARD_TARGET = [3.55,2.36,0], EXTEND = 2.6, MIN_TALL = 7.6;
-// How much of the room the frame loses at the top (1) or the foot (0) as it comes closer.
-const DROP = .6;
-function extendFrame(values, aspect) {
-  const width = Math.min(CARD_TALL*aspect,Math.max(CARD_WIDTH+EXTEND,MIN_TALL*aspect)), tall = width/aspect;
-  const across = (CARD_WIDTH-width)/2, up = (CARD_TALL-tall)/2*(1-2*DROP);
+const CARD_TARGET = [3.55,2.36,0];
+export const EXTEND = 2.6, FILL_LEAD = EXTEND/CARD_TALL;  // metres; the same as a share of the frame's height
+// The narrowest frame (width over height) that fills: the card's box and the strip left of it.
+export const FILL_ASPECT = (CARD_WIDTH+EXTEND)/CARD_TALL;
+function fillFrame(values, aspect) {
+  const width = CARD_TALL*aspect, across = width/2-EXTEND-CARD_WIDTH/2;
   values.width = width;
-  values.target = CARD_TARGET.map((v,i) => v+across*values.right[i]+up*values.up[i]);
-  const share = Math.min(1,tall*CARD_ASPECT/width);
-  values.box = [1-share,share];
+  values.target = CARD_TARGET.map((v,i) => v+across*values.right[i]);
+  values.box = [EXTEND/width,CARD_WIDTH/width];
 }
-// A share of the frame to one of the card's box (extendFrame), for what the card lays over the scene.
+// A share of the frame to one of the card's box (fillFrame), for what the card lays over the scene.
 const inBox = ([u,v], [left,share]) => [(u-left)/share,v];
 
 // How far the solar line's elbow is lifted towards the camera at rest (model.js: .218 across, .09 up).
@@ -618,7 +617,40 @@ export function createEnergyScene(canvas, options={}) {
   }
   // A view held from outside (the lab's turn and tilt, degrees), which the pointer's parallax then leaves alone.
   let held = null;
-  function centre() { if (held) aim(...held); else aim(0,0); }
+  function centre() { if (held) aim(...held); else if (tilt.aim) aim(...tilt.aim); else aim(0,0); }
+  // On a phone or tablet the device's tilt stands in for the mouse: tilted away from the way it has lately been
+  // held (that rest drifts after the device over a few seconds), the camera leans the same way the pointer
+  // would take it, so held still the picture settles back to its resting view.
+  const tilt = { rest: null, aim: null, at: 0, angle: 0 };
+  function tilted(event) {
+    if (event.beta==null || event.gamma==null) return;
+    if (held || still.matches || state.orbit===false) { tilt.rest = tilt.aim = null; return; }
+    const angle = screen.orientation?.angle ?? window.orientation ?? 0;
+    const { beta: b, gamma: g } = event;
+    // Across and down the screen as it is turned now, in degrees.
+    const [x,y] = angle===90 ? [b,-g] : angle===-90 || angle===270 ? [-b,g] : angle===180 ? [-g,-b] : [g,b];
+    const now = event.timeStamp || performance.now();
+    if (!tilt.rest || angle!==tilt.angle || Math.abs(x-tilt.rest[0])>50 || Math.abs(y-tilt.rest[1])>50) {
+      tilt.rest = [x,y];
+      tilt.angle = angle;
+    } else {
+      const k = 1-Math.exp(-Math.min(200,now-tilt.at)/2500);
+      tilt.rest = [tilt.rest[0]+(x-tilt.rest[0])*k,tilt.rest[1]+(y-tilt.rest[1])*k];
+    }
+    tilt.at = now;
+    const lean = d => Math.max(-1,Math.min(1,d/14));
+    // Rounded, so the sensor's jitter alone does not keep redrawing the scene.
+    const round = v => Math.round(v*20)/20;
+    tilt.aim = [round(-3.2*lean(x-tilt.rest[0])),round(-1.65*lean(tilt.rest[1]-y))];
+    aim(...tilt.aim);
+  }
+  // iOS asks first, and only from a tap: asked on the first tap on the scene, once.
+  function askTilt() {
+    const ask = globalThis.DeviceOrientationEvent?.requestPermission;
+    if (!ask || tiltAsked) return;
+    tiltAsked = true;
+    ask.call(DeviceOrientationEvent).catch(() => {});
+  }
   function follow(event) {
     if (held || event.pointerType!=="mouse" || still.matches || state.orbit===false) return;
     const rect = canvas.getBoundingClientRect();
@@ -656,7 +688,14 @@ export function createEnergyScene(canvas, options={}) {
     values.width = state.width ?? Math.max(10.05,aspect*(11.83-.56*wide));
     values.target = state.target ?? [3.55,2.36,-5.33*wide];
     values.box = [0,1];
-    if (state.extend && aspect>CARD_ASPECT) extendFrame(values,aspect);
+    if (state.fill && aspect>FILL_ASPECT) {
+      fillFrame(values,aspect);
+      // the Sun and Moon over the card's box, where they are in the card
+      values.arc = arcFor(0);
+      const [left,share] = values.box, inFrame = ([x,y]) => [left+share*x,y];
+      values.disc = inFrame(skyPoint(values.arc,solar.az,solar.s));
+      [values.moon[0],values.moon[1]] = inFrame(skyPoint(values.arc,lunar.az,lunar.s));
+    }
     if (!drive) windNow(0,false);
     values.wind = [drive.lean,carried,fallen,drive.gale];
     values.drift = drive.carry/drive.fall;
@@ -760,8 +799,10 @@ export function createEnergyScene(canvas, options={}) {
   const pointer = options.pointer ?? canvas;
   listen(pointer,"pointermove",follow);
   listen(pointer,"pointerleave",centre);
+  listen(window,"deviceorientation",tilted);
+  if (globalThis.DeviceOrientationEvent?.requestPermission) listen(pointer,"pointerup",e => { if (e.pointerType!=="mouse") askTilt(); });
   listen(pointer,"pointercancel",centre);
-  listen(window,"blur",centre);
+  listen(window,"blur",() => { tilt.rest = tilt.aim = null; centre(); });
   listen(document,"visibilitychange",refresh);
   listen(still,"change",refresh);
   listen(canvas,"webglcontextlost",e => { e.preventDefault(); draw = null; });

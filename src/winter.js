@@ -576,15 +576,32 @@ export class GlassFrost {
   place(again = false) {
     if (!this.box.isConnected) return;
     const cap = Math.min(this.view.densityCap, 2);
-    if (!again || !this.width || cap !== this.cap) {
+    const area = this.view.fillArea, key = area ? `${area.left},${area.width},${area.height}` : "";
+    if (!again || !this.width || cap !== this.cap || key !== this.area) {
       this.cap = cap;
-      const size = this.view.fit(this.box, cap);
+      this.area = key;
+      if (!area && this.covering) {
+        this.covering = false;
+        for (const { canvas, reach } of this.corners) Object.assign(canvas.style, { width: `${reach / 1170 * 100}%`, height: `${reach / 1408 * 100}%` });
+      }
+      const size = area ? this.cover(area, cap) : this.view.fit(this.box, cap);
       if (!size || !size.w) return;
       if (size.w === this.width && !again) return;
       this.width = size.w;
     }
     const scale = this.width / 1170;
     for (const corner of this.corners) this.paint(corner, scale);
+  }
+
+  // Filling a dashboard (view.fillArea, CSS pixels from the card's box): the frost keeps to the corners of the whole
+  // picture, each corner as big as on the card's box (the picture's height is the box's). Back in the card, its
+  // corners are shares of the box again. Returns the box's width in device pixels, as fit does.
+  cover(area, cap) {
+    const unit = area.height / 1408;
+    Object.assign(this.box.style, { left: `${area.left}px`, top: "0px", width: `${area.width}px`, height: `${area.height}px` });
+    for (const { canvas, reach } of this.corners) Object.assign(canvas.style, { width: `${reach * unit}px`, height: `${reach * unit}px` });
+    this.covering = true;
+    return { w: Math.round(1170 * unit * Math.min(devicePixelRatio || 1, cap)) };
   }
 
   paint(corner, scale) {
