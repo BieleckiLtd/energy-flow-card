@@ -314,7 +314,7 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.polygonOffset(1.3,2);
     gl.bindVertexArray(vao);
     shadow(values);
-    gl.drawElements(gl.TRIANGLES,mesh.indices.length,gl.UNSIGNED_SHORT,0);
+    gl.drawElements(gl.TRIANGLES,mesh.flatEnd,gl.UNSIGNED_SHORT,0);
     gl.bindVertexArray(null);
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.disable(gl.DEPTH_TEST);
@@ -364,7 +364,7 @@ function renderer(gl, { lunar, stars }, routes) {
   }
   return (values, detail) => {
     const [w,h] = values.size;
-    const end = values.opening ? all : mesh.interior;
+    const end = values.opening ? mesh.flatEnd : mesh.interior;
     const { house, sky, overlay } = programs(detail);
     updateShadow(values);
     if (detail.mirror) {
@@ -398,7 +398,9 @@ function renderer(gl, { lunar, stars }, routes) {
     // the house.
     depthFirst(values,1);
     gl.disable(gl.BLEND);
-    drawHouse(house,values,1,[0,from],[to,end]);
+    if (values.opening && detail.level<2)
+      drawHouse(house,values,1,[0,from],[to,mesh.rearWheels],[mesh.flatEnd,all]);
+    else drawHouse(house,values,1,[0,from],[to,end]);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(false);

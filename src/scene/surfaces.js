@@ -163,52 +163,69 @@ vec4 conduit(vec3 col, vec3 n, vec3 view, float beam) {
   return vec4(mix(tube,glow,pulse),mix(mix(.78,.4,facing),1.,sqrt(pulse)));
 }
 
-// The ceiling and the bright garage opening reflected in the clear coat.
-// UVs on the car are lateral distance from its centreline and height in metres.
+// A signed edge in metres, filtered down to the small dashboard view.
+float carMask(float edge) {
+  float aa = max(.001,.5*fwidth(edge));
+  return 1.-smoothstep(-aa,aa,edge);
+}
+
+// The car's UVs are lateral distance from its centreline and height in metres.
 vec3 fastback(vec3 n, vec3 view) {
   vec3 r = reflect(-view,n);
   float z = abs(uv.x), y = uv.y, x = world.x;
   float rim = pow(1.-clamp(dot(n,view),0.,1.),3.);
-  float strip = exp(-sq((r.y+.19-.22*r.z)*9.))+.72*exp(-sq((r.y-.66)*6.));
-  float sheen = .5+.5*smoothstep(-.48,.53,r.y);
-  vec3 paint = colours[M_pearl]*(.61+.27*n.y+.10*sheen-.066*n.z)
-      +vec3(.125,.13,.15)*strip+.14*rim;
+  // Cool silver base coat beneath the broad ceiling reflection and the
+  // narrower highlight from the opening. Both move with the camera.
+  float ceiling = smoothstep(.12,.91,r.y);
+  float strip = exp(-sq((r.y-.69-.13*r.z)*7.));
+  float sill = exp(-sq((r.y+.28-.15*r.z)*5.));
+  vec3 paint = colours[M_silver]*(.65+.215*n.y-.145*n.z+.25*ceiling)
+    +vec3(1.,.995,.98)*(.22*strip+.08*sill+.145*rim);
+  // Diffuse bounce from the garage opening across the curved rear panel.
+  paint += vec3(.125,.13,.14)*glow(vec2(1.1*z,(y-.63)*9.))*(1.-smoothstep(.42,.68,x));
   if (mat==M_canopy) {
-    // Rounded bottom corners, dark ceramic surround and a panoramic roof.
-    float edge = max(z+.37*(y-1.)+.142*exp(-sq((y-.94)*23.))-.69,max(.953-y,x-1.49+.25*z*z));
-    float aa = max(.002,.5*fwidth(edge));
-    float glass = 1.-smoothstep(-aa,aa,edge);
-    float inside = 1.-smoothstep(-.045,-.022,edge);
-    float reflection = glow(vec2((r.x-.41)*3.1,(r.z+.49)*3.8));
-    vec3 smoked = base*(.46+.54*inside)+vec3(.088,.098,.13)*(.29*strip+reflection+.6*rim);
-    // The backs of two headrests in silhouette behind the heated glass.
-    float seat = 1.-smoothstep(.025,.061,length(max(vec2(abs(z-.365)-.101,y-1.126),0.)));
-    float heater = lines(vec2(25.*(y-.98),.5),vec2(.048,0.));
-    float sheenLine = exp(-sq((r.y+.32*r.z-.73)*12.));
-    smoked += inside*(smoothstep(1.,1.29,y)*(.077-.064*seat)+.018*heater)+.032*sheenLine;
-    return mix(paint,smoked,glass);
-  }
-  if (mat==M_valance) {
-    float reflector = abs(y-.305+.083*pow(z,4.));
-    float insert = (1.-smoothstep(.011,.021,reflector))*(1.-smoothstep(.108,.13,abs(z-.655)));
-    return base*(.66+.28*n.y+.31*strip)+vec3(.71,.108,.065)*insert;
+    // Tapered backlight, ceramic border and a separate panoramic roof pane.
+    vec2 q = vec2(z-.626+.205*(x-.8),.816+.065*z*z-x);
+    float edge = length(max(q,0.))+min(max(q.x,q.y),0.)-.114;
+    float divider = abs(x-1.51+.27*z*z);
+    float quarter = max(1.054+1.27*(y-.985)-x,.904-.45*(y-1.)-z);
+    edge = min(edge,max(quarter,max(.985-y,y-1.26)));
+    float inside = smoothstep(.018,.053,min(-edge,divider));
+    float reflection = glow(vec2((r.x-.42)*2.6,(r.z+.47)*3.3));
+    vec3 smoked = base*(.52+.48*inside)+vec3(.105,.135,.17)*(.4*strip+reflection+.54*rim);
+    float seat = 1.-smoothstep(.023,.052,length(max(vec2(abs(z-.372)-.102,y-1.09),0.)));
+    float heater = lines(vec2(26.*(y-.96),.5),vec2(.04,0.));
+    smoked += inside*(smoothstep(.97,1.28,y)*(.065-.049*seat)+.024*heater)*(1.-step(1.51,x));
+    smoked += .054*smoothstep(.53,.62,r.y+.32*r.z);
+    smoked *= 1.-.62*carMask(divider-.009);
+    return mix(paint,smoked,carMask(edge));
   }
   if (mat==M_tail) {
-    // A slim continuous LED with brighter outer blades and tapered ends.
-    float end = smoothstep(.53,.78,x);
-    float d = abs(y-.817-.033*pow(z,4.)-.018*end);
-    float aa = max(.002,.5*fwidth(d));
-    float blade = .009+.007*smoothstep(.45,.8,z);
-    float core = 1.-smoothstep(blade-aa,blade+aa,d);
-    vec3 lightBar = base+.08*strip+vec3(.72,.092,.07)*(core+.13*exp(-sq(d/.033)));
-    return mix(lightBar,paint,smoothstep(.038-.05*end,.044-.05*end,d));
+    // Passive burgundy lenses behind smoked glass. No emission or halo.
+    float end = smoothstep(.52,.85,x);
+    float h = y-.79-.042*pow(z,4.)-.034*end;
+    float wing = smoothstep(.39,.78,z);
+    float surround = carMask(abs(h)-.036-.012*wing+.052*end);
+    float lens = carMask(abs(h-.006)-.009-.012*wing+.024*end);
+    vec3 trim = base+.042*strip+.036*rim;
+    float facets = lines(vec2(36.*(z-.7*h),.5),vec2(.068,0.))*wing;
+    trim = mix(trim,vec3(.29,.052,.062)*(.67+.31*wing+.28*strip-.2*facets),lens);
+    trim += vec3(.086,.062,.063)*carMask(abs(h-.016)-.003);
+    return mix(paint,trim,surround);
   }
-  // Inset hatch follows the shoulders and rounds into the bumper.
-  vec2 q = vec2(z-.598-.22*(y-.57),.602-y);
-  float seam = length(max(q,0.))+min(max(q.x,q.y),0.)-.072;
-  float aa = max(.003,fwidth(seam));
-  float joint = exp(-sq(seam/aa))*min(.38,.0034/aa)*(1.-smoothstep(.72,.9,x));
-  return paint*(1.-joint);
+  if (mat==M_valance || y<.37) {
+    vec3 trim = colours[M_valance]*(.85+.26*n.y+.27*strip+.32*rim)+.02*sill;
+    if (mat==M_silver) {
+      float blade = carMask(z-.753-.35*(.34-y));
+      return mix(trim,paint+.035,blade);
+    }
+    float h = y+.025*pow(z,4.);
+    float reflector = carMask(length(vec2(max(abs(z-.636)-.108,0.),h-.414))-.01);
+    return mix(trim,vec3(.29,.047,.059),reflector);
+  }
+  float arch = length(vec2(x-${rearAxle},y-${wheelRadius}))-${wheelRadius};
+  paint *= 1.+.16*exp(-sq((arch-.052)/.018))-.86*carMask(arch-.021);
+  return paint;
 }
 
 void main() {
@@ -253,10 +270,12 @@ void main() {
     } else if (mat==M_slab) {
       col = base*(.68+.32*pool)*(1.-.86*shadow(world.xz-vec2(2.72,${carZ}),vec2(2.12,.89),.3));
       col *= .63+.37*smoothstep(.0,.3,world.z-(${bayWallZ}));
-    } else if (mat>=M_pearl && mat<=M_valance) {
+    } else if (mat>=M_silver && mat<=M_valance) {
       col = fastback(n,view);
-    } else if (mat==M_alloy) {
-      col = base*(.43+.20*world.y);
+    } else if (mat==M_alloy || mat==M_graphite) {
+      float glint = exp(-sq((reflect(-view,n).y+.26)*5.));
+      col = base*(.32+.45*world.y+.32*n.y-.32*n.x+.33*glint);
+      if (mat==M_graphite) col *= .68;
     } else if (mat==M_rubber) {
       col = base*(1.+.57*n.y-.39*n.x);
     } else if (mat==M_charger) {
