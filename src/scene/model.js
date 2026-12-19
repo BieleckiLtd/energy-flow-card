@@ -54,7 +54,7 @@ export const garageBay = { centre: -3.02, width: 4.84, height: 2.252 };
 // The finished wall and its skirting sit beyond the left jamb.
 export const bayWallZ = garageBay.centre-garageBay.width/2-.06;
 export const chargerX = 2.22, chargerY = .835, carZ = -2.76;
-export const rearAxle = 1.035, wheelRadius = .355;
+export const rearAxle = 1.035, frontAxle = 4.23, wheelRadius = .355, archRadius = .389;
 export const panelHeight = .54, trackDepth = .265;
 export const packDepth = .16, packFront = packDepth+.012;
 
@@ -446,7 +446,10 @@ export function houseMesh(routes = {}) {
     }
   }
   curve([wx,.24,cableZ],[wx-.32,.095,cableZ+.06],[wx-.58,.095,cableZ+.55]);
-  curve([wx-.84,.095,cableZ+1.04],[.84,.65,carZ-1.22],[.67,.65,carZ-.88]);
+  // The plug lands on the quarter panel above the wheel opening.
+  const plug = [rearAxle,.851,carZ-1.009];
+  box("graphite",plug,[.096,.096,.089],.019);
+  curve([wx-.84,.095,cableZ+1.04],add(plug,[0,0,-.38]),plug);
   const cableStart = vertices.length;
   let side = X, distance = .04;
   cable.forEach((p,i) => {
@@ -473,14 +476,35 @@ export function houseMesh(routes = {}) {
 
   // Horizontal body sections, nose in. Wrap each strip around the corners
   // and interpolate its normals across the width of the hatch.
+  const wheelGaps = new Map();
   function ring(rear,y,w,front,shoulder=0,haunch=0,corner=0) {
-    const points = [];
+    const points = [], length = front-rear;
+    // Shorten both corner radii near the crown. The two ends of a section
+    // must never pass one another, even on the shortest roof section.
+    const scale = Math.min(1,length/1.12);
+    const cut = y+shoulder <= wheelRadius+archRadius;
+    const rearScale = cut ? Math.min(1,(rearAxle-archRadius-rear)/.25) : scale;
+    const flank = [[0,0],[.003,.22],[.009,.4],[.018,.54],[.032,.66],[.052,.745],
+      [.076,.81],[.108,.87],[.15,.917],[.205,.953],[.245,.97]].map(([x,z]) => [x*rearScale,z]);
+    if (cut) {
+      // The two edges of each opening follow the tyre above its centre
+      // and continue vertically down to the sill.
+      const dx = Math.sqrt(archRadius**2-Math.max(0,y+shoulder-wheelRadius)**2);
+      flank.push([rearAxle-dx-rear,.994,rearAxle],[rearAxle+dx-rear,1,rearAxle],
+        [2.2-rear,.989],[3.1-rear,.989],
+        [frontAxle-dx-rear,1,frontAxle],[frontAxle+dx-rear,.994,frontAxle]);
+    } else {
+      // Follow the same stations up the shrinking cabin so the strips
+      // above the wheel openings cannot fold across the adjoining panels.
+      const along = t => .245*scale+t*(length-.435*scale);
+      flank.push([along(.055),.994],[along(.133),1],[along(.38),.996],
+        [along(.585),.996],[along(.817),1],[along(.91),.994]);
+    }
+    flank.push([length-.19*scale,.95],[length-.07*scale,.84],[length,.55]);
     for (const side of [-1,1]) {
-      const flank = [[0,0],[.003,.22],[.009,.4],[.018,.54],[.032,.66],[.052,.745],
-        [.076,.81],[.108,.87],[.15,.917],[.205,.953],[.277,.979],[.366,.994],
-        [.49,1],[.72,1],[(front-rear)*.64,1],
-        [front-rear-.31,.96],[front-rear-.09,.81],[front-rear,.55]];
-      for (const [x,z] of side<0 ? flank : flank.reverse()) {
+      if (side>0) flank.reverse();
+      for (const [i,[x,z,axle]] of flank.entries()) {
+        if (axle && flank[i+1]?.[2]===axle) wheelGaps.set(points.length,axle);
         // The rear wings rise either side of the glass, then roll into the sides.
         const rise = shoulder*z**4 + haunch*Math.exp(-(((z-.84)/.15)**2))
           + corner*Math.max(0,Math.min(1,(z-.4)/.14,(.87-z)/.125));
@@ -512,7 +536,10 @@ export function houseMesh(routes = {}) {
   band("silver",.412,.548,.998,5.11,.015);
   band("silver",.423,.57,.997,5.1,.021);
   band("silver",.424,.632,.996,5.09,.028);
+  band("silver",.421,.666,.995,5.085,.031);
   band("silver",.416,.691,.994,5.08,.033);
+  band("silver",.413,.704,.993,5.07,.038);
+  const archTop = sections.length-1;
   band("silver",.409,.731,.992,5.06,.04);
   // Flush lenses and a rounded transition into the deck, without a spoiler.
   band("tail",.411,.785,.99,5.05,.04);
@@ -528,27 +555,44 @@ export function houseMesh(routes = {}) {
   band("canopy",1.415,1.262,.767,3.52,-.052,.005);
   band("canopy",1.656,1.319,.724,3.32,-.059);
   band("canopy",1.902,1.348,.695,3.11,-.053);
-  band("canopy",2.165,1.357,.68,2.95,-.047);
+  band("canopy",2.12,1.357,.63,2.95,-.03);
+  band("canopy",2.265,1.361,.496,2.829,-.012);
   const count = sections[0].length;
   function bodyVertex(row,i,paint) {
     const points = sections[row];
     const p = points[i], across = sub(points[(i+1)%count],points[(i+count-1)%count]);
     const before = sections[row-1], after = sections[row+1];
-    const incoming = before && unit(sub(p,before[i])), outgoing = after && unit(sub(after[i],p));
-    const along = incoming && outgoing ? add(incoming,outgoing) : incoming || outgoing;
-    vertex(p,unit(cross(along,across)),paint,p[2]-carZ,p[1]);
+    // Average surface normals, not tangents: a strip changes length sharply
+    // where it closes over a wheel or rolls into the sloped windscreen.
+    const incoming = before && unit(cross(sub(p,before[i]),across));
+    const outgoing = after && unit(cross(sub(after[i],p),across));
+    const normal = incoming && outgoing ? unit(add(incoming,outgoing)) : incoming || outgoing;
+    vertex(p,normal,paint,p[2]-carZ,p[1]);
   }
   paints.forEach((paint,row) => {
     const start = vertices.length/9;
     for (let i=0; i<count; i++) {
       bodyVertex(row,i,paint);
       bodyVertex(row+1,i,paint);
+      if (row<archTop && wheelGaps.has(i)) continue;
       const a = start+2*i, b = start+2*((i+1)%count);
       indices.push(a,a+1,b,b,a+1,b+1);
     }
   });
+  // Return the cut edges into the body and close the backs of the wells.
+  for (const [i,axle] of wheelGaps) {
+    const side = Math.sign(sections[0][i][2]-carZ);
+    const edge = sections.slice(0,archTop+1);
+    const lip = [...edge.map(row => row[i]),...edge.reverse().map(row => row[i+1])];
+    const liner = lip.map(([x,y]) => [x,y,carZ+side*.63]);
+    const centre = [axle,wheelRadius,carZ+side*.63];
+    for (let j=0; j<liner.length; j++)
+      face("rubber",[centre,liner[j],liner[(j+1)%liner.length]],mul(Z,side));
+    for (let j=1; j<lip.length; j++)
+      face("rubber",[lip[j-1],lip[j],liner[j],liner[j-1]],sub([axle,wheelRadius,carZ],lip[j]));
+  }
   // Keep the glass coordinates continuous across the crown of the roof.
-  const crown = vertex([2.55,1.36,carZ],Y,"canopy",0,1.36);
+  const crown = vertex([2.55,1.365,carZ],Y,"canopy",0,1.365);
   sections.at(-1).forEach((p,i) => {
     const v = vertex(p,Y,"canopy",p[2]-carZ,p[1]);
     indices.push(crown,crown+1+(i+1)%count,v);
@@ -575,46 +619,45 @@ export function houseMesh(routes = {}) {
       face(material,Array.from({length:segments},(_,i) => point(2*Math.PI*i/segments,r,d)),outward);
     }
     if (flat) {
-      lathe("rubber",[wheelRadius,.75],[wheelRadius,1.005]);
-      disc("rubber",wheelRadius,1.005);
-      lathe("alloy",[.285,1.007],[.269,1.007]);
-      disc("alloy",.054,1.011);
-      disc("rubber",.032,1.013);
+      lathe("rubber",[wheelRadius,.67],[wheelRadius,.953]);
+      disc("rubber",wheelRadius,.953);
+      lathe("alloy",[.285,.955],[.269,.955]);
+      disc("alloy",.054,.959);
+      disc("rubber",.032,.961);
     } else {
-      lathe("rubber",[wheelRadius,.75],[wheelRadius,.99],[.349,1.009],[.33,1.026],[.308,1.03],[.28,1.024]);
-      lathe("alloy",[.285,1.024],[.28,1.041],[.268,1.041],[.259,1.033]);
-      lathe("graphite",[.259,1.033],[.25,1.001],[.221,1.001]);
-      disc("rubber",.223,1.001);
-      lathe("graphite",[.205,1.003],[.108,1.003],[.1,1.01]);
-      lathe("graphite",[.069,1.002],[.069,1.023]);
-      lathe("alloy",[.069,1.023],[.058,1.028],[.037,1.028],[.032,1.024]);
-      disc("graphite",.033,1.024);
+      // The sidewall bulges past the rim, both inside the fender.
+      lathe("rubber",[wheelRadius,.67],[wheelRadius,.919],[.349,.945],[.33,.961],[.308,.965],[.28,.951]);
+      lathe("alloy",[.285,.951],[.28,.956],[.268,.956],[.259,.948]);
+      lathe("graphite",[.259,.948],[.25,.916],[.221,.916]);
+      disc("rubber",.223,.916);
+      lathe("graphite",[.205,.918],[.108,.918],[.1,.925]);
+      lathe("graphite",[.069,.917],[.069,.938]);
+      lathe("alloy",[.069,.938],[.058,.943],[.037,.943],[.032,.939]);
+      disc("graphite",.033,.939);
     }
     // The paired spokes flare out from the recessed hub to the rim.
     for (let i=0; i<5; i++) for (const s of [-1,1]) {
       const a = i*2*Math.PI/5+.14;
-      const blade = (r,offset,d) => point(a+s*offset,r,flat ? 1.009 : d);
-      const front = [blade(.052,.015,1.012),blade(.274,.15,1.025),
-        blade(.274,.355,1.025),blade(.052,.51,1.012)];
+      const blade = (r,offset,d) => point(a+s*offset,r,flat ? .957 : d);
+      const front = [blade(.052,.015,.927),blade(.274,.15,.94),
+        blade(.274,.355,.94),blade(.052,.51,.927)];
       if (s<0) front.reverse();
       if (flat) {
         face("alloy",front,outward);
       } else {
         // A raised ridge gives each spoke a bright bevel and a shaded face.
         const [p,q,r,t] = front;
-        const inner = blade(.052,.21,1.018), outer = blade(.274,.22,1.035);
+        const inner = blade(.052,.21,.933), outer = blade(.274,.22,.95);
         face("alloy",[p,q,outer,inner],outward);
         face("alloy",[inner,outer,r,t],outward);
         sides("graphite",front.map(p => sub(p,mul(outward,.014))),front);
       }
     }
   }
-  // Only the rear wheels are in view through the garage opening. Keep both
-  // versions in the same buffer so switching detail needs no mesh rebuild.
-  for (const side of [-1,1]) wheel(4.23,side,true);
-  const rearWheels = indices.length;
-  for (const side of [-1,1]) wheel(rearAxle,side,true);
+  // A low, oblique orbit exposes both axles through the garage opening.
+  const wheels = indices.length;
+  for (const axle of [rearAxle,frontAxle]) for (const side of [-1,1]) wheel(axle,side,true);
   const flatEnd = indices.length;
-  for (const side of [-1,1]) wheel(rearAxle,side,false);
-  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices), interior, rearWheels, flatEnd };
+  for (const axle of [rearAxle,frontAxle]) for (const side of [-1,1]) wheel(axle,side,false);
+  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices), interior, wheels, flatEnd };
 }

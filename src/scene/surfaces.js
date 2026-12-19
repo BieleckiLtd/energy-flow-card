@@ -1,4 +1,4 @@
-import { finishes, trackDepth, bayWallZ, chargerX, chargerY, carZ, rearAxle, wheelRadius } from "./model.js";
+import { finishes, trackDepth, bayWallZ, chargerX, chargerY, carZ, rearAxle, frontAxle, wheelRadius, archRadius } from "./model.js";
 import { common, atmosphere, moveShutter } from "./shaders.js";
 
 export const names = Object.keys(finishes);
@@ -191,22 +191,29 @@ vec3 fastback(vec3 n, vec3 view) {
   paint += vec3(.125,.13,.14)*glow(vec2(1.1*z,(y-.63)*9.))*(1.-smoothstep(.42,.68,x));
   if (mat==M_canopy) {
     // Tapered backlight, ceramic border and a separate panoramic roof pane.
-    vec2 q = vec2(z-.626+.205*(x-.8),.816+.065*z*z-x);
+    vec2 q = vec2(z-.626+.205*(min(x,1.65)-.8),.816+.065*z*z-x);
     float edge = length(max(q,0.))+min(max(q.x,q.y),0.)-.114;
     float divider = abs(x-1.51+.27*z*z);
-    float quarter = max(1.054+1.27*(y-.985)-x,.904-.45*(y-1.)-z);
-    edge = min(edge,max(quarter,max(.985-y,y-1.26)));
+    // Define the side windows in profile so they follow the curved roof
+    // instead of depending on a fixed distance from the centreline.
+    float top = 1.253-.151*sq(x-2.55);
+    float bottom = .995-.012*(x-1.4);
+    float side = max(.68-z,max(y-top,bottom-y));
+    if (side<edge) {
+      edge = side;
+      divider = abs(x-2.54+.12*(y-1.))-.023;
+    }
     float inside = smoothstep(.018,.053,min(-edge,divider));
     float reflection = glow(vec2((r.x-.42)*2.6,(r.z+.47)*3.3));
     vec3 smoked = base*(.52+.48*inside)+vec3(.105,.135,.17)*(.4*strip+reflection+.54*rim);
     float seat = 1.-smoothstep(.023,.052,length(max(vec2(abs(z-.372)-.102,y-1.09),0.)));
     float heater = lines(vec2(26.*(y-.96),.5),vec2(.04,0.));
-    smoked += inside*(smoothstep(.97,1.28,y)*(.065-.049*seat)+.024*heater)*(1.-step(1.51,x));
+    smoked += inside*(smoothstep(.97,1.28,y)*(.065-.049*seat)+.024*heater)*(1.-step(1.51,x))*(1.-step(.68,z));
     smoked += .054*smoothstep(.53,.62,r.y+.32*r.z);
     smoked *= 1.-.62*carMask(divider-.009);
     return mix(paint,smoked,carMask(edge));
   }
-  if (mat==M_tail) {
+  if (mat==M_tail && x<1.1) {
     // Passive burgundy lenses behind smoked glass. No emission or halo.
     float end = smoothstep(.52,.85,x);
     float h = y-.79-.042*pow(z,4.)-.034*end;
@@ -219,7 +226,18 @@ vec3 fastback(vec3 n, vec3 view) {
     trim += vec3(.086,.062,.063)*carMask(abs(h-.016)-.003);
     return mix(paint,trim,surround);
   }
-  if (mat==M_valance || y<.37) {
+  if (x>=1.1) {
+    // Door skins, flush handles and the narrow sill between the wheels.
+    float arch = min(abs(x-${rearAxle}),abs(x-${frontAxle}));
+    float door = min(abs(x-2.54+.06*(y-1.)),min(abs(x-1.31+.35*(y-.9)),abs(x-3.78-.1*(y-.9))));
+    float aa = max(.005,fwidth(x));
+    float seam = exp(-sq(door/aa))*min(1.,.006/aa)*smoothstep(.31,.38,y)*(1.-smoothstep(.89,.94,y));
+    float handle = length(vec2(max(abs(abs(x-2.07)-.61)-.059,0.),y-.841));
+    float visible = smoothstep(.025,.2,abs(dot(n,view)));
+    paint *= 1.-visible*(.35*seam+.42*carMask(handle-.012));
+    paint += (.07*exp(-sq((y-.792)*28.))-.075*exp(-sq((y-.425)*9.)))*smoothstep(.22,.72,arch);
+    paint = mix(colours[M_valance]*.79,paint,smoothstep(.26,.291,y));
+  } else if (mat==M_valance || y<.37) {
     vec3 trim = colours[M_valance]*(.85+.26*n.y+.27*strip+.32*rim)+.02*sill;
     if (mat==M_silver) {
       float blade = carMask(z-.753-.35*(.34-y));
@@ -229,8 +247,9 @@ vec3 fastback(vec3 n, vec3 view) {
     float reflector = carMask(length(vec2(max(abs(z-.636)-.108,0.),h-.414))-.01);
     return mix(trim,vec3(.29,.047,.059),reflector);
   }
-  float arch = length(vec2(x-${rearAxle},y-${wheelRadius}))-${wheelRadius};
-  paint *= 1.+.16*exp(-sq((arch-.052)/.018))-.86*carMask(arch-.021);
+  float dx = min(abs(x-${rearAxle}),abs(x-${frontAxle}));
+  float arch = length(vec2(dx,max(0.,y-${wheelRadius})))-${archRadius};
+  paint *= 1.+.12*exp(-sq((arch-.023)/.021))-.21*carMask(arch-.006);
   return paint;
 }
 

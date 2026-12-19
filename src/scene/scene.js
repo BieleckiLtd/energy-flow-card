@@ -402,7 +402,7 @@ function renderer(gl, { lunar, stars }, routes) {
     depthFirst(values,1);
     gl.disable(gl.BLEND);
     if (values.opening && detail.level<2)
-      drawHouse(house,values,1,[0,from],[to,mesh.rearWheels],[mesh.flatEnd,all]);
+      drawHouse(house,values,1,[0,from],[to,mesh.wheels],[mesh.flatEnd,all]);
     else drawHouse(house,values,1,[0,from],[to,end]);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
