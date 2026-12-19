@@ -1665,7 +1665,7 @@ export class EnergyFlowView {
       place.shift = shift;
       el.style.transform = shift ? `translateX(${shift}px)` : "";
     }
-    this.fadeCrowded();
+    this.arrangeLabels();
   }
 
   applyEffects() {
@@ -1780,16 +1780,27 @@ export class EnergyFlowView {
       if (!lead) continue;
       const { x, y, shift } = leadPlace(lead, anchors, this.svg.classList);
       this.attr(el, "d", `M${x} ${lead.from[1]}L${x} ${y}`);
-      // the label slides with its part (`translate`, apart from the svg's own slide aside in `transform`)
-      for (const id of lead.label) { const label = this.part(id); if (label) slideLabel(label, shift, true); }
+      // the label slides with its part (`translate`, apart from the svg's own slide aside in `transform`), plus any
+      // nudge that turns it the other way round its leader (arrangeLabels)
+      (this.leadShift ??= {})[el.id] = shift;
+      this.slideWith(el.id);
     }
-    this.fadeCrowded();
+    this.arrangeLabels();
   }
 
-  // Turned far enough, labels over the scene would run into each other: those that would fade out with their
-  // leaders, and come back once there is room again (a little more room than they faded at, so they do not flicker).
-  fadeCrowded() {
+  slideWith(id) {
+    const shift = (this.leadShift?.[id] ?? 0) + (this.nudge?.[id]?.now ?? 0);
+    for (const part of LEADS_3D[id].label) { const label = this.part(part); if (label) slideLabel(label, shift, true); }
+  }
+
+  // Turned far enough, labels over the scene would run into each other. Each may then sit the other way round its
+  // leader: ending at it, centred on it or starting from it, as long as it stays in the frame. Of the ways that leave
+  // every label clear of the others, the one that moves the fewest (then the least) wins. When no way does, every label
+  // fades out with its leader, not just some; they come back once there is room again. Room means 2 px between labels
+  // for the way they sit now and 10 px for any other, so they neither flicker nor hop to and fro.
+  arrangeLabels() {
     if (!this.leadsUp) return;
+    const scale = this.labelSvg?.getScreenCTM?.()?.a || 1, frame = this.svg.getBoundingClientRect(), margin = 3 * scale;
     const shown = [];
     for (const { el } of this.leads) {
       const lead = LEADS_3D[el.id];
@@ -1800,27 +1811,81 @@ export class EnergyFlowView {
         ? (p.getAttribute("display") === "none" ? [] : clipped(p, [...p.querySelectorAll(".ef-extra span")]))
         : [p.getBoundingClientRect()]).filter((r) => r.width > 0 && r.height > 0);
       if (!rects.length) continue;
-      const box = rects.reduce((a, r) => ({ left: Math.min(a.left, r.left), top: Math.min(a.top, r.top),
-        right: Math.max(a.right, r.right), bottom: Math.max(a.bottom, r.bottom) }));
-      shown.push({ el, parts, box, faded: el.style.opacity === "0", crowded: false });
+      // where the label would be with no nudge
+      const now = (this.nudge?.[el.id]?.now ?? 0) * scale;
+      const box = rects.reduce((a, r) => ({ left: Math.min(a.left, r.left - now), top: Math.min(a.top, r.top),
+        right: Math.max(a.right, r.right - now), bottom: Math.max(a.bottom, r.bottom) }), { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity });
+      const line = el.getBoundingClientRect(), x = (line.left + line.right) / 2;
+      const ways = [["", 0]];
+      for (const [way, dx] of [["start", x - margin - box.left], ["middle", x - (box.left + box.right) / 2], ["end", x + margin - box.right]]) {
+        if (box.left + dx < frame.left || box.right + dx > frame.right) continue;
+        if (ways.every(([, d]) => Math.abs(d - dx) > 1)) ways.push([way, dx]);
+      }
+      shown.push({ el, parts, box, ways, way: this.labelWay?.[el.id] ?? "" });
     }
-    for (let i = 0; i < shown.length; i++) for (let j = i + 1; j < shown.length; j++) {
-      const a = shown[i], b = shown[j], gap = a.faded || b.faded ? 10 : 2;
-      if (a.box.left < b.box.right + gap && b.box.left < a.box.right + gap
-        && a.box.top < b.box.bottom + gap && b.box.top < a.box.bottom + gap) a.crowded = b.crowded = true;
-    }
-    for (const { el, parts, crowded } of shown) {
-      const opacity = crowded ? "0" : "";
-      if (el.style.opacity === opacity) continue;
-      for (const part of [el, ...parts]) {
+    const clear = (a, da, b, db, gap) => a.left + da >= b.right + db + gap || b.left + db >= a.right + da + gap
+      || a.top >= b.bottom + gap || b.top >= a.bottom + gap;
+    // the best ways with 10 px of room, by depth-first search
+    let best = null;
+    const pick = [], search = (i, moved, distance) => {
+      if (best && (moved > best.moved || (moved === best.moved && distance >= best.distance))) return;
+      if (i === shown.length) { best = { ways: [...pick], moved, distance }; return; }
+      for (const way of shown[i].ways) {
+        if (!pick.every((w, j) => clear(shown[i].box, way[1], shown[j].box, w[1], 10))) continue;
+        pick.push(way);
+        search(i + 1, moved + (way[0] ? 1 : 0), distance + Math.abs(way[1]));
+        pick.pop();
+      }
+    };
+    search(0, 0, 0);
+    // the way they sit now, with 2 px
+    const kept = this.labelsHidden ? null : shown.map((s) => s.ways.find(([w]) => w === s.way));
+    const keeps = kept?.every(Boolean) && kept.every((a, i) => kept.every((b, j) => j <= i || clear(shown[i].box, a[1], shown[j].box, b[1], 2)));
+    const keptMoved = keeps ? kept.filter(([w]) => w).length : Infinity;
+    const chosen = best && best.moved < keptMoved ? best.ways : keeps ? kept : best?.ways;
+    this.labelsHidden = !chosen;
+    this.labelWay = {};
+    shown.forEach((s, i) => {
+      const [way, dx] = chosen?.[i] ?? ["", 0];
+      this.labelWay[s.el.id] = way;
+      this.nudgeTo(s.el.id, dx / scale);
+      const opacity = chosen ? "" : "0";
+      if (s.el.style.opacity === opacity) return;
+      for (const part of [s.el, ...s.parts]) {
         part.style.transition = "opacity .3s";
         part.style.opacity = opacity;
       }
-    }
+    });
+  }
+
+  // A label eases to its new side of its leader (picture units), apart from its slide with the part.
+  nudgeTo(id, to) {
+    const n = (this.nudge ??= {})[id] ??= { now: 0, to: 0 };
+    n.to = Math.round(to * 10) / 10;
+    if (Math.abs(n.to - n.now) < .2 || this.nudging) { if (!this.nudging) { n.now = n.to; this.slideWith(id); } return; }
+    let last = performance.now();
+    const step = (t) => {
+      const k = 1 - Math.exp(-Math.max(0, t - last) / 70);
+      last = t;
+      let moving = false;
+      for (const [key, m] of Object.entries(this.nudge || {})) {
+        if (m.now === m.to) continue;
+        m.now = Math.abs(m.to - m.now) < .2 ? m.to : m.now + (m.to - m.now) * k;
+        moving ||= m.now !== m.to;
+        if (this.leadsUp) this.slideWith(key);
+      }
+      this.nudging = moving ? requestAnimationFrame(step) : 0;
+    };
+    this.nudging = requestAnimationFrame(step);
   }
 
   // Unfaded and back in the picture's own layout.
   unfadeLeads() {
+    cancelAnimationFrame(this.nudging);
+    this.nudging = 0;
+    this.nudge = {};
+    this.labelWay = {};
+    this.labelsHidden = false;
     for (const { el } of this.leads || []) for (const id of [el.id, ...(LEADS_3D[el.id]?.label || [])]) {
       const part = this.part(id);
       if (part) part.style.opacity = part.style.transition = "";
