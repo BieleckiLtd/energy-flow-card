@@ -130,6 +130,9 @@ export function project(point, { right, up, target, width, size: [w,h] }) {
 // ground, so its leader stops below the pipe's glowing line instead of crossing it; EV the top of the garage opening.
 // "Slid": where a label that slides aside (see the svg: solar's with no car, the grid's with no battery 1) meets
 // the same part.
+// How far the solar line's elbow is lifted towards the camera at rest (model.js: .218 across, .09 up).
+const ELBOW_LIFT = .321;
+
 export const ANCHORS = {
   solar: [3.61,3.413,-1.347], solarSlid: [2.966,3.305,-1.165],
   home: [6.02,2.1,-.05],
@@ -538,6 +541,12 @@ export function createEnergyScene(canvas, options={}) {
     if (!drive) windNow(0,false);
     values.wind = [drive.lean,carried,fallen,drive.gale];
     values.drift = drive.carry/drive.fall;
+    // Turned or tilted far past the pointer's parallax, the power lines fade away (the labels fade as they crowd).
+    // The solar line's elbow was lifted along the resting view (model.js, about .32 m); lift it along this one instead.
+    const rest = radians(state.elevation);
+    const resting = [-Math.SQRT1_2*Math.cos(rest),Math.sin(rest),Math.SQRT1_2*Math.cos(rest)];
+    values.lift = values.eye.map((v,i) => ELBOW_LIFT*(v-resting[i]));
+    values.lineFade = (1-smooth(16,30,Math.abs(yaw)))*(1-smooth(16,30,Math.abs(pitch)));
   }
   function render(now) {
     frame = 0;

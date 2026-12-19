@@ -12,6 +12,7 @@ uniform vec3 right, up, eye, target;
 uniform vec2 size;
 uniform float width, pass;
 uniform vec3 colours[${names.length}];
+uniform vec3 lift; // how far the solar line's elbow moves from where it is laid, to face the camera as it turns
 out vec3 world, N, base;
 out vec2 uv;
 flat out int mat;
@@ -21,6 +22,9 @@ void main() {
   world = position;
   N = normal;
   articulate(world,N);
+  // The elbow is lifted towards the camera at rest (model.js); it follows the camera, so from any side it clears the
+  // eave the same way and keeps its smoke-pipe look.
+  if (mat==${names.indexOf("solar")} && world.y>2.05) world += lift;
   uv = tex;
   base = colours[mat];
   vec3 p = world*vec3(1.,pass,1.)-target;
@@ -44,6 +48,7 @@ uniform vec2 storage;
 uniform vec2 pulseBeat; // distance since the last junction crossing, cycle distance
 uniform vec2 evMotion; // direction and beat, negative holds a steady light
 uniform vec3 evColor;
+uniform float lineFade; // the power lines fade out as the camera turns far from the picture's view
 
 float shadow(vec2 p,vec2 halfSize,float spread) {
   vec2 dist = max(abs(p)-halfSize,0.);
@@ -149,7 +154,8 @@ float wirePulse(float direction) {
 }
 // The power lines are translucent tubes: the wall and the ground show through the faces turned to the eye, the sides
 // read denser, and each pulse glows inside with a light of its own, whatever the daylight, solid at its head (as the
-// picture's lanes). Nothing of it spills onto the wall.
+// picture's lanes). Nothing of it spills onto the wall, and no daylight, glare, lamp, snow or fog falls on it: a tube
+// keeps its own flat shade at any hour and in any weather.
 vec4 conduit(vec3 col, vec3 n, vec3 view, float beam) {
   float watts = mat==M_solar ? -power.x : mat==M_grid ? -power.z :
     mat==M_pack1 ? -storage.x : mat==M_pack2 ? -storage.y : power.y;
@@ -158,7 +164,7 @@ vec4 conduit(vec3 col, vec3 n, vec3 view, float beam) {
     blue*max(storage.y,0.) + white*max(power.z,.001));
   float pulse = step(50.,abs(watts))*wirePulse(sign(watts));
   float facing = clamp(dot(n,view),0.,1.);
-  vec3 tube = col*(.74+.38*facing)+beam*specular(n,view,source,.38);
+  vec3 tube = base*(.74+.38*facing);
   vec3 glow = colour*(1.+.35*pulse)+.1*pulse*pulse;
   return vec4(mix(tube,glow,pulse),mix(mix(.78,.4,facing),1.,sqrt(pulse)));
 }
@@ -313,7 +319,10 @@ void main() {
     float level = mat==M_led1 ? charge.x : charge.y;
     float aa = .5*fwidth(uv.x);
     float lit = level<=0. ? 0. : level>=1. ? 1. : 1.-smoothstep(level-aa,level+aa,uv.x);
-    col = mix(vec3(.065,.079,.094),base*1.055,lit);
+    // Above the charge the strip is the pack's own side, as the body is shaded: no dark track for the bar.
+    vec3 body = colours[mat==M_led1 ? M_body1 : M_body2];
+    vec3 sheen = (.07+.055*n.y)*skyTint+.045*environmentAt(reflect(-view,n));
+    col = mix(body*(skyTint*(.8+.08*n.y)+.12*key)+sheen*(1.-body),base*1.055,lit);
   } else if (mat==M_metal || mat==M_nickel) {
     vec3 ray = reflect(-view,n);
     vec3 env = mix(vec3(.094),environmentAt(ray),smoothstep(-.55,.33,ray.y));
@@ -324,18 +333,19 @@ void main() {
     alpha = line.a;
   }
   // Illumination from the strip under the porch, evaluated in metres.
-  if (world.z< -6.2 && world.x<.585 && world.y<2.206 && mat!=M_window) {
+  bool wire = mat>=M_solar;
+  if (!wire && world.z< -6.2 && world.x<.585 && world.y<2.206 && mat!=M_window) {
     vec3 lamp = vec3(-.16,2.212,clamp(world.z,-7.73,-6.93))-world;
     float spill = max(0.,dot(n,normalize(lamp))) * smoothstep(.0,.37,lamp.y);
     col += vec3(1.,.783,.61)*spill*(.28-.183*day)/(.45+dot(lamp,lamp));
   }
-  if (snow>0. && n.y>.45 && (mat<M_shutter || mat>M_indicator) && mat!=M_window) {
+  if (!wire && snow>0. && n.y>.45 && (mat<M_shutter || mat>M_indicator) && mat!=M_window) {
     float dust = cloud(world.xz*vec2(1.4,3.2));
     float layer = mat==M_glass ? .76*smoothstep(.59,.81,dust+.22*pow(uv.y,4.)) : .76;
     col = mix(col,vec3(.81,.857,.93)*skyTint*(.81+.24*dust),layer*snow);
-    alpha = max(alpha,layer*snow);  // snow lies solid on a power line
   }
   if (mat==M_grid) alpha *= 1.-smoothstep(3.42,5.07,world.z);  // the grid's pipe runs off into the distance
-  col = mix(col,vec3(.38,.414,.49)+light*.32,fog*(.12+.28*smoothstep(0.,6.,-world.z)));
+  if (wire) alpha *= lineFade;
+  else col = mix(col,vec3(.38,.414,.49)+light*.32,fog*(.12+.28*smoothstep(0.,6.,-world.z)));
   pixel = vec4(mat==M_window || mat==M_door ? col : col+grain()*.012,alpha);
 }`;
