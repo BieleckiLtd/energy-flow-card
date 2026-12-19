@@ -11,6 +11,7 @@ layout(location=3) in float id;
 uniform vec3 right, up, eye, target;
 uniform vec2 size;
 uniform float width, pass;
+uniform vec4 houseY;
 uniform float pack2; // 0 when battery 2 is not there: its pack, glass, light and power line leave the wall
 uniform vec3 colours[${names.length}];
 uniform vec2 wallbox; // how far the wallbox moves on the bay wall to stay in view (scene.js): along, up
@@ -22,6 +23,14 @@ ${moveShutter}
 void main() {
   mat = int(id);
   world = position;
+  if (mat==${names.indexOf("home")}) {
+    float height = houseY[int(tex.y)];
+    if (height==0.) {
+      gl_Position = vec4(0.,0.,2.,1.);
+      return;
+    }
+    world.y += height;
+  }
   N = normal;
   articulate(world,N);
   // The elbow is lifted towards the camera at rest (model.js); it follows the camera, so from any side it clears the
@@ -55,9 +64,11 @@ flat in int mat;
 uniform vec3 lunar;
 uniform float pass;
 uniform vec2 charge;
-uniform vec3 power; // solar, home, grid
-uniform vec2 storage;
-uniform vec2 pulseBeat; // distance since the last junction crossing, cycle distance
+uniform vec4 flow; // signed intensities for solar, pack 1, pack 2 and grid
+uniform float homePulse;
+uniform vec4 houseAlpha;
+uniform vec3 pulseBeat; // distance since crossing, cycle distance, cycle parity
+uniform vec4 evMix;
 uniform vec2 evMotion; // direction and beat, negative holds a steady light
 uniform vec3 evColor;
 uniform vec2 wallbox;
@@ -171,12 +182,21 @@ float wirePulse(float direction) {
 // picture's lanes). Nothing of it spills onto the wall, and no daylight, glare, lamp, snow or fog falls on it: a tube
 // keeps its own flat shade at any hour and in any weather.
 vec4 conduit(vec3 col, vec3 n, vec3 view, float beam) {
-  float watts = mat==M_solar ? -power.x : mat==M_grid ? -power.z :
-    mat==M_pack1 ? -storage.x : mat==M_pack2 ? -storage.y : power.y;
-  vec3 colour = mat==M_solar ? gold : mat==M_grid ? white : mat==M_pack1 ? mint :
-    mat==M_pack2 ? blue : normalize(gold*power.x + mint*max(storage.x,0.) +
-    blue*max(storage.y,0.) + white*max(power.z,.001));
-  float pulse = step(50.,abs(watts))*wirePulse(sign(watts));
+  float strength = mat==M_solar ? flow.x : mat==M_grid ? flow.w :
+    mat==M_pack1 ? flow.y : mat==M_pack2 ? flow.z : homePulse;
+  vec3 colour = mat==M_solar ? gold : mat==M_pack1 ? mint : mat==M_pack2 ? blue : white;
+  if (mat==M_home) {
+    if (uv.y<.5) colour = gold;
+    else if (uv.y<2.5) {
+      colour = uv.y<1.5 ? mint : blue;
+      // Select by the beat at the box when this pulse left. Its tail keeps
+      // the same colour even after the next pulse has started.
+      float launch = pulseBeat.z+floor((pulseBeat.x-uv.x)/pulseBeat.y);
+      int beat = int(mod(launch,2.));
+      colour = mix(colour,evColor,evMix[(uv.y<1.5 ? 0 : 2)+beat]);
+    }
+  }
+  float pulse = abs(strength)*wirePulse(sign(strength));
   float facing = clamp(dot(n,view),0.,1.);
   vec3 tube = base*(.74+.38*facing);
   vec3 glow = colour*(1.+.35*pulse)+.1*pulse*pulse;
@@ -324,7 +344,7 @@ void main() {
       // The feed, LED and cable use the same distance coordinate so the
       // head of a pulse stays continuous in both charging directions.
       bool led = mat==M_indicator;
-      float lit = abs(evMotion.x)*(evMotion.y<0. ? .58 : wirePulse(evMotion.x));
+      float lit = abs(evMotion.x)*(evMotion.y<0. ? .58 : wirePulse(sign(evMotion.x)));
       col = led ? base : base*(.67+.47*abs(dot(n,view)));
       if (mat==M_evCable) col += .115*pow(max(0.,dot(n,normalize(view+vec3(-.45,.6,-.24)))),12.);
       col = mix(col,evColor*1.24+.12*lit,lit);
@@ -402,6 +422,7 @@ void main() {
     col = mix(col,vec3(.81,.857,.93)*skyTint*(.81+.24*dust),layer*snow);
   }
   if (mat==M_grid) alpha *= 1.-smoothstep(3.42,5.07,world.z);  // the grid's pipe runs off into the distance
+  if (mat==M_home) alpha *= houseAlpha[int(uv.y+.5)];
   if (wire) alpha *= lineFade;
   else col = mix(col,vec3(.38,.414,.49)+light*.32,fog*(.12+.28*smoothstep(0.,6.,-world.z)));
   pixel = vec4(mat==M_window || mat==M_door ? col : col+grain()*.012,alpha);

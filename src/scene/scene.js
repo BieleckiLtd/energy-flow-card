@@ -1,4 +1,4 @@
-import { houseMesh, firMesh, finishes, garageBay, shutterPose, packFront, chargerX, chargerY, bayWallZ, carZ } from "./model.js";
+import { houseMesh, firMesh, finishes, garageBay, shutterPose, packFront, packLineY, lineGap, chargerX, chargerY, bayWallZ, carZ } from "./model.js";
 import { ARC, GHOSTS, screenVertex, environment, optics, shadowVertex, depthOnly, cableVertices, bulbCount, strandVertex, strandFragment } from "./shaders.js";
 import { vertex, surface, names } from "./surfaces.js";
 import { catalogue, starView, starVertex, starFragment } from "./stars.js";
@@ -69,6 +69,72 @@ export function body({progress, altitude}) {
   return { direction: [Math.cos(az)*h,s,Math.sin(az)*h], east: [-Math.sin(az),0,Math.cos(az)], az, s };
 }
 
+// Only sources allocated to the house participate. A zero height hides a run.
+export function houseRuns({ solar, b1, b2, ev, grid } = {}) {
+  const centre = packLineY-lineGap/2;
+  const heights = [0,0,0,0];
+  if (b1 || b2 || ev) {
+    if (b1 || !b2) heights[1] = packLineY;
+    if (b2) heights[2] = packLineY-lineGap;
+    if (solar) heights[0] = (heights[1] || heights[2])+lineGap;
+    if (grid) heights[3] = (heights[2] || heights[1])-lineGap;
+  } else if (solar && grid) {
+    heights[0] = packLineY;
+    heights[3] = packLineY-lineGap;
+  } else {
+    heights[solar ? 0 : 3] = centre; // keep one idle pipe with no flow
+  }
+  // The EV alternates on the lowest active battery run, or uses the upper run alone.
+  return { houseY: heights, evRun: [ev ? (b2 ? 2 : 1) : 0, +(!!b1 || !!b2)] };
+}
+
+// Animate the display, never the readings. Repeated meter samples with the
+// same direction don't restart a fade. A reversal passes through darkness.
+export function flowAnimator() {
+  const tracks = new Map();
+  return (values, now, still) => {
+    let moving = false;
+    function ease(key, goal, ms = 560) {
+      let track = tracks.get(key);
+      if (!track || still || track.goal!==goal) {
+        const from = still ? goal : track?.value ?? goal;
+        track = { from, goal, start: now, value: from };
+        tracks.set(key,track);
+      }
+      if (track.value===goal) return goal;
+      const t = (now-track.start)/ms;
+      if (t>=1) return track.value = goal;
+      moving = true;
+      const { from } = track;
+      track.value = from*goal<0
+        ? from*(1-smooth(0,.5,t))+goal*smooth(.5,1,t)
+        : from+(goal-from)*smooth(0,1,t);
+      return track.value;
+    }
+    const { power, storage, runs } = values;
+    const direction = w => Math.abs(w)>=50 ? Math.sign(w) : 0;
+    values.flow = [power[0], ...storage, power[2]].map((w,i) => ease("flow"+i,-direction(w)));
+    values.homePulse = ease("home",direction(power[1]));
+    values.evFlow = ease("ev",direction(values.ev));
+    values.evColor = values.evTint.map((v,i) => ease("tint"+i,v));
+    const [lane,shared] = runs.evRun;
+    // EV colour weight on even and odd beats of each battery line.
+    values.evMix = [1,2].flatMap(i => [0,1].map(odd =>
+      ease("mix"+i+odd, +(lane===i && (!shared || odd)))));
+    values.houseAlpha = runs.houseY.map((y,i) => ease("alpha"+i, +!!y, 420));
+    values.houseY = runs.houseY.map((y,i) => {
+      const key = "height"+i;
+      // Fade in at the correct height and fade out in place, never slide to the ground.
+      if (!y) {
+        if (!values.houseAlpha[i]) tracks.delete(key);
+        return tracks.get(key)?.value ?? 0;
+      }
+      return ease(key,y);
+    });
+    return moving;
+  };
+}
+
 function uniforms(state) {
   const { weather, light, battery1, battery2, sky } = state;
   const [cover,visibility,wet] = looks[weather] ?? looks.cloudy;
@@ -77,6 +143,7 @@ function uniforms(state) {
   const solar = body(sun), lunar = body(moon);
   const level = pack => saturate((pack?.soc ?? 0)/100);
   return {
+    runs: houseRuns(state.fed),
     ...(sky?.horizon && starView(sky)),
     festive: +!!state.festive, bulbs: +!!state.bulbs,
     twinkle: 1-smooth(.05,.4,cover), snowfall: state.snowfall ?? 1,
@@ -92,7 +159,7 @@ function uniforms(state) {
     power: [state.solar ?? 0,state.home ?? 0,state.grid ?? 0],
     ev: state.garage ? state.ev : 0,
     pack2: state.pack2===false ? 0 : 1,  // battery 2 on the wall, unless the card leaves it out
-    evColor: state.ev == null || !state.evColor ? [.4,.98,.74] : state.evColor,
+    evTint: state.ev == null || !state.evColor ? [.4,.98,.74] : state.evColor,
   };
 }
 
@@ -608,6 +675,8 @@ export function createEnergyScene(canvas, options={}) {
   const state = { ...defaults, ...options };
   let values = uniforms(state), frame, last = 0, time = 0, visible = false;
   const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const animateFlow = flowAnimator();
+  let fading = false;
   // Keep the travel clock separate from the weather and readings. A second
   // tap reverses from the last position, even in an otherwise idle scene.
   let travel, doorTime = 0, rollers = shutterPose(0), openedAt = null;
@@ -711,20 +780,22 @@ export function createEnergyScene(canvas, options={}) {
     const y = saturate((event.clientY-rect.top)/rect.height);
     aim(3.2*(1-2*x),1.65*(1-2*y));
   }
-  let beat;
+  let distance;
   // The camera and the picture's size into the uniforms, ready to draw.
   function frameValues(now = document.timeline?.currentTime ?? performance.now()) {
+    fading = animateFlow(values,now,still.matches);
     values.rollers = rollers;
     values.opening = travel;
     // Use the picture's absolute beat even after a skipped frame, poll or scene switch.
     // The weather clock below intentionally caps elapsed time and would drift.
     const cycle = state.cycleDistance || 1;
-    if (!still.matches || beat == null) beat = (now - (state.beatStart ?? 0))*PULSE_SPEED/1000 % cycle;
-    values.pulseBeat = [beat, cycle];
+    if (!still.matches || distance == null) distance = (now - (state.beatStart ?? 0))*PULSE_SPEED/1000;
+    const beat = distance % cycle;
+    values.pulseBeat = [beat, cycle, Math.floor(distance/cycle) % 2];
     // With no EV meter, briefly trace the connection when the door opens.
     // An idle or unavailable configured meter always leaves the cable still.
     const tracing = previewCable(doorTime);
-    const direction = tracing ? 1 : Math.sign(values.ev ?? 0);
+    const direction = tracing ? 1 : values.evFlow;
     values.evMotion = [direction,still.matches ? -1 : beat];
     orient(values,45+yaw,state.elevation+pitch);
     values.clock = time;
@@ -814,8 +885,8 @@ export function createEnergyScene(canvas, options={}) {
     const moving = !still.matches && (busy || tracing);
     const lifting = travel!==(state.garage ? 1 : 0);
     const detail = detailOf(state);
-    if (moving || lastMotion || lifting || gliding) frame = requestAnimationFrame(render);
-    const rate = orbiting || lifting || gliding ? detail.orbit : tracing ? detail.fps[0] : fps;
+    if (moving || lastMotion || lifting || gliding || fading) frame = requestAnimationFrame(render);
+    const rate = orbiting || lifting || gliding ? detail.orbit : tracing || fading ? detail.fps[0] : fps;
     if (frame && last && now-last<1000/rate-1) return;
     moveDoor(now);
     const dt = moving && last ? Math.min(.2,(now-last)/1000) : 0;
@@ -824,6 +895,7 @@ export function createEnergyScene(canvas, options={}) {
     last = now;
     frameValues(now);
     draw(values,detail);
+    if (fading && !frame) frame = requestAnimationFrame(render);
     if (!shown) {
       shown = true;
       progress(1);
@@ -870,6 +942,7 @@ export function createEnergyScene(canvas, options={}) {
       if ("garage" in patch && !!patch.garage!==!!state.garage) doorTime = performance.now();
       Object.assign(state,patch);
       values = uniforms(state);
+      if (shown) fading = animateFlow(values,document.timeline?.currentTime ?? performance.now(),still.matches);
       if (detailOf(state)!==detail) resize();  // drawn at the new level's resolution
       refresh();
     },

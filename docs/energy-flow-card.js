@@ -2854,6 +2854,7 @@ const chargerX = 2.22, chargerY = .835, carZ = -2.76;
 const rearAxle = 1.035, frontAxle = 4.23, wheelRadius = .355, archRadius = .389;
 const panelHeight = .54, trackDepth = .265;
 const packDepth = .16, packFront = packDepth+.012;
+const packLineY = 1.414, lineGap = .15;
 
 // In the gap past the window, inside the card's crop even when the phone tilts.
 const firBase = [8.33,0,.73];
@@ -3197,14 +3198,19 @@ function houseMesh(routes = {}) {
     vertices[i+1] += .09;
     vertices[i+2] += .218;
   }
-  line("home", [[mx,my+.037,.06],[5.018,my+.037,.06]],.098,halfWidth);
+  // The second UV coordinate identifies solar, pack 1, pack 2 and grid.
+  for (let lane=0; lane<4; lane++) {
+    const start = vertices.length;
+    line("home", [[mx,0,.06],[5.018,0,.06]],.09,halfWidth);
+    for (let i=start+7; i<vertices.length; i+=9) vertices[i] = lane;
+  }
   // Both pack fronts stand equally far out from the wall, hiding the same
   // extra length of pipe. Taking the difference cancels that overlap and
   // gives both parallel lines one scale, so their heads travel abreast.
   const spacing = (pack2X+pack2Width/2)-(pack1X+pack1Width/2);
   const packScale = routes.pack1 > routes.pack2 ? (routes.pack1-routes.pack2)/spacing : 1;
-  line("pack1", [[mx,1.414,.06],[pack1X,1.414,.06]],.09,halfWidth,packScale);
-  line("pack2", [[mx,1.264,.06],[pack2X,1.264,.06]],.09,halfWidth,packScale);
+  line("pack1", [[mx,packLineY,.06],[pack1X,packLineY,.06]],.09,halfWidth,packScale);
+  line("pack2", [[mx,packLineY-lineGap,.06],[pack2X,packLineY-lineGap,.06]],.09,halfWidth,packScale);
   const bend = [point(1.02,.06),point(.2,.06)];
   for (let i=1; i<=10; i++) {
     const a = i*Math.PI/20;
@@ -3898,6 +3904,7 @@ layout(location=3) in float id;
 uniform vec3 right, up, eye, target;
 uniform vec2 size;
 uniform float width, pass;
+uniform vec4 houseY;
 uniform float pack2; // 0 when battery 2 is not there: its pack, glass, light and power line leave the wall
 uniform vec3 colours[${names.length}];
 uniform vec2 wallbox; // how far the wallbox moves on the bay wall to stay in view (scene.js): along, up
@@ -3909,6 +3916,14 @@ ${moveShutter}
 void main() {
   mat = int(id);
   world = position;
+  if (mat==${names.indexOf("home")}) {
+    float height = houseY[int(tex.y)];
+    if (height==0.) {
+      gl_Position = vec4(0.,0.,2.,1.);
+      return;
+    }
+    world.y += height;
+  }
   N = normal;
   articulate(world,N);
   // The elbow is lifted towards the camera at rest (model.js); it follows the camera, so from any side it clears the
@@ -3942,9 +3957,11 @@ flat in int mat;
 uniform vec3 lunar;
 uniform float pass;
 uniform vec2 charge;
-uniform vec3 power; // solar, home, grid
-uniform vec2 storage;
-uniform vec2 pulseBeat; // distance since the last junction crossing, cycle distance
+uniform vec4 flow; // signed intensities for solar, pack 1, pack 2 and grid
+uniform float homePulse;
+uniform vec4 houseAlpha;
+uniform vec3 pulseBeat; // distance since crossing, cycle distance, cycle parity
+uniform vec4 evMix;
 uniform vec2 evMotion; // direction and beat, negative holds a steady light
 uniform vec3 evColor;
 uniform vec2 wallbox;
@@ -4058,12 +4075,21 @@ float wirePulse(float direction) {
 // picture's lanes). Nothing of it spills onto the wall, and no daylight, glare, lamp, snow or fog falls on it: a tube
 // keeps its own flat shade at any hour and in any weather.
 vec4 conduit(vec3 col, vec3 n, vec3 view, float beam) {
-  float watts = mat==M_solar ? -power.x : mat==M_grid ? -power.z :
-    mat==M_pack1 ? -storage.x : mat==M_pack2 ? -storage.y : power.y;
-  vec3 colour = mat==M_solar ? gold : mat==M_grid ? white : mat==M_pack1 ? mint :
-    mat==M_pack2 ? blue : normalize(gold*power.x + mint*max(storage.x,0.) +
-    blue*max(storage.y,0.) + white*max(power.z,.001));
-  float pulse = step(50.,abs(watts))*wirePulse(sign(watts));
+  float strength = mat==M_solar ? flow.x : mat==M_grid ? flow.w :
+    mat==M_pack1 ? flow.y : mat==M_pack2 ? flow.z : homePulse;
+  vec3 colour = mat==M_solar ? gold : mat==M_pack1 ? mint : mat==M_pack2 ? blue : white;
+  if (mat==M_home) {
+    if (uv.y<.5) colour = gold;
+    else if (uv.y<2.5) {
+      colour = uv.y<1.5 ? mint : blue;
+      // Select by the beat at the box when this pulse left. Its tail keeps
+      // the same colour even after the next pulse has started.
+      float launch = pulseBeat.z+floor((pulseBeat.x-uv.x)/pulseBeat.y);
+      int beat = int(mod(launch,2.));
+      colour = mix(colour,evColor,evMix[(uv.y<1.5 ? 0 : 2)+beat]);
+    }
+  }
+  float pulse = abs(strength)*wirePulse(sign(strength));
   float facing = clamp(dot(n,view),0.,1.);
   vec3 tube = base*(.74+.38*facing);
   vec3 glow = colour*(1.+.35*pulse)+.1*pulse*pulse;
@@ -4211,7 +4237,7 @@ void main() {
       // The feed, LED and cable use the same distance coordinate so the
       // head of a pulse stays continuous in both charging directions.
       bool led = mat==M_indicator;
-      float lit = abs(evMotion.x)*(evMotion.y<0. ? .58 : wirePulse(evMotion.x));
+      float lit = abs(evMotion.x)*(evMotion.y<0. ? .58 : wirePulse(sign(evMotion.x)));
       col = led ? base : base*(.67+.47*abs(dot(n,view)));
       if (mat==M_evCable) col += .115*pow(max(0.,dot(n,normalize(view+vec3(-.45,.6,-.24)))),12.);
       col = mix(col,evColor*1.24+.12*lit,lit);
@@ -4289,6 +4315,7 @@ void main() {
     col = mix(col,vec3(.81,.857,.93)*skyTint*(.81+.24*dust),layer*snow);
   }
   if (mat==M_grid) alpha *= 1.-smoothstep(3.42,5.07,world.z);  // the grid's pipe runs off into the distance
+  if (mat==M_home) alpha *= houseAlpha[int(uv.y+.5)];
   if (wire) alpha *= lineFade;
   else col = mix(col,vec3(.38,.414,.49)+light*.32,fog*(.12+.28*smoothstep(0.,6.,-world.z)));
   pixel = vec4(mat==M_window || mat==M_door ? col : col+grain()*.012,alpha);
@@ -4433,6 +4460,72 @@ function body({progress, altitude}) {
   return { direction: [Math.cos(az)*h,s,Math.sin(az)*h], east: [-Math.sin(az),0,Math.cos(az)], az, s };
 }
 
+// Only sources allocated to the house participate. A zero height hides a run.
+function houseRuns({ solar, b1, b2, ev, grid } = {}) {
+  const centre = packLineY-lineGap/2;
+  const heights = [0,0,0,0];
+  if (b1 || b2 || ev) {
+    if (b1 || !b2) heights[1] = packLineY;
+    if (b2) heights[2] = packLineY-lineGap;
+    if (solar) heights[0] = (heights[1] || heights[2])+lineGap;
+    if (grid) heights[3] = (heights[2] || heights[1])-lineGap;
+  } else if (solar && grid) {
+    heights[0] = packLineY;
+    heights[3] = packLineY-lineGap;
+  } else {
+    heights[solar ? 0 : 3] = centre; // keep one idle pipe with no flow
+  }
+  // The EV alternates on the lowest active battery run, or uses the upper run alone.
+  return { houseY: heights, evRun: [ev ? (b2 ? 2 : 1) : 0, +(!!b1 || !!b2)] };
+}
+
+// Animate the display, never the readings. Repeated meter samples with the
+// same direction don't restart a fade. A reversal passes through darkness.
+function flowAnimator() {
+  const tracks = new Map();
+  return (values, now, still) => {
+    let moving = false;
+    function ease(key, goal, ms = 560) {
+      let track = tracks.get(key);
+      if (!track || still || track.goal!==goal) {
+        const from = still ? goal : track?.value ?? goal;
+        track = { from, goal, start: now, value: from };
+        tracks.set(key,track);
+      }
+      if (track.value===goal) return goal;
+      const t = (now-track.start)/ms;
+      if (t>=1) return track.value = goal;
+      moving = true;
+      const { from } = track;
+      track.value = from*goal<0
+        ? from*(1-smooth(0,.5,t))+goal*smooth(.5,1,t)
+        : from+(goal-from)*smooth(0,1,t);
+      return track.value;
+    }
+    const { power, storage, runs } = values;
+    const direction = w => Math.abs(w)>=50 ? Math.sign(w) : 0;
+    values.flow = [power[0], ...storage, power[2]].map((w,i) => ease("flow"+i,-direction(w)));
+    values.homePulse = ease("home",direction(power[1]));
+    values.evFlow = ease("ev",direction(values.ev));
+    values.evColor = values.evTint.map((v,i) => ease("tint"+i,v));
+    const [lane,shared] = runs.evRun;
+    // EV colour weight on even and odd beats of each battery line.
+    values.evMix = [1,2].flatMap(i => [0,1].map(odd =>
+      ease("mix"+i+odd, +(lane===i && (!shared || odd)))));
+    values.houseAlpha = runs.houseY.map((y,i) => ease("alpha"+i, +!!y, 420));
+    values.houseY = runs.houseY.map((y,i) => {
+      const key = "height"+i;
+      // Fade in at the correct height and fade out in place, never slide to the ground.
+      if (!y) {
+        if (!values.houseAlpha[i]) tracks.delete(key);
+        return tracks.get(key)?.value ?? 0;
+      }
+      return ease(key,y);
+    });
+    return moving;
+  };
+}
+
 function uniforms(state) {
   const { weather, light, battery1, battery2, sky } = state;
   const [cover,visibility,wet] = looks[weather] ?? looks.cloudy;
@@ -4441,6 +4534,7 @@ function uniforms(state) {
   const solar = body(sun), lunar = body(moon);
   const level = pack => saturate((pack?.soc ?? 0)/100);
   return {
+    runs: houseRuns(state.fed),
     ...(sky?.horizon && starView(sky)),
     festive: +!!state.festive, bulbs: +!!state.bulbs,
     twinkle: 1-smooth(.05,.4,cover), snowfall: state.snowfall ?? 1,
@@ -4456,7 +4550,7 @@ function uniforms(state) {
     power: [state.solar ?? 0,state.home ?? 0,state.grid ?? 0],
     ev: state.garage ? state.ev : 0,
     pack2: state.pack2===false ? 0 : 1,  // battery 2 on the wall, unless the card leaves it out
-    evColor: state.ev == null || !state.evColor ? [.4,.98,.74] : state.evColor,
+    evTint: state.ev == null || !state.evColor ? [.4,.98,.74] : state.evColor,
   };
 }
 
@@ -4972,6 +5066,8 @@ function createEnergyScene(canvas, options={}) {
   const state = { ...defaults, ...options };
   let values = uniforms(state), frame, last = 0, time = 0, visible = false;
   const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const animateFlow = flowAnimator();
+  let fading = false;
   // Keep the travel clock separate from the weather and readings. A second
   // tap reverses from the last position, even in an otherwise idle scene.
   let travel, doorTime = 0, rollers = shutterPose(0), openedAt = null;
@@ -5075,20 +5171,22 @@ function createEnergyScene(canvas, options={}) {
     const y = saturate((event.clientY-rect.top)/rect.height);
     aim(3.2*(1-2*x),1.65*(1-2*y));
   }
-  let beat;
+  let distance;
   // The camera and the picture's size into the uniforms, ready to draw.
   function frameValues(now = document.timeline?.currentTime ?? performance.now()) {
+    fading = animateFlow(values,now,still.matches);
     values.rollers = rollers;
     values.opening = travel;
     // Use the picture's absolute beat even after a skipped frame, poll or scene switch.
     // The weather clock below intentionally caps elapsed time and would drift.
     const cycle = state.cycleDistance || 1;
-    if (!still.matches || beat == null) beat = (now - (state.beatStart ?? 0))*PULSE_SPEED/1000 % cycle;
-    values.pulseBeat = [beat, cycle];
+    if (!still.matches || distance == null) distance = (now - (state.beatStart ?? 0))*PULSE_SPEED/1000;
+    const beat = distance % cycle;
+    values.pulseBeat = [beat, cycle, Math.floor(distance/cycle) % 2];
     // With no EV meter, briefly trace the connection when the door opens.
     // An idle or unavailable configured meter always leaves the cable still.
     const tracing = previewCable(doorTime);
-    const direction = tracing ? 1 : Math.sign(values.ev ?? 0);
+    const direction = tracing ? 1 : values.evFlow;
     values.evMotion = [direction,still.matches ? -1 : beat];
     orient(values,45+yaw,state.elevation+pitch);
     values.clock = time;
@@ -5178,8 +5276,8 @@ function createEnergyScene(canvas, options={}) {
     const moving = !still.matches && (busy || tracing);
     const lifting = travel!==(state.garage ? 1 : 0);
     const detail = detailOf(state);
-    if (moving || lastMotion || lifting || gliding) frame = requestAnimationFrame(render);
-    const rate = orbiting || lifting || gliding ? detail.orbit : tracing ? detail.fps[0] : fps;
+    if (moving || lastMotion || lifting || gliding || fading) frame = requestAnimationFrame(render);
+    const rate = orbiting || lifting || gliding ? detail.orbit : tracing || fading ? detail.fps[0] : fps;
     if (frame && last && now-last<1000/rate-1) return;
     moveDoor(now);
     const dt = moving && last ? Math.min(.2,(now-last)/1000) : 0;
@@ -5188,6 +5286,7 @@ function createEnergyScene(canvas, options={}) {
     last = now;
     frameValues(now);
     draw(values,detail);
+    if (fading && !frame) frame = requestAnimationFrame(render);
     if (!shown) {
       shown = true;
       progress(1);
@@ -5234,6 +5333,7 @@ function createEnergyScene(canvas, options={}) {
       if ("garage" in patch && !!patch.garage!==!!state.garage) doorTime = performance.now();
       Object.assign(state,patch);
       values = uniforms(state);
+      if (shown) fading = animateFlow(values,document.timeline?.currentTime ?? performance.now(),still.matches);
       if (detailOf(state)!==detail) resize();  // drawn at the new level's resolution
       refresh();
     },
@@ -7796,8 +7896,7 @@ class EnergyFlowView {
       garage: open, ev: carIn === false && missing(state.evSoc) ? null : ev,
       evColor: rgb(toEv?.color ?? color.ev)?.map(c => c/255),
       weather, sky: state.sky || undefined, solar, grid,
-      // The single house pipe runs whenever at least one picture lane feeds it, even without a home reading.
-      home: count ? (missing(home) ? FLOW_MIN : home) : 0,
+      fed, home: count ? (missing(home) ? FLOW_MIN : home) : 0,
       battery1: { soc: b1.soc ?? 0, power: b1w }, battery2: { soc: b2.soc ?? 0, power: b2w }, wind: state.wind || null,
     });
     // { speed (m/s), from (degrees), gust (m/s, if given) }: leans the rain, blows the drops on the glass, drives the

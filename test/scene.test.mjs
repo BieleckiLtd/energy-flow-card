@@ -1,11 +1,63 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ANCHORS, orient, pace, project, RAIN_SLANT, SNOW_DRIFT, windAim, windDrive } from "../src/scene/scene.js";
+import { ANCHORS, flowAnimator, houseRuns, orient, pace, project, RAIN_SLANT, SNOW_DRIFT, windAim, windDrive } from "../src/scene/scene.js";
 import { windPush, windStorm } from "../src/gpu-layer.js";
 import { shadowVertex } from "../src/scene/shaders.js";
 import { finishes, firMesh, garageBay, houseMesh, panelHeight, shutterPose } from "../src/scene/model.js";
 import { LEADS_3D, leadPath, leadPlace } from "../src/view.js";
+
+test("each battery stays at its input height, with EV pulses on the lower active run", () => {
+  const check = (fed, heights, ev) => {
+    const { houseY, evRun } = houseRuns(fed);
+    assert.deepEqual(houseY.map(y => Math.round(y*1000)), heights);
+    if (ev) assert.deepEqual(evRun, ev);
+    else assert.equal(evRun[0], 0);
+  };
+  check({b2:true}, [0,0,1264,0]);
+  check({b2:true,ev:true}, [0,0,1264,0], [2,1]);
+  check({b1:true,ev:true}, [0,1414,0,0], [1,1]);
+  check({ev:true}, [0,1414,0,0], [1,0]);
+  check({b1:true,b2:true}, [0,1414,1264,0]);
+  check({solar:true,b1:true,b2:true,grid:true}, [1564,1414,1264,1114]);
+  check({solar:true,b1:true,b2:true,ev:true,grid:true}, [1564,1414,1264,1114], [2,1]);
+  check({solar:true,b2:true,ev:true,grid:true}, [1414,0,1264,1114], [2,1]);
+  check({solar:true,grid:true}, [1414,0,0,1264]);
+  check({solar:true}, [1339,0,0,0]);
+  check({grid:true}, [0,0,0,1339]);
+});
+
+test("runs fade in place, slide together and reverse through zero without restarting on polls", () => {
+  const sample = flowAnimator();
+  const v = {runs:houseRuns({b1:true,b2:true,grid:true}), power:[0,900,300],
+    storage:[300,300], ev:0, evTint:[1,0,1]};
+  assert.equal(sample(v,0),false);
+  const before = v.houseY.slice();
+  v.runs = houseRuns({b1:true,grid:true});
+  v.storage = [300,-300];
+  assert.equal(sample(v,100),true);
+  assert.equal(v.flow[2],-1);
+  sample(v,310);
+  assert.equal(v.houseAlpha[2],.5);
+  assert.equal(v.houseY[2],before[2]);
+  assert.ok(v.houseY[3]>before[3] && v.houseY[3]<before[2]);
+  v.storage = [250,-400];
+  sample(v,380);
+  assert.equal(v.flow[2],0);
+  assert.equal(sample(v,660),false);
+  assert.equal(v.flow[2],1);
+  assert.deepEqual(v.houseY,v.runs.houseY);
+  v.storage = [250,0];
+  sample(v,700);
+  sample(v,900);
+  const interrupted = v.flow[2];
+  assert.ok(interrupted>0 && interrupted<1);
+  v.storage = [250,300];
+  sample(v,900);
+  assert.equal(v.flow[2],interrupted);
+  assert.equal(sample(v,901,true),false);
+  assert.equal(v.flow[2],-1);
+});
 
 const svg = readFileSync(new URL("../src/energy-flow.svg", import.meta.url), "utf8");
 const degrees = (lean) => Math.atan(Math.abs(lean)) * 180 / Math.PI;

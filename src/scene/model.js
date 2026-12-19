@@ -58,6 +58,7 @@ export const chargerX = 2.22, chargerY = .835, carZ = -2.76;
 export const rearAxle = 1.035, frontAxle = 4.23, wheelRadius = .355, archRadius = .389;
 export const panelHeight = .54, trackDepth = .265;
 export const packDepth = .16, packFront = packDepth+.012;
+export const packLineY = 1.414, lineGap = .15;
 
 // In the gap past the window, inside the card's crop even when the phone tilts.
 export const firBase = [8.33,0,.73];
@@ -401,14 +402,19 @@ export function houseMesh(routes = {}) {
     vertices[i+1] += .09;
     vertices[i+2] += .218;
   }
-  line("home", [[mx,my+.037,.06],[5.018,my+.037,.06]],.098,halfWidth);
+  // The second UV coordinate identifies solar, pack 1, pack 2 and grid.
+  for (let lane=0; lane<4; lane++) {
+    const start = vertices.length;
+    line("home", [[mx,0,.06],[5.018,0,.06]],.09,halfWidth);
+    for (let i=start+7; i<vertices.length; i+=9) vertices[i] = lane;
+  }
   // Both pack fronts stand equally far out from the wall, hiding the same
   // extra length of pipe. Taking the difference cancels that overlap and
   // gives both parallel lines one scale, so their heads travel abreast.
   const spacing = (pack2X+pack2Width/2)-(pack1X+pack1Width/2);
   const packScale = routes.pack1 > routes.pack2 ? (routes.pack1-routes.pack2)/spacing : 1;
-  line("pack1", [[mx,1.414,.06],[pack1X,1.414,.06]],.09,halfWidth,packScale);
-  line("pack2", [[mx,1.264,.06],[pack2X,1.264,.06]],.09,halfWidth,packScale);
+  line("pack1", [[mx,packLineY,.06],[pack1X,packLineY,.06]],.09,halfWidth,packScale);
+  line("pack2", [[mx,packLineY-lineGap,.06],[pack2X,packLineY-lineGap,.06]],.09,halfWidth,packScale);
   const bend = [point(1.02,.06),point(.2,.06)];
   for (let i=1; i<=10; i++) {
     const a = i*Math.PI/20;

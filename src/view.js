@@ -2520,8 +2520,7 @@ export class EnergyFlowView {
       garage: open, ev: carIn === false && missing(state.evSoc) ? null : ev,
       evColor: rgb(toEv?.color ?? color.ev)?.map(c => c/255),
       weather, sky: state.sky || undefined, solar, grid,
-      // The single house pipe runs whenever at least one picture lane feeds it, even without a home reading.
-      home: count ? (missing(home) ? FLOW_MIN : home) : 0,
+      fed, home: count ? (missing(home) ? FLOW_MIN : home) : 0,
       battery1: { soc: b1.soc ?? 0, power: b1w }, battery2: { soc: b2.soc ?? 0, power: b2w }, wind: state.wind || null,
     });
     // { speed (m/s), from (degrees), gust (m/s, if given) }: leans the rain, blows the drops on the glass, drives the
