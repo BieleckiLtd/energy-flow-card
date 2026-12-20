@@ -43,6 +43,16 @@ void articulate(inout vec3 p, inout vec3 n) {
 `;
 // The power lines (every finish from "solar" on, see model.js) cast no sun shadow: they are put beyond the map's far
 // side, where they are clipped away. Their soft contact shade on the wall and the ground is painted (surfaces.js).
+export const growFir = `
+uniform float festive;
+vec3 firGrow(vec3 p) {
+  vec3 b = vec3(${firBase.join(",")});
+  vec3 q = p-b;
+  q.xz *= mix(.35,1.,smoothstep(0.,.85,festive));
+  q.y = q.y*mix(.45,1.,festive)-(1.-festive)*1.45;
+  return b+q;
+}
+`;
 const firstLine = Object.keys(finishes).indexOf("solar");
 export const shadowVertex = `#version 300 es
 layout(location=0) in vec3 position;
@@ -50,11 +60,13 @@ layout(location=2) in vec2 tex;
 layout(location=3) in float id;
 ${solarProjection}
 ${moveShutter}
+${growFir}
 uniform float pack2; // 0 when battery 2 is not there: it casts no shadow either
 void main() {
   vec3 p = position, n = vec3(0.);
   articulate(p,n);
   int m = int(id);
+  if (m==${Object.keys(finishes).indexOf("fir")}) { p = firGrow(p); p.y = max(0.,p.y); }
   bool gone = pack2<.5 && (${["body2","face2","led2"].map(n => `m==${Object.keys(finishes).indexOf(n)}`).join(" || ")});
   gl_Position = id>${firstLine-.5} || gone ? vec4(0.,0.,2.,1.) : vec4(fromSun(p),1.);
 }`;
@@ -241,9 +253,9 @@ float drifted(vec2 p) {
 #endif
   float wall = wallDistance(p);
   h += .05*exp(-sq((wall-.52)*3.1))-.03*exp(-wall*6.);
-  if (festive>.5) {
+  if (festive>0.) {
     float r = length(p-vec2(${firBase[0]},${firBase[2]}));
-    h += .04*exp(-sq((r-1.)*2.4))-.05*glow(vec2(r*1.4));
+    h += festive*(.04*exp(-sq((r-1.)*2.4))-.05*glow(vec2(r*1.4)));
   }
   return h;
 }
@@ -266,12 +278,12 @@ vec3 snowCover(vec3 p, vec3 bare, float nearWall, float occlusion) {
   col *= fill+1.4*key;
   col *= mix(vec3(.9,.94,1.),vec3(1.),smoothstep(.9,1.04,fill));
   col *= 1.-(.3-.12*light)*occlusion-.14*exp(-nearWall*7.);
-  col *= 1.-.22*(sun-beam);
+  col *= 1.-mix(.22,.11,light)*(sun-beam);
   float cover = smoothstep(.02,.42,nearWall+.26*(noiseAt(p.xz*5.3)-.5));
-  if (festive>.5) {
+  if (festive>0.) {
     vec2 d = p.xz-vec2(${firBase[0]},${firBase[2]});
-    col *= 1.-.34*glow(d*1.65)-.3*glow(d*10.);
-    cover *= 1.-.55*glow(d*2.1);
+    col *= 1.-festive*(.34*glow(d*1.65)+.3*glow(d*10.));
+    cover *= 1.-festive*.55*glow(d*2.1);
   }
   // The lamp stands back in the room behind the window (facade, surfaces.js): a ray from it to here crosses the
   // window's plane where it says whether the glass, a bar or the wall is in the way.
@@ -304,11 +316,11 @@ vec3 floorColour(vec3 p) {
   float nearWall = wallDistance(p.xz);
   float occlusion = exp(-nearWall*1.15);
   vec3 col = base*(1.-(.46-.18*light)*occlusion-.24*exp(-nearWall*7.));
-  if (festive>.5) {
+  if (festive>0.) {
     vec2 d = p.xz-vec2(${firBase[0]},${firBase[2]});
-    col *= 1.-.56*glow(d*1.65)-.39*glow(d*10.);
+    col *= 1.-festive*(.56*glow(d*1.65)+.39*glow(d*10.));
   }
-  col *= 1.-.28*(sun-daylightAt(p));
+  col *= 1.-mix(.28,.12,light)*(1.-foot)*(sun-daylightAt(p));
   if (snow*(1.-foot)>0.) col = mix(col,snowCover(p,col,nearWall,occlusion),snow*(1.-foot));
 #if DETAIL < 2  // Low has no mirror
   vec2 uv = gl_FragCoord.xy/size;
@@ -366,6 +378,7 @@ uniform vec3 right, up, eye, target;
 uniform vec2 size;
 uniform float width, pass, strandWidth, shimmer;
 ${strandLit}
+${growFir}
 out float intensity;
 void main() {
   const int wire = ${cableVertices};
@@ -377,7 +390,8 @@ void main() {
     float t = 1.-pow(1.-(s-${roofBulbs}.)/${firBulbs}.,.62);
     float a = 34.56*t+.7;
     float r = .77*pow(1.-t,.76)+.025*sin(13.*s);
-    p = vec3(${firBase.join(",")})+vec3(r*cos(a),.47+2.36*t+.04*sin(3.*a),r*sin(a));
+    p = firGrow(vec3(${firBase.join(",")})+vec3(r*cos(a),.47+2.36*t+.04*sin(3.*a),r*sin(a)));
+    if (p.y<0.) { gl_Position = vec4(0.,0.,2.,1.); return; }
   } else {
     vec3 corner = vec3(-.205,2.276,.185);
     p = corner + vec3(7.62*max(0.,s-56.)/54.,1.9*(1.-abs(min(s,56.)/28.-1.)),3.2*(min(s,56.)/28.-2.));

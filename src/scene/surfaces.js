@@ -1,5 +1,5 @@
 import { finishes, trackDepth, bayWallZ, chargerX, chargerY, carZ, rearAxle, frontAxle, wheelRadius, archRadius, GLOW_REACH, meterBox, gridCut } from "./model.js";
-import { common, atmosphere, moveShutter, strandLit } from "./shaders.js";
+import { common, atmosphere, moveShutter, growFir, strandLit } from "./shaders.js";
 
 export const names = Object.keys(finishes);
 const materialNames = names.map((name,i) => `const int M_${name} = ${i};`).join("\n");
@@ -134,6 +134,7 @@ out vec3 world, N, base;
 out vec2 uv;
 flat out int mat;
 ${moveShutter}
+${growFir}
 void main() {
   mat = int(id);
   world = position;
@@ -147,6 +148,7 @@ void main() {
   }
   N = normal;
   articulate(world,N);
+  if (mat==${names.indexOf("fir")}) world = firGrow(world);
   // The elbow is lifted towards the camera at rest (model.js); it follows the camera, so from any side it clears the
   // eave the same way and keeps its smoke-pipe look.
   if (mat==${names.indexOf("solar")} && world.y>2.05) world += lift;
@@ -478,6 +480,7 @@ void main() {
     vec3 sheen = (.07+.055*n.y)*skyTint+.045*environmentAt(reflect(-view,n));
     col = mix(body*(skyTint*(.8+.08*n.y)+.12*key)+sheen*(1.-body),base*1.055,lit);
   } else if (mat==M_fir) {
+    if (world.y<0.) discard;
     float reach = max(0.,uv.x);
     float tip = uv.y;
     float needles = .74+.42*noiseAt(world.xz*88.+world.y*61.);

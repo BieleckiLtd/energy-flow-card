@@ -142,6 +142,21 @@ export function flowAnimator() {
       return [run.tail,run.head];
     }
     values.strandRun = strandRun(!!values.bulbs);
+    function firEase(goal) {
+      let track = tracks.get("fir");
+      if (!track || still || track.goal!==goal) {
+        const from = still ? goal : track?.value ?? goal;
+        track = { from, goal, start: now, value: from };
+        tracks.set("fir",track);
+      }
+      if (track.value===goal) return goal;
+      const t = (now-track.start)/(goal ? 1050 : 800);
+      if (t>=1) return track.value = goal;
+      moving = true;
+      const k = goal ? 1-(1-t)**3 : t<.5 ? 4*t*t*t : 1-(-2*t+2)**3/2;
+      return track.value = track.from+(goal-track.from)*k;
+    }
+    values.festive = firEase(+!!values.firGoal);
     const { power, storage, runs } = values;
     const direction = w => Math.abs(w)>=50 ? Math.sign(w) : 0;
     values.flow = [power[0], ...storage, power[2]].map((w,i) => ease("flow"+i,-direction(w)));
@@ -184,7 +199,7 @@ function uniforms(state) {
   return {
     runs: houseRuns(state.fed),
     ...(sky?.horizon && starView(sky)),
-    festive: +!!state.festive, bulbs: +!!state.bulbs,
+    firGoal: +!!state.festive, festive: +!!state.festive, bulbs: +!!state.bulbs,
     offgrid: +!!state.offgrid,  // the grid's pipe cut, a red cross over the cut (model.js, gridCut)
     twinkle: 1-smooth(.05,.4,cover), snowfall: state.snowfall ?? 1,
     cover, wet, storm: +(weather==="storm"), fog: +(weather==="fog"), snow: +(weather==="snow"),
@@ -963,7 +978,8 @@ export function sceneEngine(canvas, post, init) {
     const lifting = travel!==(state.garage ? 1 : 0);
     const detail = detailOf(state);
     if (moving || lifting || gliding || fading) frame = nextFrame(render);
-    const rate = turned || lifting || gliding ? detail.orbit : tracing || fading ? detail.fps[0] : fps;
+    const growing = values.festive>0 && values.festive<1;
+    const rate = turned || lifting || gliding || growing ? detail.orbit : tracing || fading ? detail.fps[0] : fps;
     // Frames on an even beat of the rate (due), a few ms early allowed: a frame's time wavers (in a worker more), and
     // timed from the last frame alone a 30 fps scene drew at 24.
     if (last && now<due-FRAME_EARLY) {
