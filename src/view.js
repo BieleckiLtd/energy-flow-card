@@ -169,6 +169,13 @@ function mix(hex, other, t) {
   return "#" + a.map((v, i) => Math.round(v + (b[i] - v) * t).toString(16).padStart(2, "0")).join("");
 }
 export const validColor = (hex) => !!rgb(hex);
+// The colour of a battery's pulses in the 3D scene: the more colourful of its chosen body and glass, so a pack painted
+// green sends green pulses. Grey, black or white names no colour; then (null) the battery's own colour stays.
+function packPulse(pack) {
+  const chroma = (c) => Math.max(...c) - Math.min(...c);
+  return [pack.body, pack.face].map(rgb).filter((c) => c && chroma(c) >= 64)
+    .sort((a, b) => chroma(b) - chroma(a))[0] || null;
+}
 // A light wall tinted by moonlight as the sky darkens (see .ef-light in the svg), where the browser has color-mix.
 const DUSK = typeof CSS !== "undefined" && CSS.supports?.("color", "color-mix(in srgb, red, blue 10%)");
 const dusk = (c) => (DUSK ? `color-mix(in srgb, ${c}, var(--ef-n-wall, #8e9cc4) calc(var(--ef-darkness, 0) * var(--ef-n-wall-p, 26%)))` : c);
@@ -1096,7 +1103,22 @@ const LOW_DENSITY = 1.5;
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 // The readings that roll when they change (power, and the charge beside a battery's or the car's power)
 const ROLLING = /^ef-(solar|home|grid|ev|b1|b2)(-soc)?$/;
-const ROLL_MS = 400, ROLL_SHIFT = 0.8, ROLL_BLUR = 4;  // ms; share of the line's height; SVG units
+// ms; how far the characters travel, in font sizes; their motion blur at full speed, in SVG units
+const ROLL_MS = 400, ROLL_SHIFT = 1.2, ROLL_BLUR = 6;
+// The window the characters roll through, in font sizes from the line's baseline: clear at its top, solid from just
+// above the characters (digits stand about .72 of a font size tall) to just below them, clear again at its bottom.
+// Its top stays below the caption above.
+const ROLL_WINDOW = [-1.12, -0.8, 0.08, 0.44];
+// The roll's easing, cubic-bezier(.4,0,.2,1): how far along it is at a share of its time, and how fast it moves
+// then as a share of its fastest (the motion blur follows the speed, none at the start and the end).
+function rollEase(p) {
+  const bez = (s, a, b) => 3 * (1 - s) * (1 - s) * s * a + 3 * (1 - s) * s * s * b + s * s * s;
+  let lo = 0, hi = 1, s = p;
+  for (let i = 0; i < 24; i++) { s = (lo + hi) / 2; if (bez(s, .4, .2) < p) lo = s; else hi = s; }
+  return bez(s, 0, 1);
+}
+const rollPace = (p) => rollEase(Math.min(1, p + .01)) - rollEase(Math.max(0, p - .01));
+const ROLL_PEAK = Math.max(...Array.from({ length: 101 }, (_, i) => rollPace(i / 100)));
 
 // Where the system's Reduce Motion switch lives, for the hint shown while it keeps the pulses still.
 export function motionSettingsPath(userAgent = "", platform = "", touchPoints = 0) {
@@ -1450,8 +1472,9 @@ export class EnergyFlowView {
   }
 
   // A reading that changes rolls like an odometer at medium and high detail: only the characters that changed move,
-  // the old ones sliding out with a blur as the new ones slide in, up when the number grew and down when it fell,
-  // inside the window of their own line, so nothing crosses the caption above. A battery's or the car's power and
+  // the old ones sliding out as the new ones slide in, up when the number grew and down when it fell, blurred along
+  // their path as they move. They roll through a window of their own line that fades them softly in and out at its
+  // top and bottom, so nothing is cut off and nothing crosses the caption above. A battery's or the car's power and
   // charge share a line and each rolls on its own. At low detail, with Reduce Motion or with the picture still, the
   // value just changes. The line is copied before the update's first change; the rolls start once the update has
   // written the rest of it.
@@ -1477,7 +1500,17 @@ export class EnergyFlowView {
     try { box = line.getBBox(); } catch { return; }
     if (!box.height) return;
     const ns = "http://www.w3.org/2000/svg", rolls = (this.rolls ??= new Map());
+    const make = (tag, attrs = {}) => {
+      const n = document.createElementNS(ns, tag);
+      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+      return n;
+    };
     const number = (s) => parseFloat(String(s).replace(/[^\d.-]+/g, " ").trim());
+    // The window, from the line's baseline and font size (the box's height depends on the font's ascent and descent)
+    const size = parseFloat(getComputedStyle(line).fontSize) || box.height / 1.25;
+    const baseline = parseFloat(line.getAttribute("y"));
+    const [top, solid, until, bottom] = ROLL_WINDOW.map(k => (Number.isFinite(baseline) ? baseline : box.y + box.height * .8) + k * size);
+    const span = bottom - top, left = box.x - 40, width = box.width + 80;
     // The value as three runs: what stays before, what changed, what stays after (shown or hidden).
     const runs = (target, text, keep, mid, show) => {
       target.textContent = "";
@@ -1507,36 +1540,49 @@ export class EnergyFlowView {
         runs(part, text, keep, mid, [false, true, false]);
         return c;
       };
-      const wrap = document.createElementNS(ns, "g"), clip = document.createElementNS(ns, "clipPath");
-      const rect = document.createElementNS(ns, "rect"), frame = document.createElementNS(ns, "g");
-      // The window: the digits' height, clear of the caption above
-      const clipId = `ef-roll-${(this.rollCount = (this.rollCount || 0) + 1)}`;
-      clip.id = clipId;
-      for (const [k, v] of Object.entries({ x: box.x - 40, y: box.y + box.height * 0.15, width: box.width + 80, height: box.height * 0.85 })) rect.setAttribute(k, v);
-      clip.append(rect);
-      frame.setAttribute("clip-path", `url(#${clipId})`);
+      const key = `ef-roll-${(this.rollCount = (this.rollCount || 0) + 1)}`;
+      // The window: a mask that eases from clear to solid over the characters and back (smoothstep), so they fade in
+      // and out at its edges rather than being cut off
+      const fade = make("linearGradient", { id: `${key}-fade`, gradientUnits: "userSpaceOnUse", x1: 0, x2: 0, y1: top, y2: bottom });
+      for (const [from, to, rising] of [[top, solid, true], [until, bottom, false]]) {
+        for (const f of [0, .25, .5, .75, 1]) {
+          const o = f * f * (3 - 2 * f);
+          fade.append(make("stop", { offset: ((from + (to - from) * f - top) / span).toFixed(4), "stop-color": "#fff", "stop-opacity": (rising ? o : 1 - o).toFixed(3) }));
+        }
+      }
+      const mask = make("mask", { id: `${key}-mask`, maskUnits: "userSpaceOnUse", x: left, y: top, width, height: span });
+      mask.append(make("rect", { x: left, y: top, width, height: span, fill: `url(#${key}-fade)` }));
+      // Motion blur: a blur along the path only, as strong as the characters are fast
+      const blur = make("filter", { id: `${key}-blur`, filterUnits: "userSpaceOnUse", x: left, y: top - 20, width, height: span + 40, "color-interpolation-filters": "sRGB" });
+      const smear = make("feGaussianBlur", { in: "SourceGraphic", stdDeviation: "0 0" });
+      blur.append(smear);
+      const frame = make("g", { filter: `url(#${key}-blur)`, mask: `url(#${key}-mask)` });
       const out = copy(batch.before, before, before.length - keep - tail), into = copy(line, after, after.length - keep - tail);
       frame.append(out, into);
-      wrap.append(clip, frame);
-      wrap.setAttribute("aria-hidden", "true");
+      const defs = make("defs");
+      defs.append(fade, mask, blur);
+      const wrap = make("g", { "aria-hidden": "true" });
+      wrap.append(defs, frame);
       wrap.style.pointerEvents = "none";
       line.after(wrap);
       runs(el, after, keep, after.length - keep - tail, [true, false, true]);  // the line itself keeps what stayed
-      const shift = box.height * ROLL_SHIFT, timing = { duration: ROLL_MS, easing: "cubic-bezier(.4,0,.2,1)" };
+      const shift = size * ROLL_SHIFT, timing = { duration: ROLL_MS, easing: "cubic-bezier(.4,0,.2,1)" };
       const slides = [
-        out.animate([
-          { translate: "0 0", opacity: 1, filter: "blur(0)" },
-          { translate: `0 ${-sign * shift}px`, opacity: 0, filter: `blur(${ROLL_BLUR}px)` },
-        ], timing),
-        into.animate([
-          { translate: `0 ${sign * shift}px`, opacity: 0, filter: `blur(${ROLL_BLUR}px)` },
-          { translate: "0 0", opacity: 1, filter: "blur(0)" },
-        ], timing),
+        out.animate([{ translate: "0 0" }, { translate: `0 ${-sign * shift}px` }], timing),
+        into.animate([{ translate: `0 ${sign * shift}px` }, { translate: "0 0" }], timing),
       ];
+      let tick = 0;
+      const pace = () => {
+        const p = Math.min(1, Math.max(0, (Number(slides[1].currentTime) || 0) / ROLL_MS));
+        smear.setAttribute("stdDeviation", `0 ${(ROLL_BLUR * rollPace(p) / ROLL_PEAK).toFixed(2)}`);
+        if (p < 1) tick = requestAnimationFrame(pace);
+      };
+      tick = requestAnimationFrame(pace);
       const entry = {
         stop: () => {
           if (rolls.get(id) !== entry) return;
           rolls.delete(id);
+          cancelAnimationFrame(tick);
           for (const a of slides) a.cancel();
           wrap.remove();
           el.textContent = el.textContent;  // one plain run again
@@ -1569,6 +1615,7 @@ export class EnergyFlowView {
     svg.classList.toggle("ef-no-b1", !cfg.battery1.show);
     svg.classList.toggle("ef-no-b2", !cfg.battery2.show);
     this.sceneUpdate({ pack2: !!cfg.battery2.show });  // the 3D scene's pack leaves the wall too
+    const relit = !!cfg.light !== svg.classList.contains("ef-light");
     svg.classList.toggle("ef-light", !!cfg.light);  // changes seldom: restyling the whole picture once is fine
     // the car in the garage, a sedan or an SUV: one picture shows (an attribute, written only when it changes);
     // a config without a car, such as one a page builds for the view itself, gets the sedan
@@ -1596,6 +1643,8 @@ export class EnergyFlowView {
         const channels = rgb(pack[key]);
         if (channels) this.packColours[key+n] = channels.map(c => c/255);
       }
+      const pulse = packPulse(pack) || rgb(themed(cfg, `battery${n}`, "color"));
+      if (pulse) this.packColours[`pulse${n}`] = pulse.map(c => c/255);
       // The light theme sets these directly on the gradient, below the SVG root.
       const body = this.part(`ef-b${n}-body`);
       const c = validColor(pack.body) ? pack.body : "";
@@ -1608,6 +1657,8 @@ export class EnergyFlowView {
     };
     this.alignLabels();  // names change the widths
     this.applyEffects();
+    // the drops on the glass refract a snapshot of the picture: one in its new look at once, as the theme turns
+    if (relit) this.drops?.retake();
     // The editor sends the config again on every keystroke, and each snapshot of the picture costs a small device
     // dearly: after the first config they are taken again only once the changes stop coming.
     clearTimeout(this.settle);
@@ -1703,8 +1754,12 @@ export class EnergyFlowView {
       canvas.setAttribute("aria-hidden", "true");
       canvas.style.cssText = "position:absolute;pointer-events:none";
       this.startLoading(canvas);
+      // The pointer is followed over the whole frame the scene fills, the box's container (the card's picture, the
+      // app's tile): filling a dashboard, the box is only part of it and the canvas takes no pointer, so over the strip
+      // left of the box or the sky and ground round it the camera would snap back as if the pointer had left.
+      const frame = this.svg.parentNode.parentNode ?? this.svg.parentNode;
       try {
-        this.scene = createEnergyScene(canvas, { light: !!this.cfg.light, pointer: this.svg.parentNode, routes: this.sceneRoutes,
+        this.scene = createEnergyScene(canvas, { light: !!this.cfg.light, pointer: frame, routes: this.sceneRoutes,
           onView: () => this.placeLeads(), onProgress: (f) => this.loadProgress(f), ...this.sceneState });
       } catch {
         this.sceneFailed = true;
@@ -2792,6 +2847,35 @@ export class EnergyFlowView {
 
   // A layer over the picture lined up with its drawing area (see fitCanvas).
   fit(el, cap, maxWidth, part) { return fitCanvas(el, this.svg, cap, maxWidth, part); }
+
+  // A layer that goes on over the whole scene where the card fills a dashboard (fillArea): over all of the fill's
+  // frame, at the density it would have over the box alone; elsewhere over the picture, as fit. Also returns frame:
+  // the part of the picture's plane it covers, in picture units (left, top, width, height; the box: 0, 0, 1170, 1408).
+  fitFrame(el, cap, maxWidth) {
+    const area = this.fillArea;
+    if (!area) {
+      const size = this.fit(el, cap, maxWidth);
+      return size && { ...size, frame: [0, 0, 1170, 1408] };
+    }
+    const unit = (area.boxHeight ?? area.height) / 1408, top = area.top ?? 0;  // CSS pixels a picture unit
+    Object.assign(el.style, { left: `${area.left}px`, top: `${top}px`, width: `${area.width}px`, height: `${area.height}px` });
+    const density = Math.min(devicePixelRatio || 1, cap, maxWidth / (1170 * unit));
+    return { w: Math.round(area.width * density), h: Math.round(area.height * density),
+      frame: [area.left / unit, top / unit, area.width / unit, area.height / unit] };
+  }
+
+  // Where the card fills a dashboard (card.js, syncFill): the frame round the box, in CSS pixels from the box's top
+  // left ({ left, top, width, height, boxHeight }), or null. The snow, the drops and the frost on the glass go on over
+  // all of it.
+  get fillArea() { return this.fillFrame ?? null; }
+  set fillArea(area) {
+    this.fillFrame = area;
+    const key = area ? JSON.stringify(area) : "";
+    if (key === (this.fillFrameKey ?? "")) return;
+    this.fillFrameKey = key;
+    for (const layer of [this.snow, this.blizzard, this.drops]) if (layer) { layer.place(); layer.drawn = null; layer.sync(); }
+    this.glass?.place();
+  }
 
   // Layers over the picture, in order: the pulses' canvas, the clouds (depth .5), the sun's glare (.6), a blizzard's
   // blown snow (.9), the snow and rain (depth 1), the drops on the glass (1.5), the frost on the glass (depth 2) and

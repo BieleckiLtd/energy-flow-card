@@ -4,7 +4,7 @@
 <defs>
 <style><![CDATA[
 .ef-cap{font:400 32px "SF Pro Display",-apple-system,system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;letter-spacing:1.6px;fill:#aeb2b8}
-.ef-val{font:500 47px "SF Pro Display",-apple-system,system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;letter-spacing:.6px;fill:#f4f4f4}
+.ef-val{font:500 47px "SF Pro Display",-apple-system,system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;letter-spacing:.6px;font-variant-numeric:tabular-nums;fill:#f4f4f4}
 .ef-idle{fill:#a4a6aa}
 #ef-labels text,#ef-labels tspan{transition:fill .42s ease-in-out}
 /* One ink in each theme, whatever is behind it: light on the dark picture, dark on the light one (below). A shallow

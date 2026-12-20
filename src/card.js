@@ -162,10 +162,14 @@ export class EnergyFlowCard extends HTMLElement {
         :host(.efc-fill) { height: var(--efc-fill-height); }
         :host(.efc-fill) ha-card, :host(.efc-fill) .card { height: 100%; display: flex; flex-direction: column; }
         :host(.efc-fill) .picture { flex: 1; min-height: 0; }
-        :host(.efc-fill) .stage { position: absolute; top: 0; left: var(--efc-lead); height: 100%; width: var(--efc-box); }
+        :host(.efc-fill) .stage { position: absolute; top: var(--efc-top, 0px); left: var(--efc-lead); height: var(--efc-box-h, 100%); width: var(--efc-box); }
         :host(.efc-fill) .stage > svg { width: 100%; height: 100%; }
-        :host(.efc-fill) canvas.ef-scene { left: calc(-1 * var(--efc-lead)) !important; top: 0 !important;
-          width: var(--efc-width) !important; height: 100% !important; }
+        :host(.efc-fill) canvas.ef-scene { left: calc(-1 * var(--efc-lead)) !important; top: calc(-1 * var(--efc-top, 0px)) !important;
+          width: var(--efc-width) !important; height: var(--efc-picture, 100%) !important; }
+        /* the page keeping room at the right (--efc-fill-room) or a bar at the top (--efc-fill-top): the ⚙ and its menu at
+           the scene's top right, clear of both */
+        :host(.efc-room) .efc-cog { top: calc(var(--efc-fill-top, 0px) + 6px); right: calc(var(--efc-fill-room, 0px) + 6px); }
+        :host(.efc-room) .efc-menu { top: calc(var(--efc-fill-top, 0px) + 38px); right: calc(var(--efc-fill-room, 0px) + 6px); }
         ${POPUP_CSS}
       </style>
       <div class="card" part="card"><h2 class="title" hidden></h2><div class="picture">
@@ -717,32 +721,52 @@ export class EnergyFlowCard extends HTMLElement {
     return false;
   }
 
-  // Fill (config fill): with the 3D scene, as tall as the window below the card's top, where that is wide enough
-  // for the card's box and the strip of the house left of it (scene.js, FILL_ASPECT); otherwise the card as it always is.
+  // Fill (config fill): with the 3D scene, as tall as the window below the card's top. The card's box stands at the
+  // left at full height where the frame is wide enough for it (scene.js, FILL_ASPECT); in a narrower frame (a phone
+  // held upright) it goes across the whole width, in the middle top to bottom, with more sky above and ground below.
+  // A page that lays something of its own over the scene at the right (the lab's controls) keeps room for it with
+  // --efc-fill-room (CSS pixels): the box then stands as tall as fits left of that room, in the middle top to bottom,
+  // the scene going on all round it (scene.js, boxFrame), and the ⚙ keeps to the scene's top right, left of the room.
+  // One with a bar of its own over the scene's top (the lab's title on a phone) keeps that with --efc-fill-top: the box
+  // stands just below it, the sky going on under the bar, and the ⚙ below it too.
   syncFill() {
     const want = this.effectiveScene() === "3d" && (this.config.fill === "auto" ? this.inPanel() : this.config.fill);
-    let fill = false;
+    let fill = false, placed = null, kept = false;
     if (want && this.isConnected) {
-      const rect = this.getBoundingClientRect(), height = Math.round(window.innerHeight - Math.max(0, rect.top));
+      // from where the card stands on the page, not where it has been scrolled to (the lab's page scrolls on a phone)
+      const rect = this.getBoundingClientRect(), height = Math.round(window.innerHeight - Math.max(0, rect.top + (window.scrollY || 0)));
       const title = this.titleEl && !this.titleEl.hidden ? this.titleEl.offsetHeight : 0, picture = height - title;
-      fill = rect.width > 0 && picture > 200 && rect.width / picture > createEnergyScene.fillShape.aspect;
+      const style = getComputedStyle(this), keep = (name) => Math.max(0, parseFloat(style.getPropertyValue(name)) || 0);
+      const room = keep("--efc-fill-room"), bar = keep("--efc-fill-top");
+      kept = room > 0 || bar > 0;  // the page's own room or bar: the ⚙ keeps clear of them
+      const { lead: leadShare, aspect } = createEnergyScene.fillShape;
+      const tall = Math.min(picture - bar, Math.round((rect.width - room) / aspect));
+      fill = rect.width > 0 && picture > 200 && tall > 200;
       if (fill) {
-        const lead = Math.round(picture * createEnergyScene.fillShape.lead), box = picture * 1170 / 1408;
+        const lead = Math.round(tall * leadShare), box = tall * 1170 / 1408, top = bar || Math.round((picture - tall) / 2);
         this.style.setProperty("--efc-fill-height", `${height}px`);
         this.style.setProperty("--efc-lead", `${lead}px`);
         this.style.setProperty("--efc-box", `${box}px`);
         this.style.setProperty("--efc-width", `${rect.width}px`);
-        this.view.fillArea = { left: -lead, width: rect.width, height: picture };
+        this.style.setProperty("--efc-top", `${top}px`);
+        this.style.setProperty("--efc-box-h", `${tall}px`);
+        this.style.setProperty("--efc-picture", `${picture}px`);
+        this.view.fillArea = { left: -lead, top: -top, width: rect.width, height: picture, boxHeight: tall };
+        if (tall < picture) placed = [lead / rect.width, box / rect.width, top / picture, tall / picture];
       }
     }
     if (!fill) this.view.fillArea = null;
-    const key = fill ? `${this.style.getPropertyValue("--efc-width")}x${this.style.getPropertyValue("--efc-fill-height")}` : "";
-    if (this.classList.contains("efc-fill") === fill && this.fillKey === key && !!this.view.scene?.filled === fill) return;
+    const box = placed ? JSON.stringify(placed) : "";
+    const key = fill ? `${this.style.getPropertyValue("--efc-width")}x${this.style.getPropertyValue("--efc-fill-height")}:${box}` : "";
+    const scene = this.view.scene, synced = !!scene?.filled === fill && (scene?.placed ?? "") === box;
+    this.classList.toggle("efc-room", fill && (kept || !!placed));
+    if (this.classList.contains("efc-fill") === fill && this.fillKey === key && synced) return;
     this.fillKey = key;
     this.classList.toggle("efc-fill", fill);
-    if (this.view.scene && !!this.view.scene.filled !== fill) {
-      this.view.scene.filled = fill;
-      this.view.scene.update({ fill });
+    if (scene && !synced) {
+      scene.filled = fill;
+      scene.placed = box;
+      scene.update({ fill, fillBox: placed });
     }
     requestAnimationFrame(() => { this.view.placeLeads?.(); this.view.glass?.place(); });
   }

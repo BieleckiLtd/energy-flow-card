@@ -5,8 +5,8 @@ import { DETAILS, ghostBoxes, linesSpan, occluders } from "../src/scene/scene.js
 import { GHOSTS } from "../src/scene/shaders.js";
 import { houseMesh, finishes } from "../src/scene/model.js";
 
-test("High keeps the resolution, the mirror, the frame rates and the ghosts it had", () => {
-  assert.deepEqual(DETAILS.high, { level: 0, density: 1, cap: 2.5, pixels: 2.2e6, mirror: 1, fps: [24, 15, 8], orbit: Infinity, ghosts: true });
+test("High keeps the resolution, the mirror and the ghosts it had, at up to 60 frames a second", () => {
+  assert.deepEqual(DETAILS.high, { level: 0, density: 1, cap: 2.5, pixels: 2.2e6, mirror: 1, fps: [60, 15, 8], orbit: Infinity, ghosts: true });
   for (const [name, d] of Object.entries(DETAILS)) {
     assert.ok(d.density <= 1 && d.cap <= 2.5 && d.pixels <= 2.2e6, name);
     assert.ok(d.fps.every((f, i) => f <= DETAILS.high.fps[i]), name);

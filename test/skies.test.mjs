@@ -159,6 +159,18 @@ test("some drops letting go fall like a drip: up to speed at once, then dragging
   assert.ok(trail.length > 10 && trail.every((d) => d.r < 2.5 && Math.abs(d.x - 500) < 150), `a fine, straight trail of ${trail.length} beads`);
 });
 
+test("a pointer passed over the glass sends the drops it touches down and off it, however small, and no others", () => {
+  const water = new GlassWater("heavy", 3);
+  water.due = -1e9;
+  const tiny = water.bead(400, 300, 1.2, 1, 999), big = water.bead(500, 310, 7, 1, 999), aside = water.bead(800, 300, 3, 1, 999);
+  water.drops = [tiny, big, aside];
+  water.touch(380, 305, 520, 305, 6);
+  assert.ok(tiny.run && tiny.forced && big.run && big.forced && !aside.run, "the two under its path let go, the one aside clings");
+  for (let i = 0; i < 600 && !(tiny.gone && big.gone); i++) water.step(1 / 60);
+  assert.ok(tiny.gone && big.gone, "both ran off the bottom of the glass");
+  assert.ok(!aside.gone && aside.y === 300, "the other stayed put");
+});
+
 test("the glass starts wet, keeps off the readings, holds no more than it can, and is the same on every load", () => {
   const a = new GlassWater("heavy", 9), b = new GlassWater("heavy", 9);
   assert.ok(a.drops.length > 20 && a.drops.every((d) => !d.run), "wet, none running yet");
@@ -193,4 +205,16 @@ test("gusts swing and bend the rain a little and thin it in lulls, repeating who
   assert.ok(most > .03 && most < .11, `slant swings by ${most}`);
   assert.ok(least > .5 && least < .8, `a lull keeps ${least} of the drops`);
   assert.deepEqual(rainGust(.5, .5, .3, 0), [0, 1], "no gusts: as laid out");
+});
+
+test("filling a dashboard, the drops land over the whole scene, as many for its size", () => {
+  const box = new GlassWater("heavy", 4), wide = new GlassWater("heavy", 4);
+  const area = [-58, -289, 1954, 1983];  // the lab's frame round the box, in picture units
+  wide.cover(area);
+  for (let i = 0; i < 1800; i++) { box.step(1 / 30); wide.step(1 / 30); }
+  const outside = wide.drops.filter((d) => d.x > 1210 || d.y < -10);
+  assert.ok(outside.length > 20, `drops off the box too (${outside.length})`);
+  assert.ok(wide.drops.every((d) => d.x >= area[0] - 40 && d.x <= area[0] + area[2] + 40), "none past the frame's sides");
+  assert.ok(wide.drops.length > box.drops.length * 1.5 && wide.drops.length <= wide.cap, `more of them (${wide.drops.length} to ${box.drops.length})`);
+  assert.ok(wide.cap <= GLASS_CAP * 3);
 });

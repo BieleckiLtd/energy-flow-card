@@ -1,5 +1,5 @@
 import { finishes, trackDepth, bayWallZ, chargerX, chargerY, carZ, rearAxle, frontAxle, wheelRadius, archRadius } from "./model.js";
-import { common, atmosphere, moveShutter } from "./shaders.js";
+import { common, atmosphere, moveShutter, strandLit } from "./shaders.js";
 
 export const names = Object.keys(finishes);
 
@@ -73,7 +73,7 @@ uniform vec2 evMotion; // direction and beat, negative holds a steady light
 uniform vec3 evColor;
 uniform vec2 wallbox;
 uniform float pack2;
-uniform float bulbs;
+${strandLit}
 
 float shadow(vec2 p,vec2 halfSize,float spread) {
   vec2 dist = max(abs(p)-halfSize,0.);
@@ -167,8 +167,7 @@ vec3 facade(vec3 col) {
   return col;
 }
 
-const vec3 mint = vec3(.48,.915,.634);
-const vec3 blue = vec3(.436,.675,1.);
+uniform vec3 packPulse[2]; // each battery's own colour (the card's, or the more colourful of its chosen finishes)
 const vec3 gold = vec3(1.,.782,.24);
 const vec3 white = vec3(.96,.98,1.);
 // U is zero at the box. An incoming head reaches zero exactly as the
@@ -179,16 +178,18 @@ float wirePulse(float direction) {
 }
 // The power lines are translucent tubes: the wall and the ground show through the faces turned to the eye, the sides
 // read denser, and each pulse glows inside with a light of its own, whatever the daylight, solid at its head (as the
-// picture's lanes). Nothing of it spills onto the wall, and no daylight, glare, lamp, snow or fog falls on it: a tube
-// keeps its own flat shade at any hour and in any weather.
-vec4 conduit(vec3 col, vec3 n, vec3 view, float beam) {
+// picture's lanes). Nothing of it spills onto the wall, and no sunlight, shadow, glare, lamp, snow or fog falls on it:
+// only the sky's ambient light, as on the house out of the Sun (fill, from main), so its top and the side turned to
+// the open sky read lighter than its front and underside. The pulse keeps its own light, its colour whatever the hour,
+// but takes part of the same shading round the tube, so it reads as a lit bar and not a flat stripe.
+vec4 conduit(vec3 ambient, float fill, vec3 n, vec3 view) {
   float strength = mat==M_solar ? flow.x : mat==M_grid ? flow.w :
     mat==M_pack1 ? flow.y : mat==M_pack2 ? flow.z : homePulse;
-  vec3 colour = mat==M_solar ? gold : mat==M_pack1 ? mint : mat==M_pack2 ? blue : white;
+  vec3 colour = mat==M_solar ? gold : mat==M_pack1 ? packPulse[0] : mat==M_pack2 ? packPulse[1] : white;
   if (mat==M_home) {
     if (uv.y<.5) colour = gold;
     else if (uv.y<2.5) {
-      colour = uv.y<1.5 ? mint : blue;
+      colour = packPulse[uv.y<1.5 ? 0 : 1];
       // Select by the beat at the box when this pulse left. Its tail keeps
       // the same colour even after the next pulse has started.
       float launch = pulseBeat.z+floor((pulseBeat.x-uv.x)/pulseBeat.y);
@@ -198,8 +199,13 @@ vec4 conduit(vec3 col, vec3 n, vec3 view, float beam) {
   }
   float pulse = abs(strength)*wirePulse(sign(strength));
   float facing = clamp(dot(n,view),0.,1.);
-  vec3 tube = base*(.74+.38*facing);
-  vec3 glow = colour*(1.+.35*pulse)+.1*pulse*pulse;
+  vec3 tube = ambient*(1.06+.26*facing);
+  // The brightest face (towards the sky's fill, up and to the left) is 1, the front about .74 and the underside .7.
+  float shade = 1.-.55*(1.-min(1.,fill/1.239));
+  // Lit to full by its strongest channel and no further, so a colour stays itself: light added on top clipped both
+  // batteries' pulses to the same pale cyan. Only the very head whitens, a little.
+  vec3 vivid = colour/max(.001,max(colour.r,max(colour.g,colour.b)));
+  vec3 glow = vivid*(.86+.14*pulse)*shade+.05*pulse*pulse*pulse;
   return vec4(mix(tube,glow,pulse),mix(mix(.78,.4,facing),1.,sqrt(pulse)));
 }
 
@@ -387,7 +393,7 @@ void main() {
     else {
       // Cool tips open to the sky, warm spill only on the house side.
       col += (1.-day)*vec3(.065,.08,.1)*tip*reach;
-      col += vec3(.17,.106,.034)*bulbs*max(0.,-n.x)*reach;
+      col += vec3(.17,.106,.034)*strandLit(firAlong(world.y))*max(0.,-n.x)*reach;
       // Catch snow in clumps on the outer fans, leaving shaded needles underneath.
       if (snow>0.) {
         float drift = noiseAt(world.xz*12.+world.y*17.);
@@ -400,16 +406,19 @@ void main() {
     vec3 env = mix(vec3(.094),environmentAt(ray),smoothstep(-.55,.33,ray.y));
     col = mix(col,env,mat==M_nickel?.49:.14)+beam*specular(n,view,source,.32);
   } else if (mat>=M_solar) {
-    vec4 line = conduit(col,n,view,beam);
+    vec4 line = conduit(base*fill*skyTint,fill,n,view);
     col = line.rgb;
     alpha = line.a;
   }
   // Illumination from the strip under the porch, evaluated in metres.
   bool wire = mat>=M_solar;
-  if (bulbs>.5 && mat==M_wall) {
-    float gap = n.z>.9 ? 2.28-world.y : 4.18-.594*abs(world.z+3.02)-world.y;
-    if (world.z> -6.1 && (n.z>.9 || n.x<-.9))
-      col += vec3(.22,.128,.045)*exp(-abs(gap)*6.);
+  if (strandRun.x<strandRun.y && mat==M_wall) {
+    bool front = n.z>.9;
+    float gap = front ? 2.28-world.y : 4.18-.594*abs(world.z+3.02)-world.y;
+    // Lit with the bulbs above (shaders.js, strandVertex): along the eave on the front, over the gable on the side.
+    float along = front ? 56.+(world.x+.205)*7.0866 : (world.z+6.215)*8.75;
+    if (world.z> -6.1 && (front || n.x<-.9))
+      col += vec3(.22,.128,.045)*exp(-abs(gap)*6.)*strandLit(along);
   }
   if (!wire && world.z< -6.2 && world.x<.585 && world.y<2.206 && mat!=M_window) {
     vec3 lamp = vec3(-.16,2.212,clamp(world.z,-7.73,-6.93))-world;

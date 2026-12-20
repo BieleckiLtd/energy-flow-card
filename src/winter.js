@@ -17,7 +17,7 @@
 // Frost on the glass. When it freezes, rime creeps in from the corners of the picture, as on a cold window, and
 // reaches further the colder it gets. It is drawn once (per size, reach and theme) onto four small canvases at the
 // corners, which the browser then keeps as still layers: nothing about them is drawn again while the picture moves.
-import { GpuLayer, windPush, windStorm, windGusts, WIND_EASE } from "./gpu-layer.js";
+import { FOOT_FADE, GpuLayer, windPush, windStorm, windGusts, WIND_EASE } from "./gpu-layer.js";
 import { sharedNoise } from "./skies.js";
 
 const TAU = Math.PI * 2;
@@ -135,6 +135,14 @@ export function flakeAt(f, t, wind = 0, carry = 0, fall = t) {
     fract(f[1] + f[4] * fall) * SNOW_SPAN[1] - SNOW_MARGIN];
 }
 
+// Where the copies of the flakes' span lie (picture units) to cover from..from+length along an axis (0 across, 1
+// down): a copy at k spans k-SNOW_MARGIN to k+SNOW_SPAN-SNOW_MARGIN, so over the picture alone there is one, at 0.
+export function snowTiles(from, length, axis) {
+  const span = SNOW_SPAN[axis], first = Math.floor((from + SNOW_MARGIN) / span);
+  const last = Math.max(first, Math.ceil((from + length + SNOW_MARGIN) / span) - 1);
+  return Array.from({ length: last - first + 1 }, (_, i) => (first + i) * span);
+}
+
 export function gust(t, gale = 0) {
   const sum = (list) => list.reduce((s, [units, n, phase]) => s + units * Math.sin(TAU * n * t + phase), 0);
   return sum(GUSTS) * (1 + 1.5 * gale) + gale * sum(GALE_GUSTS);
@@ -150,6 +158,8 @@ attribute vec4 a_f;  // its middle plate, arms' width, arms' length, tip plates
 attribute vec4 a_g;  // its tumble: rocking (radians), turns over (whole), tilt axis, flutter (whole cycles)
 attribute vec4 a_h;  // carried in a wind (whole cycles in the period at a carry of one), its rank in the layer
 uniform float u_t, u_wind, u_unit;  // through the period (0 to 1), the gust's shift now, picture units per pixel
+uniform vec4 u_frame;  // the part of the picture's plane the canvas covers (picture units: left, top, width, height)
+uniform vec2 u_tile;  // where this copy of the span lies (picture units): the frame may take more than one
 uniform float u_fall, u_carry;  // how far the snow has fallen and been carried: clocks at the wind's pace (0 to 1)
 uniform vec2 u_rate;  // how fast it is carried across and falls now (the carry, the fall's pace)
 uniform float u_density;  // the share of the flakes that show (more in a wind)
@@ -189,6 +199,7 @@ void main() {
   float streak = (1. - a_c.y) * u_gale * length(vel) / 28.;
   vec2 along = streak > 0. ? normalize(vel) : vec2(0., 1.), across = vec2(along.y, -along.x);
   alpha *= sqrt(size / (size + streak));  // the light spread along it, a little brighter than a true blur
+  alpha *= 1. - smoothstep(${(1 - FOOT_FADE).toFixed(3)}, 1., (y + u_tile.y - u_frame.y) / u_frame.w);  // fading out near the bottom
   v_uv = a_d.xy * reach;
   v_f = vec4(a_c.x, a_c.y, alpha, TAU * a_c.z * u_t + a_b.w);
   v_g = vec2(u_unit / size, glint);
@@ -197,8 +208,8 @@ void main() {
   v_s = a_e;
   v_k = a_f;
   v_t = vec3(max(abs(cos(tilt)), .08), a_g.z, a_c.y * pow(max(0., cos(tilt - .7)), 30.));
-  vec2 p = vec2(x, y) + across * a_d.x * size * reach + along * a_d.y * (size * reach + streak);
-  gl_Position = vec4(p.x / 585. - 1., 1. - p.y / 704., 0., 1.);
+  vec2 p = vec2(x, y) + u_tile - u_frame.xy + across * a_d.x * size * reach + along * a_d.y * (size * reach + streak);
+  gl_Position = vec4(p.x / u_frame.z * 2. - 1., 1. - p.y / u_frame.w * 2., 0., 1.);
 }`;
 const SNOW_FRAGMENT = `
 precision mediump float;
@@ -267,7 +278,7 @@ export class WinterSnow extends GpuLayer {
 
   build(gl) {
     const program = this.program(SNOW_VERTEX, SNOW_FRAGMENT, ["u_t", "u_fall", "u_carry", "u_rate", "u_density", "u_wind", "u_gale",
-      "u_storm", "u_band", "u_unit", "u_ink", "u_rim", "u_alpha"]);
+      "u_storm", "u_band", "u_unit", "u_frame", "u_tile", "u_ink", "u_rim", "u_alpha"]);
     if (!program) return false;
     this.buffer = gl.createBuffer();
     this.elements = gl.createBuffer();
@@ -306,9 +317,13 @@ export class WinterSnow extends GpuLayer {
   }
 
   attach() { this.view.overlay(this.canvas, 1); }
-  // Soft flakes need no more than twice the CSS pixels, and Medium less.
-  fit() { return this.view.fit(this.canvas, Math.min(this.view.densityCap, 2), this.level === "high" ? 2048 : 1280); }
-  look() { return `${this.share}|${this.aim?.push}|${this.aim?.storm}|${this.dark}|${this.light}`; }
+  // Soft flakes need no more than twice the CSS pixels, and Medium less. Filling a dashboard, over all of the scene.
+  fit() {
+    const size = this.view.fitFrame(this.canvas, Math.min(this.view.densityCap, 2), this.level === "high" ? 2048 : 1280);
+    if (size) this.covers = size.frame;  // (this.frame is the layer's frame callback)
+    return size;
+  }
+  look() { return `${this.share}|${this.aim?.push}|${this.aim?.storm}|${this.dark}|${this.light}|${this.covers}`; }
   lost() { this.view.snowLost(); }
   gone() { this.view.snowGone(); }
 
@@ -339,12 +354,21 @@ export class WinterSnow extends GpuLayer {
     gl.uniform1f(u.u_gale, gale);
     gl.uniform1f(u.u_storm, w.storm);
     gl.uniform2f(u.u_band, blizzardBand(now), w.dir < 0 ? -1 : 1);
-    gl.uniform1f(u.u_unit, 1170 / this.width);
+    const frame = this.covers ?? [0, 0, 1170, 1408];
+    gl.uniform1f(u.u_unit, frame[2] / this.width);
+    gl.uniform4fv(u.u_frame, frame);
     gl.uniform3f(u.u_ink, .96, .98, 1);
     // on a pale sky the flakes take a grey edge, as the svg's do
     if (this.light) gl.uniform3f(u.u_rim, .55, .6, .66); else gl.uniform3f(u.u_rim, .86, .9, .96);
     gl.uniform1f(u.u_alpha, this.fade * (1 - .3 * this.dark));
-    gl.drawElements(gl.TRIANGLES, this.count * 6, gl.UNSIGNED_SHORT, 0);
+    // the flakes' span over and over across the frame (only once over the box): a flake leaving one copy at an edge
+    // comes into the next at the same place, so the copies meet without a seam
+    for (const ty of snowTiles(frame[1], frame[3], 1)) {
+      for (const tx of snowTiles(frame[0], frame[2], 0)) {
+        gl.uniform2f(u.u_tile, tx, ty);
+        gl.drawElements(gl.TRIANGLES, this.count * 6, gl.UNSIGNED_SHORT, 0);
+      }
+    }
   }
 }
 
@@ -356,11 +380,12 @@ const BLIZZARD_FADE = 2400;  // ms
 const SHEET_TURNS = [620, 140, 1800, 380], GROUND_TURNS = [3000, 40];
 // what the blown snow catches of the light: by day and by night, in the dark and the light picture
 const BLIZZARD_INKS = { dark: [[.74, .77, .82], [.3, .34, .42]], light: [[.95, .965, .98], [.5, .55, .64]] };
-const BLIZZARD_VERTEX = `attribute vec2 a;varying vec2 v_p;
-void main(){v_p=vec2((a.x*.5+.5)*1170.,(.5-a.y*.5)*1408.);gl_Position=vec4(a,0.,1.);}`;
+const BLIZZARD_VERTEX = `attribute vec2 a;varying vec2 v_p;varying float v_down;uniform vec4 u_frame;
+void main(){v_down=.5-a.y*.5;v_p=u_frame.xy+vec2(a.x*.5+.5,v_down)*u_frame.zw;gl_Position=vec4(a,0.,1.);}`;
 const BLIZZARD_FRAGMENT = `
 precision mediump float;
 varying vec2 v_p;  // picture units
+varying float v_down;  // how far down the canvas (0 to 1)
 uniform sampler2D u_noise;
 uniform vec4 u_sheet;  // the sheets' drift (texture turns): big across and down, fine across and down
 uniform vec2 u_ground;  // the ground streaks' drift: across, down
@@ -384,6 +409,7 @@ void main() {
   // and a thin whiteout over everything, thicker up in the sky (further off)
   float veil = .08 + .08 * (1. - smoothstep(100., 900., v_p.y));
   float a = clamp(u_storm * (veil + .34 * sheet + .42 * drift) * (.8 + .2 * u_band.z), 0., 1.) * u_alpha;
+  a *= 1. - smoothstep(${(1 - FOOT_FADE).toFixed(3)}, 1., v_down);  // fading out near the bottom, as the flakes do
   gl_FragColor = vec4(u_ink * a, a);
 }`;
 
@@ -395,7 +421,8 @@ export class Blizzard extends GpuLayer {
   }
 
   build(gl) {
-    const program = this.program(BLIZZARD_VERTEX, BLIZZARD_FRAGMENT, ["u_noise", "u_sheet", "u_ground", "u_band", "u_ink", "u_storm", "u_alpha"]);
+    const program = this.program(BLIZZARD_VERTEX, BLIZZARD_FRAGMENT, ["u_noise", "u_sheet", "u_ground", "u_band", "u_ink", "u_storm", "u_alpha",
+      "u_frame"]);
     if (!program) return false;
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -429,9 +456,13 @@ export class Blizzard extends GpuLayer {
   }
 
   attach() { this.view.overlay(this.canvas, .9); }
-  // Soft: no more than the CSS pixels, and fewer on Medium.
-  fit() { return this.view.fit(this.canvas, Math.min(this.view.densityCap, 1), this.level === "high" ? 1170 : 800); }
-  look() { return `${this.strength}|${Math.sign(this.push || 1)}|${this.dark}|${this.light}`; }
+  // Soft: no more than the CSS pixels, and fewer on Medium. Filling a dashboard, over all of the scene.
+  fit() {
+    const size = this.view.fitFrame(this.canvas, Math.min(this.view.densityCap, 1), this.level === "high" ? 1170 : 800);
+    if (size) this.covers = size.frame;  // (this.frame is the layer's frame callback)
+    return size;
+  }
+  look() { return `${this.strength}|${Math.sign(this.push || 1)}|${this.dark}|${this.light}|${this.covers}`; }
   lost() { this.view.blizzardLost(); }
   gone() { this.view.blizzardGone(); }
 
@@ -445,6 +476,7 @@ export class Blizzard extends GpuLayer {
     this.eased = (this.eased ?? this.strength) + (this.strength - (this.eased ?? this.strength)) * k;
     this.gale = (this.gale ?? Math.abs(this.push || 0)) + (Math.abs(this.push || 0) - (this.gale ?? 0)) * k;
     const dir = Math.sign(this.push || 1), gale = this.gale;
+    gl.uniform4fv(u.u_frame, this.covers ?? [0, 0, 1170, 1408]);
     gl.uniform4fv(u.u_sheet, SHEET_TURNS.map(turn));
     gl.uniform2fv(u.u_ground, GROUND_TURNS.map(turn));
     // a gust that blows with the wind thickens the sheets, a lull thins them (the flakes swing with the same gust)

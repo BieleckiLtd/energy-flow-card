@@ -37,7 +37,10 @@ html, body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 .side { display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .top { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .top h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -.01em; }
-.top-links { display: flex; gap: 14px; }
+.top-links { display: flex; align-items: center; gap: 14px; }
+.top-links .icon-button { width: 30px; height: 30px; }
+.icon-button .i-shrink, .icon-button[aria-pressed=true] .i-grow { display: none; }
+.icon-button[aria-pressed=true] .i-shrink { display: inline; }
 .top-links a { color: var(--muted); text-decoration: none; font-weight: 550; }
 .top-links a:hover { color: var(--text); }
 .mode { display: grid; grid-template-columns: 1fr 1fr; padding: 3px; gap: 3px; border-radius: 11px; background: var(--panel); border: 1px solid var(--border); flex: none; }
@@ -80,6 +83,9 @@ input[type=date] { width: auto; }
 .sidebar summary::after { content: ""; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted);
   transform: rotate(45deg); transition: transform .15s; margin-right: 4px; }
 .sidebar details[open] summary::after { transform: rotate(-135deg); }
+.sidebar summary .switch { margin: 0 14px 0 auto; }
+/* Weather switched off (the card's ⚙ menu or the switch on its heading): the card shows a clear sky, so these rest. */
+.group.off > :not(.hint) { opacity: .45; }
 .group { display: grid; gap: 12px; padding: 0 14px 14px; }
 .field { display: grid; gap: 5px; color: var(--muted); font-size: 13px; }
 .field-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
@@ -145,8 +151,30 @@ input[type=date] { width: auto; }
 .yaml .button { position: absolute; top: 8px; right: 8px; min-height: 28px; padding: 3px 10px; font-size: 12.5px; }
 .reset-all { justify-self: start; }
 
+/* Filling the page, as Home does on a dashboard (the 3D scene only: the picture has no scene to go on with): the card
+   across the whole window behind the controls. It is the card's fill, keeping room at the right for the controls
+   (--efc-fill-room): the box stands at the left as tall as fits beside them, the scene going on all round it. */
+@media (min-width: 861px) {
+  body.maximised .lab { max-width: none; }
+  body.maximised .stage { position: fixed; inset: 0; z-index: 0; place-items: center start; align-content: normal; }
+  body.maximised .stage .zoom { width: 100%; height: 100%; min-width: 0; border-radius: 0; box-shadow: none; }
+  body.maximised energy-flow-card { --efc-fill-room: 440px; }
+  body.maximised .side { grid-column: 2; position: relative; z-index: 1; margin: -8px; padding: 8px; border-radius: 16px;
+    background: rgb(15 16 18 / .55); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+}
+
 /* Phones and narrow windows: one column, the page scrolls; the picture comes right after the title. */
 @media (max-width: 860px) {
+  /* Filling on a phone, as Home does: the scene from the top of the page to the foot of the window, under a bar of the
+     title and the mode (--lab-bar, lab.js placePhone), the box across the screen just below it. The controls start
+     a little under its readings (--lab-under), over the ground the scene goes on with. */
+  body.maximised .lab { position: relative; }
+  body.maximised .stage { position: absolute; top: 0; left: 0; right: 0; z-index: 0; display: block; }
+  body.maximised .stage .zoom { width: 100%; max-width: none; border-radius: 0; box-shadow: none; }
+  body.maximised::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: var(--lab-bar, 0px); z-index: 1;
+    background: rgb(15 16 18 / .5); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); }
+  body.maximised :is(.top, .mode, .clock, .sidebar) { position: relative; z-index: 2; }
+  body.maximised .clock { margin-top: var(--lab-under, 0px); }
   html, body { height: auto; overflow: visible; overscroll-behavior: auto; }
   .lab { display: flex; flex-direction: column; height: auto; gap: 12px; }
   .side { display: contents; }

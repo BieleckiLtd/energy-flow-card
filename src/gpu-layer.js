@@ -15,6 +15,10 @@ export function windPush(wind) {
   return Math.round((Math.sin((wind.from ?? 270) * Math.PI / 180) > 0 ? -1 : 1) * strength * 10) / 10;
 }
 
+// The share of a layer's height, at its foot, over which the snow, the rain and the drops on the glass fade out as
+// they near the bottom, so they do not vanish at the edge (the 3D scene's rain and snow too: scene/shaders.js).
+export const FOOT_FADE = .25;
+
 // A new wind is eased to, not jumped to: the snow, the rain and the clouds move on at its pace over a few seconds.
 // The ease's time constant (s).
 export const WIND_EASE = 2.5;

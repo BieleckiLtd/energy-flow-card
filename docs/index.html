@@ -7,7 +7,7 @@
   <meta name="description" content="An animated house for Home Assistant: solar, batteries, grid and home power under the real sky and weather. Try it here, then install it.">
   <meta name="color-scheme" content="dark">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2317181a'/%3E%3Cpath d='M6 17 16 8l10 9v9H6z' fill='%23333'/%3E%3Cpath d='M9 16l7-6 4 3.4V20H9z' fill='%232d334d'/%3E%3Ccircle cx='24' cy='8' r='3' fill='%23d6a62c'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="lab.css?v=8bd012bff4">
+  <link rel="stylesheet" href="lab.css?v=ef3ba782dd">
 </head>
 <body>
   <main class="lab">
@@ -19,6 +19,10 @@
       <header class="top">
         <h1>Energy Flow Card</h1>
         <nav class="top-links">
+          <button class="icon-button" id="maximise" type="button" aria-pressed="false" aria-label="Fill the page" title="Fill the page">
+            <svg class="i-grow" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z"/></svg>
+            <svg class="i-shrink" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h2v6H4V8h4zm6 0h2v4h4v2h-6zM4 14h6v6H8v-4H4zm10 0h6v2h-4v4h-2z"/></svg>
+          </button>
           <a href="#install" data-open="install">Install</a>
           <a href="https://github.com/BieleckiLtd/energy-flow-card">GitHub</a>
         </nav>
@@ -47,8 +51,8 @@
       </div>
     <aside class="sidebar" aria-label="Lab controls">
       <details open>
-        <summary>Weather</summary>
-        <div class="group">
+        <summary>Weather<label class="switch" title="Weather on this device, as in the card's ⚙ menu"><input type="checkbox" role="switch" id="weather-on" aria-label="Show the weather"><span></span></label></summary>
+        <div class="group" id="weather-group">
           <div class="chips" id="weather" role="group" aria-label="Weather"></div>
           <div class="clock-row">
             <input id="temperature" type="range" min="-10" max="40" step="1" value="15" aria-label="Temperature">
@@ -114,7 +118,7 @@
           <ol class="steps">
             <li><b>With HACS</b>: HACS → ⋮ → <i>Custom repositories</i> → add
               <code>https://github.com/BieleckiLtd/energy-flow-card</code> as <i>Dashboard</i>, then download <i>Energy Flow Card</i>.</li>
-            <li><b>Or by hand</b>: <a href="energy-flow-card.js?v=6c023f0692" download>download energy-flow-card.js</a>, put it in
+            <li><b>Or by hand</b>: <a href="energy-flow-card.js?v=ae75b902cd" download>download energy-flow-card.js</a>, put it in
               <code>/config/www/</code> and add <code>/local/energy-flow-card.js</code> under
               Settings → Dashboards → ⋮ → Resources as a <i>JavaScript module</i>.</li>
             <li>Edit a dashboard → Add card → <i>Energy Flow Card</i>, or paste the YAML below into a Manual card.
@@ -137,8 +141,8 @@
     </div>
   </main>
 
-  <script src="energy-flow-card.js?v=6c023f0692"></script>
+  <script src="energy-flow-card.js?v=ae75b902cd"></script>
   <script src="demo-hass.js?v=e2ce60d8b0"></script>
-  <script src="lab.js?v=517b0f7f49"></script>
+  <script src="lab.js?v=cd4fa109c3"></script>
 </body>
 </html>

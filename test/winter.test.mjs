@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { cornerFrost, flakeAt, frostGrain, gust, snowDensity, snowflakes, SNOW_SPAN, SNOW_STRIDE } from "../src/winter.js";
+import { cornerFrost, flakeAt, frostGrain, gust, snowDensity, snowflakes, snowTiles, SNOW_SPAN, SNOW_STRIDE } from "../src/winter.js";
 import { windStorm } from "../src/gpu-layer.js";
 
 // one flake's attributes back out of the vertex array (the first of its four vertices): its first twelve numbers,
@@ -100,4 +100,15 @@ test("a wind shows more snow, a blizzard all of it, and only past about 45 km/h"
   const all = flakes(1), far = all.filter((f) => f[11] < .5);
   const share = (list, d) => list.filter((f) => f[15] < d).length / list.length;
   assert.ok(Math.abs(share(far, .5) - .5) < .02 && Math.abs(share(all, .5) - .5) < .02);
+});
+
+test("the flakes' span covers the picture once and a filled dashboard's frame without a gap", () => {
+  assert.deepEqual(snowTiles(0, 1170, 0), [0]);
+  assert.deepEqual(snowTiles(0, 1408, 1), [0]);
+  for (const [from, length, axis] of [[-58, 1955, 0], [-217, 1843, 1], [-30, 1228, 0], [-363, 2659, 1]]) {
+    const tiles = snowTiles(from, length, axis), span = SNOW_SPAN[axis], margin = (span - [1170, 1408][axis]) / 2;
+    assert.ok(tiles[0] - margin <= from, `${axis}: starts by ${from}`);
+    assert.ok(tiles.at(-1) + span - margin >= from + length, `${axis}: reaches ${from + length}`);
+    tiles.slice(1).forEach((tile, i) => assert.equal(tile - tiles[i], span));
+  }
 });

@@ -39,14 +39,14 @@
 
   const state = {
     place: "london", latitude: 51.5072, longitude: -0.1276, zone: "Europe/London",
-    date: today(), minute: 720, weather: "clear", temperature: 15, wind: 0, effects: "auto", theme: "auto", scene: "2d",
+    date: today(), minute: 720, weather: "clear", temperature: 15, wind: 0, effects: "auto", theme: "auto", scene: "2d", max: false,
     power: { solar: 2.2, b1: 0, b2: 0, grid: 0, home: 2.2, b1soc: 64, b2soc: 48, ev: 1.5, evsoc: 62 }, derive: "grid",
     config: clone(DEFAULT_CONFIG),
   };
   try {
     const saved = JSON.parse(localStorage.getItem(STORE) || "null");
     if (saved) {
-      for (const k of ["place", "latitude", "longitude", "zone", "weather", "temperature", "wind", "derive", "effects", "theme", "scene"]) if (k in saved) state[k] = saved[k];
+      for (const k of ["place", "latitude", "longitude", "zone", "weather", "temperature", "wind", "derive", "effects", "theme", "scene", "max"]) if (k in saved) state[k] = saved[k];
       if (state.derive !== "home") state.derive = "grid";
       Object.assign(state.power, saved.power || {});
       const fit = (k, lo, hi) => { state.power[k] = Math.min(hi, Math.max(lo, +state.power[k] || 0)); };
@@ -60,8 +60,8 @@
   } catch { /* a private window: start fresh */ }
   const save = () => {
     try {
-      const { place, latitude, longitude, zone, weather, temperature, wind, derive, power, config, effects, theme, scene } = state;
-      localStorage.setItem(STORE, JSON.stringify({ place, latitude, longitude, zone, weather, temperature, wind, derive, power, config, effects, theme, scene }));
+      const { place, latitude, longitude, zone, weather, temperature, wind, derive, power, config, effects, theme, scene, max } = state;
+      localStorage.setItem(STORE, JSON.stringify({ place, latitude, longitude, zone, weather, temperature, wind, derive, power, config, effects, theme, scene, max }));
     } catch { /* not kept, still works */ }
   };
 
@@ -117,7 +117,7 @@
   function cardConfig() {
     // the car is chosen with the EV: without it the garage holds the default saloon
     return withSensors({ preview: true, ...clone(state.config), car: state.config.ev.show ? state.config.car : "sedan",
-      effects: state.effects, theme: state.theme, scene: state.scene });
+      effects: state.effects, theme: state.theme, scene: state.scene, fill: !!state.max });
   }
   if (window.EnergyFlowDemoHass) {
     card.hass = window.EnergyFlowDemoHass.create({
@@ -180,11 +180,13 @@
     for (const b of $("effects").children) b.setAttribute("aria-pressed", b.dataset.key === state.effects);
     for (const b of $("theme").children) b.setAttribute("aria-pressed", b.dataset.key === state.theme);
     for (const b of $("scene").children) b.setAttribute("aria-pressed", b.dataset.key === state.scene);
+    syncMax();
     $("orbit").hidden = state.scene !== "3d";
     $("temperature").value = state.temperature;
     $("temperature-out").textContent = `${state.temperature} °C`;
     $("wind").value = state.wind || 0;
     $("wind-out").textContent = state.wind ? `${state.wind} km/h` : "Calm";
+    syncWeather();
     syncPower();
     $("yaml").textContent = yaml();
     if (!show.timer) save();
@@ -279,11 +281,11 @@
     b.onclick = () => {
       state.scene = key;
       try {
-        const prefs = JSON.parse(localStorage.getItem("energy-flow-card.prefs") || "{}");
+        const prefs = JSON.parse(localStorage.getItem(DEVICE_PREFS) || "{}");
         if ("scene" in prefs) {
           delete prefs.scene;
-          localStorage.setItem("energy-flow-card.prefs", JSON.stringify(prefs));
-          window.dispatchEvent(new Event("energy-flow-card.prefs"));
+          localStorage.setItem(DEVICE_PREFS, JSON.stringify(prefs));
+          window.dispatchEvent(new Event(DEVICE_PREFS));
         }
       } catch { /* nothing kept */ }
       card.setConfig(cardConfig());
@@ -300,6 +302,73 @@
   }
   for (const id of ["turn", "tilt"]) $(id).addEventListener("input", orbit);
   $("orbit-reset").addEventListener("click", () => { $("turn").value = $("tilt").value = 0; orbit(); });
+  // Fill the page, as Home does on a dashboard (lab.css): the card across the window behind the controls, its box at
+  // the left beside them and the 3D scene on all round (the card's own fill). Only with the 3D scene: the picture has
+  // nothing to fill with, so the button goes away while it shows, and the choice waits for the scene. Which one shows
+  // is the device's choice in the card's ⚙ menu if it made one, so the page follows that too.
+  function syncMax() {
+    const scene = (card.effectiveScene?.() ?? state.scene) === "3d", on = scene && !!state.max, button = $("maximise");
+    button.hidden = !scene;
+    document.body.classList.toggle("maximised", on);
+    button.setAttribute("aria-pressed", on);
+    button.title = on ? "Back to the card" : "Fill the page";
+    button.setAttribute("aria-label", button.title);
+    placePhone();
+  }
+  // On a phone the scene goes on under a bar of the title and the mode switch (the card keeps it: --efc-fill-top), its
+  // box across the screen just below; the controls start a little under the box's readings, the last row of which ends
+  // at .88 of its height (the picture's own layout), over the ground below.
+  const phone = matchMedia("(max-width: 860px)");
+  function placePhone() {
+    const body = document.body, on = body.classList.contains("maximised") && phone.matches;
+    const was = card.style.getPropertyValue("--efc-fill-top");
+    if (!on) {
+      card.style.removeProperty("--efc-fill-top");
+      for (const name of ["--lab-bar", "--lab-under"]) body.style.removeProperty(name);
+    } else {
+      const mode = document.querySelector(".mode").getBoundingClientRect().bottom + scrollY, bar = Math.round(mode + 10);
+      card.style.setProperty("--efc-fill-top", `${bar}px`);
+      body.style.setProperty("--lab-bar", `${bar}px`);
+      card.syncFill?.();
+      // the box as the card has laid it out (a little in from the left, so a little less tall than the screen is wide)
+      const box = parseFloat(card.style.getPropertyValue("--efc-box-h")) || card.clientWidth * 1408 / 1170;
+      const gap = parseFloat(getComputedStyle(document.querySelector(".lab")).rowGap) || 0;
+      body.style.setProperty("--lab-under", `${Math.max(0, Math.round(bar + box * .88 + 18 - mode - gap))}px`);
+    }
+    if (!on && was) card.syncFill?.();
+  }
+  phone.addEventListener("change", placePhone);
+  window.addEventListener("resize", placePhone);
+  function maximise(on) {
+    state.max = on;
+    syncMax();
+    card.setConfig(show.config ? withSensors({ preview: true, ...clone(show.config), fill: on }) : cardConfig());
+    render();
+  }
+  $("maximise").addEventListener("click", () => maximise(!state.max));
+  window.addEventListener("energy-flow-card.prefs", () => requestAnimationFrame(syncMax));
+  // Weather on or off: the device's own choice, the one the card's ⚙ menu makes with its Weather switch, so the switch
+  // on the Weather heading and that one stay the same. Off, the card shows a clear sky without temperature or wind, so
+  // the weather's controls rest.
+  const DEVICE_PREFS = "energy-flow-card.prefs";
+  function syncWeather() {
+    const on = card.effectiveWeatherEnabled?.() ?? true;
+    $("weather-on").checked = on;
+    $("weather-group").classList.toggle("off", !on);
+    for (const el of $("weather-group").querySelectorAll("button, input")) el.disabled = !on;
+  }
+  // a click on the switch is not one on its heading, which would open or close the panel
+  $("weather-on").addEventListener("click", (e) => e.stopPropagation());
+  $("weather-on").addEventListener("change", () => {
+    try {
+      const prefs = JSON.parse(localStorage.getItem(DEVICE_PREFS) || "{}");
+      prefs.weather = $("weather-on").checked;
+      localStorage.setItem(DEVICE_PREFS, JSON.stringify(prefs));
+    } catch { /* nothing kept */ }
+    window.dispatchEvent(new Event(DEVICE_PREFS));  // the card reads it again
+    syncWeather();
+  });
+  window.addEventListener(DEVICE_PREFS, () => requestAnimationFrame(syncWeather));
   $("temperature").addEventListener("input", () => { state.temperature = +$("temperature").value; render(); });
   $("wind").addEventListener("input", () => { state.wind = +$("wind").value; render(); });
 
@@ -362,7 +431,7 @@
     show.index = i % SHOWCASE.length;
     const scene = SHOWCASE[show.index];
     show.config = clone(scene.config);
-    card.setConfig(withSensors({ preview: true, ...clone(show.config) }));
+    card.setConfig(withSensors({ preview: true, ...clone(show.config), fill: !!state.max }));
     state.date = scene.date;
     $("date").value = state.date;
     state.weather = scene.weather;

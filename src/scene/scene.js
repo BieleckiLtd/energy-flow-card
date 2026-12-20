@@ -40,9 +40,9 @@ const looks = { // cloud cover, direct visibility, rain
 // octaves on Medium and Low. fps: while power flows or rain or snow falls, on a starry night, otherwise; orbit:
 // while the camera follows the pointer. ghosts: the lens ghosts under a clear Sun.
 export const DETAILS = {
-  high:   { level: 0, density: 1,  cap: 2.5,  pixels: 2.2e6, mirror: 1,  fps: [24,15,8], orbit: Infinity, ghosts: true },
-  medium: { level: 1, density: .8, cap: 2,    pixels: 1.3e6, mirror: .5, fps: [20,12,8], orbit: 30,       ghosts: true },
-  low:    { level: 2, density: .6, cap: 1.25, pixels: 5e5,   mirror: 0,  fps: [15,10,5], orbit: 20,       ghosts: false },
+  high:   { level: 0, density: 1,  cap: 2.5,  pixels: 2.2e6, mirror: 1,  fps: [60,15,8], orbit: Infinity, ghosts: true },
+  medium: { level: 1, density: .8, cap: 2,    pixels: 1.3e6, mirror: .5, fps: [30,12,8], orbit: 30,       ghosts: true },
+  low:    { level: 2, density: .6, cap: 1.25, pixels: 5e5,   mirror: 0,  fps: [20,10,5], orbit: 20,       ghosts: false },
 };
 const detailOf = state => DETAILS[state.detail] ?? DETAILS.high;
 
@@ -88,6 +88,11 @@ export function houseRuns({ solar, b1, b2, ev, grid } = {}) {
   return { houseY: heights, evRun: [ev ? (b2 ? 2 : 1) : 0, +(!!b1 || !!b2)] };
 }
 
+// How long the festive string's run takes from end to end (ms), switching on or off (shaders.js, strandLit).
+export const STRAND_RUN = 3500;
+// Whether any of the string is lit: [tail, head] of its run.
+const strung = ([tail, head]) => tail<head;
+
 // Animate the display, never the readings. Repeated meter samples with the
 // same direction don't restart a fade. A reversal passes through darkness.
 export function flowAnimator() {
@@ -111,6 +116,22 @@ export function flowAnimator() {
         : from+(goal-from)*smooth(0,1,t);
       return track.value;
     }
+    // The string lights as a run from its left end to the fir's foot, its head lighting each bulb in turn, and goes
+    // out the same way, its tail following. Switched back on while going out, the run turns back the way it came.
+    function strandRun(on) {
+      let run = tracks.get("strand");
+      if (!run || still) tracks.set("strand", run = { on, tail: on ? 0 : 1, head: 1, at: now });
+      if (run.on!==on) Object.assign(run, { on, at: now });
+      const step = Math.max(0,now-run.at)/STRAND_RUN;
+      run.at = now;
+      if (!on) run.tail = Math.min(run.head,run.tail+step);
+      else if (!strung([run.tail,run.head])) Object.assign(run, { tail: 0, head: Math.min(1,step) });
+      else if (run.tail>0) run.tail = Math.max(0,run.tail-step);
+      else run.head = Math.min(1,run.head+step);
+      if (on ? run.tail>0 || run.head<1 : strung([run.tail,run.head])) moving = true;
+      return [run.tail,run.head];
+    }
+    values.strandRun = strandRun(!!values.bulbs);
     const { power, storage, runs } = values;
     const direction = w => Math.abs(w)>=50 ? Math.sign(w) : 0;
     values.flow = [power[0], ...storage, power[2]].map((w,i) => ease("flow"+i,-direction(w)));
@@ -135,6 +156,14 @@ export function flowAnimator() {
   };
 }
 
+// Dawn and dusk in the sky: its colours all across (dusk) and the gold round the Sun (duskGlow). Under a sky the
+// clouds close over (cloudy, fog, snow, rain) there is no golden hour: the gold goes and only a dim warmth is left,
+// as the picture's sky does (view.js, --ef-twilight and --ef-dusk); rain dims it further.
+function twilight(altitude, cover, wet) {
+  const hour = smooth(-12,-3,altitude)*(1-smooth(-2,9,altitude))*(1-wet*.74), overcast = smooth(.6,1,cover);
+  return { dusk: hour*(1-.8*overcast), duskGlow: hour*(1-overcast) };
+}
+
 function uniforms(state) {
   const { weather, light, battery1, battery2, sky } = state;
   const [cover,visibility,wet] = looks[weather] ?? looks.cloudy;
@@ -148,7 +177,7 @@ function uniforms(state) {
     festive: +!!state.festive, bulbs: +!!state.bulbs,
     twinkle: 1-smooth(.05,.4,cover), snowfall: state.snowfall ?? 1,
     cover, wet, storm: +(weather==="storm"), fog: +(weather==="fog"), snow: +(weather==="snow"),
-    day: smooth(-12,12,sun.altitude), dusk: smooth(-12,-3,sun.altitude)*(1-smooth(-2,9,sun.altitude))*(1-wet*.74),
+    day: smooth(-12,12,sun.altitude), ...twilight(sun.altitude, cover, wet),
     source: solar.direction, east: solar.east, sun: visibility*smooth(-.27,5,sun.altitude),
     lunar: lunar.direction, moon: [0,0,moon.illuminated ?? 0,radians(moon.tilt ?? 0)],
     bodies: [solar,lunar],  // placed on the arc for each frame's shape (frameValues)
@@ -160,6 +189,7 @@ function uniforms(state) {
     ev: state.garage ? state.ev : 0,
     pack2: state.pack2===false ? 0 : 1,  // battery 2 on the wall, unless the card leaves it out
     evTint: state.ev == null || !state.evColor ? [.4,.98,.74] : state.evColor,
+    packPulse: [[.48,.915,.634],[.436,.675,1]].flatMap((tint,i) => state.packColours?.["pulse"+(i+1)] ?? tint),
   };
 }
 
@@ -287,14 +317,14 @@ export function wallboxSlide(values) {
 
 const WALLBOX_GLIDE = 900;  // ms
 
-// Filling a dashboard (state.fill): the card's own crop at full height, EXTEND metres in from the frame's left edge,
-// so the frame cuts through the house beside the garage; right of the card's box the scene goes on as empty sky and
-// ground, room for what the dashboard puts there. A frame taller than the card (a phone held upright) fills the same
+// Filling a dashboard (state.fill): the card's own crop at full height, EXTEND metres in from the frame's left edge
+// (only a little: the house framed at the left much as on the card, with room for the car's label at the box's left
+// edge); right of the card's box the scene goes on as empty sky and ground, room for what the dashboard puts there. A frame taller than the card (a phone held upright) fills the same
 // way upwards and downwards: the card's crop in the middle, more sky above and more ground below.
 // values.box: the card's box, [left, width, top, height] as shares of the frame.
 const CARD_ASPECT = 1170/1408, CARD_WIDTH = Math.max(10.05,CARD_ASPECT*11.83), CARD_TALL = CARD_WIDTH/CARD_ASPECT;
 const CARD_TARGET = [3.55,2.36,0];
-const EXTEND = 2.6, FILL_LEAD = EXTEND/CARD_TALL;  // metres; the same as a share of the frame's height
+const EXTEND = .5, FILL_LEAD = EXTEND/CARD_TALL;  // metres; the same as a share of the frame's height
 // The narrowest frame (width over height) that fills: the card's box and the strip left of it.
 const FILL_ASPECT = (CARD_WIDTH+EXTEND)/CARD_TALL;
 // The card lays its box out for fill by these (the scene's own names stay inside it in the build).
@@ -612,7 +642,7 @@ function renderer(gl, { lunar, stars }, routes) {
       gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.BLEND);
       drawHouse(house,values,-1,[0,end]);
-      if (values.bulbs) drawLights(values,rw);
+      if (strung(values.strandRun)) drawLights(values,rw);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolved);
       gl.blitFramebuffer(0,0,rw,rh,0,0,rw,rh,gl.COLOR_BUFFER_BIT,gl.NEAREST);
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);
@@ -648,7 +678,7 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.depthMask(true);
     gl.depthFunc(gl.LESS);
     gl.disable(gl.DEPTH_TEST);
-    if (values.bulbs) drawLights(values,w);
+    if (strung(values.strandRun)) drawLights(values,w);
     drawHouse(house,values,1,[from,to]);
     if (values.sun>.4 && values.flare>0) {
       if (!detail.ghosts) return;

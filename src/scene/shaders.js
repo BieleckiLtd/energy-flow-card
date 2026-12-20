@@ -1,4 +1,5 @@
 import { finishes, panelHeight, trackDepth, firBase } from "./model.js";
+import { FOOT_FADE } from "../gpu-layer.js";
 
 // The sky arc, shared by the Sun and Moon discs (scene.js) and the sky the glass reflects. Azimuth sweeps east to west
 // across the whole frame: a body rises at the left edge and sets at the right. Height eases with altitude, so even a
@@ -66,7 +67,7 @@ precision highp float;
 ${solarProjection}
 uniform vec2 size;
 uniform vec3 right, up, eye, target;
-uniform float width, light, day, dusk, sun, clock, wet, snow, fog;
+uniform float width, light, day, dusk, duskGlow, sun, clock, wet, snow, fog;
 uniform float flare; // how much of the Sun's disc shows past the buildings: its glare and lens flare go with it
 uniform float lineFade; // the power lines (and their painted shade) fade out as the camera turns far from rest
 uniform vec2 disc, skyShift;
@@ -158,7 +159,7 @@ vec3 sky(vec2 p, float aspect, bool camera) {
   horizon += light*mix(vec3(.195,.232,.289),vec3(.544,.542,.545),day);
   vec3 col = mix(zenith,horizon,smoothstep(0.,.63,p.y));
   float warmth = glow((p-disc)*vec2(2.2,3.4));
-  col += dusk*(vec3(.21,.087,.076)+vec3(.73,.318,.069)*warmth);
+  col += dusk*vec3(.21,.087,.076)+duskGlow*vec3(.73,.318,.069)*warmth;
   col *= 1.-.26*wet-.23*storm;
   col += .106*snow;
   float blur = 1.204/size.y;
@@ -256,10 +257,28 @@ void main() {
 // cable across both slopes and the eave, with a bulb in each shallow dip.
 const roofBulbs = 28*2+54, firBulbs = 82;
 export const cableVertices = 2*roofBulbs+1, bulbCount = roofBulbs+firBulbs;
+// The string switches on and off as a run along it (scene.js, flowAnimator): from its far end on the left, at the foot
+// of the garage's gable, over the gable and along the eave, then round the fir from its crown down to its foot.
+// strandRun: the run's tail and head (0 to 1 of the way). A bulb lights as the head passes it and goes out as the tail
+// does, each over STRAND_FADE bulbs' worth of the run; the warm light they throw on the walls and the fir goes with
+// them. along: a place in the run, in bulbs from its start.
+const STRAND_FADE = 6;
+export const strandLit = `
+uniform vec2 strandRun;
+float strandLit(float along) {
+  vec2 reach = strandRun*${bulbCount+STRAND_FADE}.-along;
+  return clamp(reach.y/${STRAND_FADE}.,0.,1.)*clamp(1.-reach.x/${STRAND_FADE}.,0.,1.);
+}
+// The place in the run of the fir's bulbs at a height above its foot (metres): the spiral below, crown first.
+float firAlong(float height) {
+  float t = clamp((height-.47)/2.36,0.,1.);
+  return ${bulbCount}.-${firBulbs}.*(1.-pow(1.-t,${(1/.62).toFixed(4)}));
+}`;
 export const strandVertex = `#version 300 es
 uniform vec3 right, up, eye, target;
 uniform vec2 size;
 uniform float width, pass, strandWidth, shimmer;
+${strandLit}
 out float intensity;
 void main() {
   const int wire = ${cableVertices};
@@ -283,7 +302,8 @@ void main() {
   gl_PointSize = max(5.,.17*strandWidth/width);
   float seed = fract(sin(s*19.17)*4732.);
   float wave = sin(shimmer*(1.7+seed*2.3)+s*7.3);
-  intensity = bulb ? 1.-.62*pow(max(0.,wave),4.) : -1.;
+  float along = gl_VertexID>=wire+${roofBulbs} ? ${2*roofBulbs+firBulbs}.-s : s;  // the fir's crown first
+  intensity = bulb ? strandLit(along)*(1.-.62*pow(max(0.,wave),4.)) : -1.;
 }`;
 export const strandFragment = `#version 300 es
 precision highp float;
@@ -355,5 +375,8 @@ void main() {
   p.x -= wind.x*p.y;
   float a = snow>.5 ? layer(p,1.36,24.)+.55*layer(p,1.16,38.) :
     layer(p,32.,15.)+.59*layer(p,38.,24.);
+  // fading out towards the frame's foot, so it does not stop short there (as the card's own snow and drops on the
+  // glass do: gpu-layer.js, FOOT_FADE)
+  a *= 1.-smoothstep(${(1-FOOT_FADE).toFixed(3)},1.,film.y*size.x/size.y);
   pixel = vec4(.86,.915,1.,a*(snow>.5?.91*snowfall:.21+.21*wet));
 }`;
