@@ -184,9 +184,11 @@ vec3 sky(vec2 p, float aspect, bool camera) {
     if (camera) col = mix(col,moonDisc(col,q,blur/.028*.72),moonlight);
     else col += vec3(.16,.18,.21)*glow(q*.4)*moonlight*moon.z;
   }
-  if (cover > 0.) {
+  // (Worked out only where they show: they are gone from .525 down, the band above the haze.)
+  if (camera) p -= skyShift*.52;
+  float aloft = cover > 0. ? 1.-smoothstep(.23,.525,p.y) : 0.;
+  if (aloft > 0.) {
     // Two wind-sheared strata flatten as they recede toward the horizon.
-    if (camera) p -= skyShift*.52;
     float depth = .68/max(.68-p.y,.126);
     vec2 q = vec2((p.x-.5)*depth,depth);
     vec2 far = q*6.2 + vec2(17.-clock*.022,4.);
@@ -199,7 +201,7 @@ vec3 sky(vec2 p, float aspect, bool camera) {
     vec3 grey = mix(vec3(.114,.138,.194),vec3(.425,.454,.524),day) + light*(.17+.2*day);
     vec3 lit = grey*(.54+edge*.89-.39*wet-.24*storm) + dusk*vec3(.36,.18,.084);
     lit += (sun+.58*day*cover)*glow(d*vec2(5.,9.))*vec3(.38,.328,.26)+snow*.13;
-    col = mix(col,lit,(.09*haze+amount*.46)*(.69+.31*cover)*(1.-smoothstep(.23,.525,p.y)));
+    col = mix(col,lit,(.09*haze+amount*.46)*(.69+.31*cover)*aloft);
   }
   return nightLight(mix(col,vec3(.46,.49,.56)+light*.31,fog*.61));
 }

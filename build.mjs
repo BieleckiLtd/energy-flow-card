@@ -27,10 +27,25 @@ const compactSvg = svg.replace(/<use class="ef-pulse ef-p(\d+)" href="[^"]+"\/>/
 // The 3D scene (beta) in a closure of its own, so its shaders and helpers keep their short names apart from the
 // card's. The Moon's picture and the star catalogue go in as base64.
 const sceneAsset = (file) => JSON.stringify(readFileSync(`src/scene/${file}`).toString("base64"));
+const sceneCode = ["model.js", "shaders.js", "surfaces.js", "stars.js", "scene.js"].map((file) => src(`scene/${file}`)).join("\n");
+// The scene draws in a worker of its own where the browser can (scene.js, sceneWorker), so nothing else on the page
+// holds up its frames. The worker's script is the scene's code again, with what it takes from the rest of the card
+// written in (the wind's push and strength and its ease, the rain's lean, the snow's carry, the pulses' speed, the
+// packs' colours), and the worker's side started; without its whole-line comments or indents.
+const gpu = await import("./src/gpu-layer.js"), skies = await import("./src/skies.js");
+const winter = await import("./src/winter.js"), pulses = await import("./src/pulse-painter.js");
+const shared = { WIND_EASE: gpu.WIND_EASE, FOOT_FADE: gpu.FOOT_FADE, RAIN_WIND: skies.RAIN_WIND, SNOW_CARRY: winter.SNOW_CARRY,
+  BLIZZARD_CARRY: winter.BLIZZARD_CARRY, BLIZZARD_FALL: winter.BLIZZARD_FALL, PULSE_SPEED: pulses.PULSE_SPEED };
+if (Object.values(shared).some((v) => typeof v !== "number")) throw new Error("The scene's worker is missing a constant");
+const sceneWorker = ['"use strict";',
+  `const ${Object.entries(shared).map(([name, value]) => `${name} = ${JSON.stringify(value)}`).join(", ")};`,
+  String(gpu.windPush), String(gpu.windStorm), src("pack-colours.js"), sceneCode, "sceneWorker(self);",
+].join("\n").replace(/^[ \t]*\/\/.*\n/gm, "").replace(/^[ \t]+/gm, "");
 const scene = `const createEnergyScene = (() => {
 const SCENE_LUNAR = ${sceneAsset("lroc.webp")};
 const SCENE_STARS = ${sceneAsset("bright-stars.bin")};
-${["model.js", "shaders.js", "surfaces.js", "stars.js", "scene.js"].map((file) => src(`scene/${file}`)).join("\n")}
+const SCENE_WORKER = ${JSON.stringify(sceneWorker)};
+${sceneCode}
 return createEnergyScene;
 })();`;
 
