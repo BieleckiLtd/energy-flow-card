@@ -161,6 +161,7 @@ input[type=date] { width: auto; }
   body.maximised energy-flow-card { --efc-fill-room: 440px; }
   body.maximised .side { grid-column: 2; position: relative; z-index: 1; margin: -8px; padding: 8px; border-radius: 16px;
     background: rgb(15 16 18 / .55); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  body.maximised.showcase .side { align-self: start; }  /* the demo has no controls: just the title and the mode */
 }
 
 /* Phones and narrow windows: one column, the page scrolls; the picture comes right after the title. */

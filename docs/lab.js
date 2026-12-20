@@ -37,9 +37,11 @@
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const today = () => new Date().toISOString().slice(0, 10);
 
+  // A first visit opens on the 3D scene filling the page (the picture where the browser has no WebGL 2); a visitor's
+  // own choices are kept from then on.
   const state = {
     place: "london", latitude: 51.5072, longitude: -0.1276, zone: "Europe/London",
-    date: today(), minute: 720, weather: "clear", temperature: 15, wind: 0, effects: "auto", theme: "auto", scene: "2d", max: false,
+    date: today(), minute: 720, weather: "clear", temperature: 15, wind: 0, effects: "auto", theme: "auto", scene: "3d", max: true,
     power: { solar: 2.2, b1: 0, b2: 0, grid: 0, home: 2.2, b1soc: 64, b2soc: 48, ev: 1.5, evsoc: 62 }, derive: "grid",
     config: clone(DEFAULT_CONFIG),
   };
@@ -431,7 +433,7 @@
     show.index = i % SHOWCASE.length;
     const scene = SHOWCASE[show.index];
     show.config = clone(scene.config);
-    card.setConfig(withSensors({ preview: true, ...clone(show.config), fill: !!state.max }));
+    card.setConfig(withSensors({ preview: true, ...clone(show.config), scene: state.scene, fill: !!state.max }));
     state.date = scene.date;
     $("date").value = state.date;
     state.weather = scene.weather;
