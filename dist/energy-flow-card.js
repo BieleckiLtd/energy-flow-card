@@ -7504,8 +7504,12 @@ class EnergyFlowView {
         const channels = rgb(pack[key]);
         if (channels) this.packColours[key+n] = channels.map(c => c/255);
       }
-      const pulse = packPulse(pack) || rgb(themed(cfg, `battery${n}`, "color"));
+      const own = packPulse(pack), pulse = own || rgb(themed(cfg, `battery${n}`, "color"));
       if (pulse) this.packColours[`pulse${n}`] = pulse.map(c => c/255);
+      // The charge bar on the pack's side lights in the pulses' colour once the owner chose one (a coloured finish,
+      // or a colour of their own); left as it is, it keeps the scene's own LED.
+      const chosen = own || String(pack.color ?? "").toLowerCase() !== DEFAULTS[`battery${n}`].color;
+      if (pulse && chosen) this.packColours[`led${n}`] = this.packColours[`pulse${n}`];
       // The light theme sets these directly on the gradient, below the SVG root.
       const body = this.part(`ef-b${n}-body`);
       const c = validColor(pack.body) ? pack.body : "";
