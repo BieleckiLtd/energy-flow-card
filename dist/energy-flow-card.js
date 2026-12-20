@@ -2957,6 +2957,9 @@ const finishes = {
   grid:     [0x48484c, 0x808493],
   pack1:    [0x48484c, 0x808493],
   pack2:    [0x48484c, 0x808493],
+  // The cross over the grid's cut pipe while off grid (gridCut), red as the picture's for a grid outage. A power line's
+  // finish in that it fades with the lines and casts no shadow, but it carries no pulse.
+  mark:     [0xff453a, 0xff3b30],
 };
 
 const X = [1, 0, 0], Y = [0, 1, 0], Z = [0, 0, 1], axes = [X, Y, Z];
@@ -2979,6 +2982,9 @@ const packLineY = 1.414, lineGap = .15;
 const GLOW_STRIDE = 17, GLOW_REACH = .07;
 // The meter box, centred on the power lines: halfway between the battery lines, as between the house's outer lanes.
 const meterBox = { x: 3.08, y: packLineY-lineGap/2, halfWidth: .162, halfHeight: .329 };
+// Off grid, the grid's pipe is cut where it runs on the ground, a red cross lying over the cut (houseMesh): the cut's
+// middle (z) and half its length (m).
+const gridCut = { z: 1.7, half: .2 };
 
 // In the gap past the window, inside the card's crop even when the phone tilts.
 const firBase = [8.33,0,.73];
@@ -3377,6 +3383,18 @@ function houseMesh(routes = {}) {
     bend.push(point(.2-.167*Math.sin(a),.227-.167*Math.cos(a)));
   }
   line("grid", [...bend,point(.033,5.18)],.129,1.02-(my-halfHeight));
+  // Off grid only (surfaces.js, offgrid): the cut's two ends capped (V 2), and the cross in the cut at the pipe's height,
+  // its arms square across each other and half across the pipe, as the picture's. The second arm a hair higher, over
+  // the first.
+  const capsFrom = vertices.length;
+  const cap = z => [[mx+.0645,.063,z],[mx-.0645,.063,z],[mx-.0645,.003,z],[mx+.0645,.003,z]];
+  face("grid",cap(gridCut.z-gridCut.half),Z,0);
+  face("grid",cap(gridCut.z+gridCut.half),mul(Z,-1),0);
+  for (let i=capsFrom+7; i<vertices.length; i+=9) vertices[i] = 2;
+  [[1,1],[1,-1]].forEach(([x,z],i) => {
+    const arm = unit([x,0,z]);
+    box("mark",[mx,.04+.003*i,gridCut.z],[.6,.04,.07],.016,[arm,Y,cross(arm,Y)]);
+  });
   box("metal",[mx,my,.055],[2*halfWidth,2*halfHeight,.11],.009);
   // Low domed push button, lit by the same environment as the fuse box.
   const tip = vertex(point(my-.19,.137),Z,"nickel",0,0);
@@ -3765,6 +3783,7 @@ uniform vec3 right, up, eye, target;
 uniform float width, light, day, dusk, duskGlow, sun, clock, wet, snow, fog;
 uniform float flare; // how much of the Sun's disc shows past the buildings: its glare and lens flare go with it
 uniform float lineFade; // the power lines (and their painted shade) fade out as the camera turns far from rest
+uniform float offgrid; // 1 off grid: the grid's pipe is cut on the ground, a red cross over the cut (model.js, gridCut)
 uniform vec2 disc, skyShift;
 uniform sampler2D noiseMap;
 uniform highp sampler2DShadow shadowMap;
@@ -3907,12 +3926,93 @@ in vec2 film;
 uniform sampler2D mirror;
 uniform float festive;
 
+// How far a point on the ground is from the buildings' walls, in metres.
+float wallDistance(vec2 p) {
+  return min(length(max(abs(p-vec2(3.61,-3.02))-vec2(3.61,3.02),0.)),
+             length(max(abs(p-vec2(3.95,-7.68))-vec2(3.61,3.02),0.)));
+}
+float hash(vec2 p) {
+  vec3 q = fract(p.xyx*.1031);
+  q += dot(q,q.yzx+33.33);
+  return fract((q.x+q.y)*q.z);
+}
+vec2 groundStep; // how far the ground point moves from one pixel to the next (main), for the glints' size
+// Filling the page (state.fill), the lying snow fades out over the frame's foot, as the falling snow does
+// (gpu-layer.js, FOOT_FADE): 1 where it is gone (main).
+uniform float filled;
+float foot;
+
+// The lying snow's surface, in metres above the ground: barely there, low swells and a fine grain (not on Low); a
+// soft bank along the drip line a little out from the walls, the snow thin right under the eaves; and round the fir's
+// foot a shallow well under its branches with a low bank just outside them.
+float drifted(vec2 p) {
+  float h = .1*noiseAt(p*.37+vec2(5.3,1.7))+.025*noiseAt(p*1.2+vec2(9.2,3.4));
+#if DETAIL < 2
+  h += .003*noiseAt(p*7.3+vec2(1.,6.));
+#endif
+  float wall = wallDistance(p);
+  h += .05*exp(-sq((wall-.52)*3.1))-.03*exp(-wall*6.);
+  if (festive>.5) {
+    float r = length(p-vec2(${firBase[0]},${firBase[2]}));
+    h += .04*exp(-sq((r-1.)*2.4))-.05*glow(vec2(r*1.4));
+  }
+  return h;
+}
+
+// Snow lying on the ground (while it snows), over the bare ground's colour. Shaded as the house is, by the sky's fill
+// (brightest from up and to the left, surfaces.js) and the Sun where it reaches, so its low swells and banks just
+// read; the hollows go a little cooler. Close in under the eaves and under the fir it lies thin, the ground showing in
+// patches. Through the window the room's lamp throws a warm pool on it after dark, the glazing bars' shadows in it.
+// Here and there a crystal's face catches the light: a speck that flashes and fades as the eye moves and with time.
+vec3 snowCover(vec3 p, vec3 bare, float nearWall, float occlusion) {
+  const float e = .035;
+  float h = drifted(p.xz);
+  vec2 slope = vec2(drifted(p.xz+vec2(e,0.))-h,drifted(p.xz+vec2(0.,e))-h)/e;
+  vec3 n = normalize(vec3(-slope.x,1.,-slope.y));
+  float fill = (.83+.246*n.y-.409*n.x-.179*n.z)/1.076;
+  float beam = daylightAt(p);
+  float key = beam*(max(0.,dot(n,source))-max(0.,source.y));
+  vec3 skyTint = nightLight(mix(vec3(.66,.737,.916),vec3(1.),day));
+  vec3 col = vec3(.81,.857,.93)*skyTint*mix(.47,.97,light);
+  col *= fill+1.4*key;
+  col *= mix(vec3(.9,.94,1.),vec3(1.),smoothstep(.9,1.04,fill));
+  col *= 1.-(.3-.12*light)*occlusion-.14*exp(-nearWall*7.);
+  col *= 1.-.22*(sun-beam);
+  float cover = smoothstep(.02,.42,nearWall+.26*(noiseAt(p.xz*5.3)-.5));
+  if (festive>.5) {
+    vec2 d = p.xz-vec2(${firBase[0]},${firBase[2]});
+    col *= 1.-.34*glow(d*1.65)-.3*glow(d*10.);
+    cover *= 1.-.55*glow(d*2.1);
+  }
+  // The lamp stands back in the room behind the window (facade, surfaces.js): a ray from it to here crosses the
+  // window's plane where it says whether the glass, a bar or the wall is in the way.
+  vec3 lamp = vec3(6.02,2.45,-1.6), ray = p-lamp;
+  if (p.z>0.) {
+    vec2 pane = lamp.xy+ray.xy*(-lamp.z/ray.z)-vec2(6.02,1.375);
+    vec2 inside = smoothstep(vec2(.03),vec2(.12),vec2(.9,.69)-abs(pane));
+    vec2 bars = smoothstep(.012,.05,abs(pane));
+    float pool = inside.x*inside.y*bars.x*bars.y*ray.y*ray.y/pow(dot(ray,ray),1.5);
+    col += vec3(1.,.66,.36)*pool*(1.-day)*mix(1.5,.5,light);
+  }
+  float lying = mix(.42,1.,cover);
+#if DETAIL < 2
+  vec2 cells = p.xz*34., cell = floor(cells);
+  vec2 at = .2+.6*vec2(hash(cell+17.3),hash(cell+31.7));
+  float phase = hash(cell+5.1)*6.2832;
+  vec2 offset = (fract(cells)-at)/max(groundStep*34.,vec2(1e-4));
+  float flash = pow(max(0.,sin(phase+dot(eye,vec3(41.,23.,37.))+clock*(.35+.5*hash(cell+9.4)))),10.);
+  float size = clamp(.5/max(groundStep.x,groundStep.y)/34.,0.,1.);
+  float glint = step(.92,hash(cell))*flash*glow(offset*1.1)*size*cover;
+  col += mix(vec3(1.,.95,.86),vec3(.82,.92,1.),at.x)*glint*(.26+.22*day+.14*light);
+#endif
+  return mix(bare,col,lying);
+}
+
 // The mirror is rendered from below the floor. The cone of reflected light
 // widens away from the wall. Rain reduces the roughness and disturbs the normal.
 vec3 floorColour(vec3 p) {
   vec3 base = mix(vec3(.092,.094,.103),vec3(.84,.852,.872),light);
-  float nearWall = min(length(max(abs(p.xz-vec2(3.61,-3.02))-vec2(3.61,3.02),0.)),
-                       length(max(abs(p.xz-vec2(3.95,-7.68))-vec2(3.61,3.02),0.)));
+  float nearWall = wallDistance(p.xz);
   float occlusion = exp(-nearWall*1.15);
   vec3 col = base*(1.-(.46-.18*light)*occlusion-.24*exp(-nearWall*7.));
   if (festive>.5) {
@@ -3920,7 +4020,7 @@ vec3 floorColour(vec3 p) {
     col *= 1.-.56*glow(d*1.65)-.39*glow(d*10.);
   }
   col *= 1.-.28*(sun-daylightAt(p));
-  col += snow*vec3(.24,.266,.3)*exp(-nearWall*.56);
+  if (snow*(1.-foot)>0.) col = mix(col,snowCover(p,col,nearWall,occlusion),snow*(1.-foot));
 #if DETAIL < 2  // Low has no mirror
   vec2 uv = gl_FragCoord.xy/size;
   uv.x += wet*.009*(noiseAt(p.xz*vec2(4.,57.))-.5);
@@ -3932,7 +4032,8 @@ vec3 floorColour(vec3 p) {
   col += (reflected.rgb-base*reflected.a)*amount;
 #endif
   if (p.z>.17 && p.x>2.7 && p.x<3.5)
-    col *= 1.-.47*lineFade*exp(-sq((p.x-3.09)*11.))*(1.-smoothstep(3.,5.1,p.z));
+    col *= 1.-.47*lineFade*exp(-sq((p.x-3.09)*11.))*(1.-smoothstep(3.,5.1,p.z))
+      *(1.-offgrid*(1.-smoothstep(${(gridCut.half-.03).toFixed(3)},${(gridCut.half+.01).toFixed(3)},abs(p.z-${gridCut.z.toFixed(3)}))));
   return col;
 }
 
@@ -3940,6 +4041,8 @@ void main() {
   vec2 uv = vec2(film.x-.5,.5*size.y/size.x-film.y);
   vec3 pos = target+width*(uv.x*right+uv.y*up);
   vec3 ground = pos-eye*(pos.y/eye.y);
+  groundStep = fwidth(ground.xz);
+  foot = filled*smoothstep(${(1-FOOT_FADE).toFixed(3)},1.,film.y*size.x/size.y);
   vec2 p = vec2(film.x,film.y*size.x/size.y*1.204);
   float mist = smoothstep(.31,.724,p.y);
   vec3 col = p.y<.724 ? sky(p,1.204*size.x/size.y,true) : vec3(0.);
@@ -4202,6 +4305,7 @@ uniform vec2 size;
 uniform float width, pass;
 uniform vec4 houseY;
 uniform float pack2; // 0 when battery 2 is not there: its pack, glass, light and power line leave the wall
+uniform float offgrid; // 1 off grid: the cross over the grid's cut pipe and the cut's caps are drawn (model.js)
 uniform vec3 colours[${names.length}];
 uniform vec2 wallbox; // how far the wallbox moves on the bay wall to stay in view (scene.js): along, up
 uniform vec3 lift; // how far the solar line's elbow moves from where it is laid, to face the camera as it turns
@@ -4236,6 +4340,10 @@ void main() {
   vec3 p = world*vec3(1.,pass,1.)-target;
   if (pack2<.5 && (${["body2","face2","led2","pack2"].map(n => `mat==${names.indexOf(n)}`).join(" || ")})) {
     gl_Position = vec4(0.,0.,2.,1.);  // beyond the far plane: not drawn
+    return;
+  }
+  if (offgrid<.5 && (mat==${names.indexOf("mark")} || mat==${names.indexOf("grid")} && tex.y>1.5)) {
+    gl_Position = vec4(0.,0.,2.,1.);
     return;
   }
   gl_Position = vec4(dot(p,right)*2./width, dot(p,up)*2./width*size.x/size.y,
@@ -4456,6 +4564,9 @@ vec3 fastback(vec3 n, vec3 view) {
 }
 
 void main() {
+  // Off grid, the grid's pipe stops either side of the cut (model.js, gridCut), at its caps.
+  if (mat==M_grid && offgrid>.5 && uv.y<1.5 && abs(world.z-${gridCut.z.toFixed(3)})<${(gridCut.half-.001).toFixed(3)} && world.y<.1)
+    discard;
   vec3 n = normalize(N);
   vec3 view = eye*vec3(1.,pass,1.);
   float beam = daylightAt(world+.012*n);
@@ -4567,6 +4678,10 @@ void main() {
     vec3 ray = reflect(-view,n);
     vec3 env = mix(vec3(.094),environmentAt(ray),smoothstep(-.55,.33,ray.y));
     col = mix(col,env,mat==M_nickel?.49:.14)+beam*specular(n,view,source,.32);
+  } else if (mat==M_mark) {
+    // A signal red that keeps to it by night: its top lit most, its sides a deeper red, as the picture's two-tone
+    // stroke, and a gloss in the sun.
+    col = base*(.46+.44*max(n.y,0.)+.22*key)+.18*beam*specular(n,view,source,.3);
   } else if (mat>=M_solar) {
     vec4 line = conduit(base*fill*skyTint,fill,n,view);
     col = line.rgb;
@@ -4844,6 +4959,7 @@ function uniforms(state) {
     runs: houseRuns(state.fed),
     ...(sky?.horizon && starView(sky)),
     festive: +!!state.festive, bulbs: +!!state.bulbs,
+    offgrid: +!!state.offgrid,  // the grid's pipe cut, a red cross over the cut (model.js, gridCut)
     twinkle: 1-smooth(.05,.4,cover), snowfall: state.snowfall ?? 1,
     cover, wet, storm: +(weather==="storm"), fog: +(weather==="fog"), snow: +(weather==="snow"),
     day: smooth(-12,12,sun.altitude), ...twilight(sun.altitude, cover, wet),
@@ -4896,8 +5012,9 @@ function project(point, { right, up, target, width, size: [w,h] }) {
 
 // Where the card's leader lines meet the model (metres, see model.js), by label: each at the middle of its part, as
 // it looks from the camera at rest. Solar meets the middle of the front array; home the top rail of the window into
-// the home, at its middle; each battery the middle of its pack's foot; the grid a little below its pipe on the
-// ground, so its leader stops short of the pipe's glowing line instead of crossing it; EV the top of the garage opening.
+// the home, at its middle; the grid a little below its pipe on the ground, so its leader stops short of the pipe's
+// glowing line instead of crossing it; each battery below the middle of its pack's foot (glass edge at y .012), its
+// leader stopping as far short of the pack as the grid's does of its pipe; EV the top of the garage opening.
 // "Slid": where a label that slides aside (see the svg: solar's with no car, the grid's with no battery 1) meets
 // the same part.
 // The two buildings as solids for the Sun's glare: the corners of each one's walls and roof (overhangs and all, see
@@ -5029,7 +5146,7 @@ const ELBOW_LIFT = .321;
 const ANCHORS = {
   solar: [3.61,3.413,-1.347], solarSlid: [2.966,3.305,-1.165],
   home: [6.02,2.1,-.05],
-  battery1: [.84,.022,packFront], battery2: [2,.022,packFront],
+  battery1: [.84,-.114,packFront], battery2: [2,-.114,packFront],
   // the pipe (y .033, about .065 thick) runs along z: straight below it on screen is straight down in y
   grid: [3.08,-.15,4.236], gridSlid: [3.08,-.15,2.596],
   ev: [0,2.252,-3.02],
@@ -5579,6 +5696,7 @@ function createEnergyScene(canvas, options={}) {
     values.flare = values.sun>0 ? sunShows(values) : 0;
     values.wallbox = box.at;
     values.lineFade = lineFade();
+    values.filled = state.fill ? 1 : 0;  // the lying snow fades out towards the frame's foot (shaders.js)
   }
   // The wallbox's place on the bay wall (wallboxSlide): looked for again only once the camera has settled, then
   // glided to over WALLBOX_GLIDE ms from wherever it is; the first place is taken at once.
@@ -8318,7 +8436,7 @@ class EnergyFlowView {
       beatStart: this.beatStart, cycleDistance: this.cycleDistance,
       garage: open, ev: carIn === false && missing(state.evSoc) ? null : ev,
       evColor: rgb(toEv?.color ?? color.ev)?.map(c => c/255),
-      weather, sky: state.sky || undefined, solar, grid,
+      weather, sky: state.sky || undefined, solar, grid, offgrid,
       fed, home: count ? (missing(home) ? FLOW_MIN : home) : 0,
       battery1: { soc: b1.soc ?? 0, power: b1w }, battery2: { soc: b2.soc ?? 0, power: b2w }, wind: state.wind || null,
     });

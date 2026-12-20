@@ -41,6 +41,9 @@ export const finishes = {
   grid:     [0x48484c, 0x808493],
   pack1:    [0x48484c, 0x808493],
   pack2:    [0x48484c, 0x808493],
+  // The cross over the grid's cut pipe while off grid (gridCut), red as the picture's for a grid outage. A power line's
+  // finish in that it fades with the lines and casts no shadow, but it carries no pulse.
+  mark:     [0xff453a, 0xff3b30],
 };
 
 const X = [1, 0, 0], Y = [0, 1, 0], Z = [0, 0, 1], axes = [X, Y, Z];
@@ -63,6 +66,9 @@ export const packLineY = 1.414, lineGap = .15;
 export const GLOW_STRIDE = 17, GLOW_REACH = .07;
 // The meter box, centred on the power lines: halfway between the battery lines, as between the house's outer lanes.
 export const meterBox = { x: 3.08, y: packLineY-lineGap/2, halfWidth: .162, halfHeight: .329 };
+// Off grid, the grid's pipe is cut where it runs on the ground, a red cross lying over the cut (houseMesh): the cut's
+// middle (z) and half its length (m).
+export const gridCut = { z: 1.7, half: .2 };
 
 // In the gap past the window, inside the card's crop even when the phone tilts.
 export const firBase = [8.33,0,.73];
@@ -461,6 +467,18 @@ export function houseMesh(routes = {}) {
     bend.push(point(.2-.167*Math.sin(a),.227-.167*Math.cos(a)));
   }
   line("grid", [...bend,point(.033,5.18)],.129,1.02-(my-halfHeight));
+  // Off grid only (surfaces.js, offgrid): the cut's two ends capped (V 2), and the cross in the cut at the pipe's height,
+  // its arms square across each other and half across the pipe, as the picture's. The second arm a hair higher, over
+  // the first.
+  const capsFrom = vertices.length;
+  const cap = z => [[mx+.0645,.063,z],[mx-.0645,.063,z],[mx-.0645,.003,z],[mx+.0645,.003,z]];
+  face("grid",cap(gridCut.z-gridCut.half),Z,0);
+  face("grid",cap(gridCut.z+gridCut.half),mul(Z,-1),0);
+  for (let i=capsFrom+7; i<vertices.length; i+=9) vertices[i] = 2;
+  [[1,1],[1,-1]].forEach(([x,z],i) => {
+    const arm = unit([x,0,z]);
+    box("mark",[mx,.04+.003*i,gridCut.z],[.6,.04,.07],.016,[arm,Y,cross(arm,Y)]);
+  });
   box("metal",[mx,my,.055],[2*halfWidth,2*halfHeight,.11],.009);
   // Low domed push button, lit by the same environment as the fuse box.
   const tip = vertex(point(my-.19,.137),Z,"nickel",0,0);

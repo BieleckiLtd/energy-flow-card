@@ -175,6 +175,7 @@ function uniforms(state) {
     runs: houseRuns(state.fed),
     ...(sky?.horizon && starView(sky)),
     festive: +!!state.festive, bulbs: +!!state.bulbs,
+    offgrid: +!!state.offgrid,  // the grid's pipe cut, a red cross over the cut (model.js, gridCut)
     twinkle: 1-smooth(.05,.4,cover), snowfall: state.snowfall ?? 1,
     cover, wet, storm: +(weather==="storm"), fog: +(weather==="fog"), snow: +(weather==="snow"),
     day: smooth(-12,12,sun.altitude), ...twilight(sun.altitude, cover, wet),
@@ -227,8 +228,9 @@ export function project(point, { right, up, target, width, size: [w,h] }) {
 
 // Where the card's leader lines meet the model (metres, see model.js), by label: each at the middle of its part, as
 // it looks from the camera at rest. Solar meets the middle of the front array; home the top rail of the window into
-// the home, at its middle; each battery the middle of its pack's foot; the grid a little below its pipe on the
-// ground, so its leader stops short of the pipe's glowing line instead of crossing it; EV the top of the garage opening.
+// the home, at its middle; the grid a little below its pipe on the ground, so its leader stops short of the pipe's
+// glowing line instead of crossing it; each battery below the middle of its pack's foot (glass edge at y .012), its
+// leader stopping as far short of the pack as the grid's does of its pipe; EV the top of the garage opening.
 // "Slid": where a label that slides aside (see the svg: solar's with no car, the grid's with no battery 1) meets
 // the same part.
 // The two buildings as solids for the Sun's glare: the corners of each one's walls and roof (overhangs and all, see
@@ -360,7 +362,7 @@ const ELBOW_LIFT = .321;
 export const ANCHORS = {
   solar: [3.61,3.413,-1.347], solarSlid: [2.966,3.305,-1.165],
   home: [6.02,2.1,-.05],
-  battery1: [.84,.022,packFront], battery2: [2,.022,packFront],
+  battery1: [.84,-.114,packFront], battery2: [2,-.114,packFront],
   // the pipe (y .033, about .065 thick) runs along z: straight below it on screen is straight down in y
   grid: [3.08,-.15,4.236], gridSlid: [3.08,-.15,2.596],
   ev: [0,2.252,-3.02],
@@ -910,6 +912,7 @@ export function createEnergyScene(canvas, options={}) {
     values.flare = values.sun>0 ? sunShows(values) : 0;
     values.wallbox = box.at;
     values.lineFade = lineFade();
+    values.filled = state.fill ? 1 : 0;  // the lying snow fades out towards the frame's foot (shaders.js)
   }
   // The wallbox's place on the bay wall (wallboxSlide): looked for again only once the camera has settled, then
   // glided to over WALLBOX_GLIDE ms from wherever it is; the first place is taken at once.

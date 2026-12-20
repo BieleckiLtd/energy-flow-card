@@ -1,4 +1,4 @@
-import { finishes, trackDepth, bayWallZ, chargerX, chargerY, carZ, rearAxle, frontAxle, wheelRadius, archRadius, GLOW_REACH, meterBox } from "./model.js";
+import { finishes, trackDepth, bayWallZ, chargerX, chargerY, carZ, rearAxle, frontAxle, wheelRadius, archRadius, GLOW_REACH, meterBox, gridCut } from "./model.js";
 import { common, atmosphere, moveShutter, strandLit } from "./shaders.js";
 
 export const names = Object.keys(finishes);
@@ -126,6 +126,7 @@ uniform vec2 size;
 uniform float width, pass;
 uniform vec4 houseY;
 uniform float pack2; // 0 when battery 2 is not there: its pack, glass, light and power line leave the wall
+uniform float offgrid; // 1 off grid: the cross over the grid's cut pipe and the cut's caps are drawn (model.js)
 uniform vec3 colours[${names.length}];
 uniform vec2 wallbox; // how far the wallbox moves on the bay wall to stay in view (scene.js): along, up
 uniform vec3 lift; // how far the solar line's elbow moves from where it is laid, to face the camera as it turns
@@ -160,6 +161,10 @@ void main() {
   vec3 p = world*vec3(1.,pass,1.)-target;
   if (pack2<.5 && (${["body2","face2","led2","pack2"].map(n => `mat==${names.indexOf(n)}`).join(" || ")})) {
     gl_Position = vec4(0.,0.,2.,1.);  // beyond the far plane: not drawn
+    return;
+  }
+  if (offgrid<.5 && (mat==${names.indexOf("mark")} || mat==${names.indexOf("grid")} && tex.y>1.5)) {
+    gl_Position = vec4(0.,0.,2.,1.);
     return;
   }
   gl_Position = vec4(dot(p,right)*2./width, dot(p,up)*2./width*size.x/size.y,
@@ -380,6 +385,9 @@ vec3 fastback(vec3 n, vec3 view) {
 }
 
 void main() {
+  // Off grid, the grid's pipe stops either side of the cut (model.js, gridCut), at its caps.
+  if (mat==M_grid && offgrid>.5 && uv.y<1.5 && abs(world.z-${gridCut.z.toFixed(3)})<${(gridCut.half-.001).toFixed(3)} && world.y<.1)
+    discard;
   vec3 n = normalize(N);
   vec3 view = eye*vec3(1.,pass,1.);
   float beam = daylightAt(world+.012*n);
@@ -491,6 +499,10 @@ void main() {
     vec3 ray = reflect(-view,n);
     vec3 env = mix(vec3(.094),environmentAt(ray),smoothstep(-.55,.33,ray.y));
     col = mix(col,env,mat==M_nickel?.49:.14)+beam*specular(n,view,source,.32);
+  } else if (mat==M_mark) {
+    // A signal red that keeps to it by night: its top lit most, its sides a deeper red, as the picture's two-tone
+    // stroke, and a gloss in the sun.
+    col = base*(.46+.44*max(n.y,0.)+.22*key)+.18*beam*specular(n,view,source,.3);
   } else if (mat>=M_solar) {
     vec4 line = conduit(base*fill*skyTint,fill,n,view);
     col = line.rgb;

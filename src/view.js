@@ -2579,7 +2579,7 @@ export class EnergyFlowView {
       beatStart: this.beatStart, cycleDistance: this.cycleDistance,
       garage: open, ev: carIn === false && missing(state.evSoc) ? null : ev,
       evColor: rgb(toEv?.color ?? color.ev)?.map(c => c/255),
-      weather, sky: state.sky || undefined, solar, grid,
+      weather, sky: state.sky || undefined, solar, grid, offgrid,
       fed, home: count ? (missing(home) ? FLOW_MIN : home) : 0,
       battery1: { soc: b1.soc ?? 0, power: b1w }, battery2: { soc: b2.soc ?? 0, power: b2w }, wind: state.wind || null,
     });
