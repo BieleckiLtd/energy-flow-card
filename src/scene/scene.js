@@ -7,15 +7,23 @@ import { RAIN_WIND } from "../skies.js";
 import { SNOW_CARRY, BLIZZARD_CARRY, BLIZZARD_FALL } from "../winter.js";
 import { PULSE_SPEED } from "../pulse-painter.js";
 
-// The Moon's near side and the bright stars ride in the card as base64 (SCENE_LUNAR and SCENE_STARS, see build.mjs),
-// decoded once, the first time a scene is made.
-let assets;
-function sceneAssets() {
-  assets ??= (async () => {
+// The Moon's near side and the bright stars ride in the card as base64 (SCENE_LUNAR and SCENE_STARS, see build.mjs):
+// their bytes, read once on the page (sceneBytes), go to wherever the scene draws, which decodes them once
+// (sceneAssets: on the page for every scene there, in a worker for its own).
+let bytesRead;
+function sceneBytes() {
+  bytesRead ??= (() => {
     const bytes = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+    return { lunar: bytes(SCENE_LUNAR), stars: bytes(SCENE_STARS).buffer };
+  })();
+  return bytesRead;
+}
+let assets;
+function sceneAssets({ lunar: picture, stars }) {
+  assets ??= (async () => {
     let lunar = null;
-    try { lunar = await createImageBitmap(new Blob([bytes(SCENE_LUNAR)], { type: "image/webp" })); } catch { /* a plain Moon */ }
-    return { lunar, stars: catalogue(bytes(SCENE_STARS).buffer) };
+    try { lunar = await createImageBitmap(new Blob([picture], { type: "image/webp" })); } catch { /* a plain Moon */ }
+    return { lunar, stars: catalogue(stars) };
   })();
   return assets;
 }
@@ -318,6 +326,7 @@ export function wallboxSlide(values) {
 }
 
 const WALLBOX_GLIDE = 900;  // ms
+const FRAME_EARLY = 4;  // ms: how far ahead of its beat a frame is still drawn (sceneEngine, render)
 
 // Filling a dashboard (state.fill): the card's own crop at full height, EXTEND metres in from the frame's left edge
 // (only a little: the house framed at the left much as on the card, with room for the car's label at the box's left
@@ -410,16 +419,38 @@ function program(gl, vs, fs) {
     if (info.type===gl.SAMPLER_2D || info.type===gl.SAMPLER_2D_SHADOW)
       gl.uniform1i(loc, { noiseMap:0, mirror:1, shadowMap:2, lunarMap:3 }[name]);
     else if (info.type===gl.FLOAT_MAT3)
-      setters.push(values => gl.uniformMatrix3fv(loc,false,values[name]));
+      setters.push(uniformSetter(name,(v) => gl.uniformMatrix3fv(loc,false,v)));
     else {
       const set = ({[gl.FLOAT]:gl.uniform1f, [gl.FLOAT_VEC2]:gl.uniform2fv,
         [gl.FLOAT_VEC3]:gl.uniform3fv, [gl.FLOAT_VEC4]:gl.uniform4fv})[info.type];
-      setters.push(values => set.call(gl,loc,values[name]));
+      setters.push(uniformSetter(name,(v) => set.call(gl,loc,v)));
     }
   }
   return values => {
     gl.useProgram(id);
     for (const set of setters) set(values);
+  };
+}
+
+// A program keeps its uniforms between draws, so each is sent to the GPU only when its value has changed since it was
+// last sent (most hold still from frame to frame: the finishes, the light, the Sun): a frame then sends a few dozen
+// calls rather than a couple of hundred. Kept as a copy, since some values are changed in place (values.moon).
+export function uniformSetter(name, send) {
+  let kept = null;
+  return values => {
+    const v = values[name];
+    if (typeof v==="number") {
+      if (kept===v) return;
+      kept = v;
+    } else if (v && typeof v.length==="number") {
+      if (kept?.length===v.length) {
+        let same = true;
+        for (let i=0; i<v.length; i++) if (kept[i]!==Math.fround(v[i])) { same = false; break; }
+        if (same) return;
+        kept.set(v);
+      } else kept = Float32Array.from(v);
+    } else kept = null;  // not a value of its own: sent as it is, as before
+    send(v);
   };
 }
 
@@ -737,23 +768,81 @@ function renderer(gl, { lunar, stars }, routes) {
   };
 }
 
-export function createEnergyScene(canvas, options={}) {
+// Turned or tilted far past the pointer's parallax (degrees from the resting view), the power lines fade away (and the
+// card's labels with them).
+const lineFade = (yaw, pitch) => (1-smooth(16,30,Math.abs(yaw)))*(1-smooth(16,30,Math.abs(pitch)));
+
+// The frame's camera for a turn, tilt and zoom (degrees, degrees, a factor) and a size in pixels, into values: its
+// axes (orient), its size, how far the sky slides with the turn, the width of the model it shows and its target, and
+// where the card's box lies in it (values.box: fillFrame, tallFrame, boxFrame). Returns how wide the frame is for the
+// sky's arc (arcFor: 0 where the Sun and the Moon keep to the card's box, boxed) and how far the view is zoomed from
+// its frame's own (|ln| of the widths: the zoom, or state.width in the card's own crop).
+export function cameraFrame(values, state, size, yaw, pitch, zoom) {
+  orient(values,45+yaw,state.elevation+pitch);
+  values.size = size;
+  const aspect = size[0]/size[1];
+  values.skyShift = [-.36*radians(yaw)/(1.204*aspect),-.36*radians(pitch)];
+  // Ease from the card's close crop to a view centred on both buildings.
+  const wide = smooth(1170/1408,1.405,aspect);
+  let framed = Math.max(10.05,aspect*(11.83-.56*wide));
+  values.width = state.width ?? framed;
+  values.target = state.target ?? [3.55,2.36,-5.33*wide];
+  values.box = [0,1,0,1];
+  const placed = state.fill && state.fillBox?.length===4, tall = state.fill && aspect<CARD_ASPECT;
+  const boxed = !!(placed || state.fill && aspect>FILL_ASPECT || tall);
+  if (boxed) {
+    if (placed) boxFrame(values,aspect,state.fillBox);
+    else if (tall) tallFrame(values,aspect);
+    else fillFrame(values,aspect);
+    framed = values.width;
+  }
+  // Zoomed about the frame's middle; the card's box stays where it is on the page, its parts moving within it.
+  values.width /= zoom;
+  return { wide: boxed ? 0 : wide, boxed, zoomed: Math.abs(Math.log(framed/values.width)) };
+}
+
+// ---- The engine: what draws the scene
+// The renderer, the readings' animation, the shutter, the wind and the wallbox, paced frame by frame. It runs in a
+// worker of its own, the canvas handed over to it (sceneWorker), so nothing the page does holds up a frame: its
+// layout, other cards redrawing, new readings, the labels. Where the browser cannot draw WebGL 2 in a worker it runs
+// on the page itself. Either way the page (createEnergyScene) tells it all it needs in messages (receive):
+//   state   { patch }: the readings and the look, as given to the scene's update
+//   camera  { camera: { yaw, pitch, zoom, settled } }: the turn and tilt (degrees) and zoom now, and whether the turn
+//           has come to rest (the wallbox is placed then)
+//   size    { width, height }: the picture's pixels
+//   show    { visible, still }: seen on the page (on the screen, the page shown, not paused); reduced motion
+//   capture { width, height }: a frame drawn now, back as a picture that size (in a worker)
+//   destroy
+// and it answers with post: progress { f }, ready { ready }, failed, captured { bitmap }.
+// init: { state, routes, size, camera, visible, still, origin (the page's time origin), assets (sceneBytes) }.
+// Null where it cannot draw WebGL 2.
+export function sceneEngine(canvas, post, init) {
   const gl = canvas.getContext("webgl2",{alpha:false,antialias:true,powerPreference:"low-power"});
-  if (!gl) throw Error("WebGL 2 unavailable");
+  if (!gl) return null;
+  // Frames as the display shows them; a worker with no requestAnimationFrame of its own keeps time by the clock.
+  const nextFrame = typeof requestAnimationFrame==="function" ? requestAnimationFrame : f => setTimeout(() => f(performance.now()),16);
+  const dropFrame = typeof cancelAnimationFrame==="function" ? cancelAnimationFrame : clearTimeout;
+  // The time now: on the page the picture's own (its animations' timeline), in a worker the clock it shares with it.
+  const clock = typeof document==="object" && document.timeline
+    ? () => document.timeline.currentTime ?? performance.now() : () => performance.now();
   let draw = null, loaded = null, gone = false;
-  const state = { ...defaults, ...options };
-  let values = uniforms(state), frame, last = 0, time = 0, visible = false;
-  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  const state = { ...defaults, ...init.state };
+  let values = uniforms(state), frame = 0, last = 0, due = 0, time = 0;
+  let visible = !!init.visible, still = !!init.still, size = init.size ?? [0,0];
+  let cam = { yaw: 0, pitch: 0, zoom: 1, settled: true, ...init.camera }, turned = false, dirty = true;
+  let drawn = 0;  // frames drawn (stats)
+  // The page's clock (the readings' beatStart) to this one's: the pulses keep the picture's beat wherever they draw.
+  const offset = (init.origin ?? performance.timeOrigin)-performance.timeOrigin;
   const animateFlow = flowAnimator();
   let fading = false;
   // Keep the travel clock separate from the weather and readings. A second
   // tap reverses from the last position, even in an otherwise idle scene.
   let travel, doorTime = 0, rollers = shutterPose(0), openedAt = null;
-  const previewCable = now => values.ev == null && openedAt!=null && now-openedAt<5000 && !still.matches;
+  const previewCable = now => values.ev == null && openedAt!=null && now-openedAt<5000 && !still;
   function moveDoor(now) {
     const goal = state.garage ? 1 : 0;
     const delta = Math.max(0,now-doorTime)/1800;
-    const next = still.matches || travel==null ? goal :
+    const next = still || travel==null ? goal :
       goal ? Math.min(1,travel+delta) : Math.max(0,travel-delta);
     if (next!==travel) rollers = shutterPose(next);
     travel = next;
@@ -761,11 +850,6 @@ export function createEnergyScene(canvas, options={}) {
     else openedAt ??= now;
     doorTime = now;
   }
-  let yaw = 0, pitch = 0, aimX = 0, aimY = 0, lastMotion = 0, viewed = "", sized = false;
-  // The camera's zoom (state.zoom, from outside: 2 shows half the width), eased to as the turn is; and how far the
-  // view is zoomed from its frame's own (|ln| of the widths: the zoom, or state.width in the card's own crop).
-  let zoom = 1, zoomed = 0;
-  const zoomAim = () => state.zoom>0 ? state.zoom : 1;
   // The wind now, eased to the reading's over a few seconds (at once while held still), the way it last blew, and
   // how far it has carried the snow across and brought it down (seconds of still air's fall).
   let blow = null, way = 0, carried = 0, fallen = 0, drive = null;
@@ -782,35 +866,362 @@ export function createEnergyScene(canvas, options={}) {
     carried += drive.carry*dt;
     fallen += drive.fall*dt;
   }
-  // The camera moved or the frame changed size: the card lays its leader lines again (see anchors).
-  function view() {
-    const key = `${yaw} ${pitch} ${canvas.width} ${canvas.height} ${zoom} ${state.width} ${state.target}`;
-    if (key === viewed) return;
-    viewed = key;
-    options.onView?.();
-  }
   // How far the scene is from its first frame (0..1), for the card's progress bar: the assets decoded, the shaders
-  // built (a frame is let through first, so the bar shows the step before the main thread compiles), then drawn.
+  // built (a frame is let through first, so on the page the bar shows the step before the shaders compile), then
+  // drawn.
   let shown = false;
-  const progress = f => { if (!gone) options.onProgress?.(f); };
-  progress(.1);
-  sceneAssets().then(async (a) => {
+  const progress = f => { if (!gone) post({ type: "progress", f }); };
+  function make() {
+    try { draw = renderer(gl,loaded,init.routes); }
+    catch (error) { draw = null; post({ type: "failed", error: String(error) }); return; }
+    post({ type: "ready", ready: true });
+  }
+  sceneAssets(init.assets).then(async (a) => {
     if (gone) return;
     progress(.4);
-    await new Promise(r => requestAnimationFrame(() => setTimeout(r)));
+    await new Promise(r => nextFrame(() => setTimeout(r)));
     if (gone) return;
     loaded = a;
-    if (!gl.isContextLost()) draw = renderer(gl,a,options.routes);
+    if (!gl.isContextLost()) make();
     progress(.75);
     refresh();
   });
+  let distance;
+  // The camera and the picture's size into the uniforms, ready to draw.
+  function frameValues(now) {
+    fading = animateFlow(values,now,still);
+    values.rollers = rollers;
+    values.opening = travel;
+    // Use the picture's absolute beat even after a skipped frame, poll or scene switch.
+    // The weather clock below intentionally caps elapsed time and would drift.
+    const cycle = state.cycleDistance || 1;
+    if (!still || distance == null) distance = (now-offset-(state.beatStart ?? 0))*PULSE_SPEED/1000;
+    const beat = distance % cycle;
+    values.pulseBeat = [beat, cycle, Math.floor(distance/cycle) % 2];
+    // With no EV meter, briefly trace the connection when the door opens.
+    // An idle or unavailable configured meter always leaves the cable still.
+    const tracing = previewCable(doorTime);
+    const direction = tracing ? 1 : values.evFlow;
+    values.evMotion = [direction,still ? -1 : beat];
+    const { wide, boxed } = cameraFrame(values,state,size,cam.yaw,cam.pitch,cam.zoom);
+    values.clock = time;
+    values.shimmer = still || state.detail==="low" ? 0 : time;
+    // The Sun and the Moon on the arc for this frame's shape; filling a dashboard, over the card's box, where they
+    // are in the card.
+    const [solar,lunar] = values.bodies;
+    values.arc = arcFor(wide);
+    const [left,share,top,height] = values.box, inFrame = ([x,y]) => boxed ? [left+share*x,top+height*y] : [x,y];
+    values.disc = inFrame(skyPoint(values.arc,solar.az,solar.s));
+    [values.moon[0],values.moon[1]] = inFrame(skyPoint(values.arc,lunar.az,lunar.s));
+    if (!drive) windNow(0,false);
+    values.wind = [drive.lean,carried,fallen,drive.gale];
+    values.drift = drive.carry/drive.fall;
+    // Turned or tilted far past the pointer's parallax, the power lines fade away (the labels fade as they crowd).
+    // The solar line's elbow was lifted along the resting view (model.js, about .32 m); lift it along this one instead.
+    const rest = radians(state.elevation);
+    const resting = [-Math.SQRT1_2*Math.cos(rest),Math.sin(rest),Math.SQRT1_2*Math.cos(rest)];
+    values.lift = values.eye.map((v,i) => ELBOW_LIFT*(v-resting[i]));
+    values.flare = values.sun>0 ? sunShows(values) : 0;
+    values.wallbox = box.at;
+    values.lineFade = lineFade(cam.yaw,cam.pitch);
+    values.filled = state.fill ? 1 : 0;  // the lying snow fades out towards the frame's foot (shaders.js)
+  }
+  // The wallbox's place on the bay wall (wallboxSlide): looked for again only once the camera has settled, then
+  // glided to over WALLBOX_GLIDE ms from wherever it is; the first place is taken at once.
+  const box = { at: [0,0], from: [0,0], to: null, start: 0, key: "" }, spot = {};
+  function placeWallbox(now) {
+    const key = `${cam.yaw} ${cam.pitch} ${size[0]} ${size[1]}`;
+    if (cam.settled && key!==box.key) {
+      box.key = key;
+      cameraFrame(spot,state,size,cam.yaw,cam.pitch,cam.zoom);
+      const to = wallboxSlide(spot);
+      if (to && (!box.to || to[0]!==box.to[0] || to[1]!==box.to[1])) {
+        const first = !box.to;
+        box.to = to;
+        box.from = [...box.at];
+        box.start = now;
+        if (first || still) box.at = [...to];
+      }
+    }
+    if (!box.to || (box.at[0]===box.to[0] && box.at[1]===box.to[1])) return false;
+    const t = Math.min(1,(now-box.start)/WALLBOX_GLIDE), e = t*t*t*(t*(6*t-15)+10);
+    box.at = t<1 ? box.from.map((v,i) => v+(box.to[i]-v)*e) : [...box.to];
+    return t<1;
+  }
+  // A frame is drawn when something has changed (the camera, the readings, the size: turned, dirty) and, while
+  // anything moves (pulses, rain, snow, clouds, stars, the shutter, the wallbox, a flow fading), at the detail's rate.
+  function render(now) {
+    frame = 0;
+    if (gone || !draw || !visible || gl.isContextLost() || !size[0] || !size[1]) return;
+    const gliding = placeWallbox(now);
+    const { moving: busy, fps } = pace(values,state.detail);
+    const tracing = previewCable(now);
+    const moving = !still && (busy || tracing);
+    const lifting = travel!==(state.garage ? 1 : 0);
+    const detail = detailOf(state);
+    if (moving || lifting || gliding || fading) frame = nextFrame(render);
+    const rate = turned || lifting || gliding ? detail.orbit : tracing || fading ? detail.fps[0] : fps;
+    // Frames on an even beat of the rate (due), a few ms early allowed: a frame's time wavers (in a worker more), and
+    // timed from the last frame alone a 30 fps scene drew at 24.
+    if (last && now<due-FRAME_EARLY) {
+      // too soon for this rate: what changed is drawn with the next frame due
+      if (!frame && (turned || dirty)) frame = nextFrame(render);
+      return;
+    }
+    const interval = 1000/rate;
+    due = last && now-due<interval ? due+interval : now+interval;
+    moveDoor(now);
+    const dt = moving && last ? Math.min(.2,(now-last)/1000) : 0;
+    time += dt;
+    windNow(dt,moving);
+    last = now;
+    frameValues(now);
+    draw(values,detail);
+    drawn++;
+    turned = dirty = false;
+    if (fading && !frame) frame = nextFrame(render);
+    if (!shown) {
+      shown = true;
+      progress(1);
+    }
+  }
+  // A frame soon. With none on its way, at once and with no time passing since the last (the scene may have rested).
+  function refresh() {
+    dirty = true;
+    if (frame) return;
+    last = 0;
+    frame = nextFrame(render);
+  }
+  function update(patch) {
+    if ("garage" in patch && !!patch.garage!==!!state.garage) doorTime = performance.now();
+    Object.assign(state,patch);
+    values = uniforms(state);
+    if (shown) fading = animateFlow(values,clock(),still);
+    refresh();
+  }
+  function capture(context, width, height) {
+    if (!draw || gl.isContextLost() || !size[0] || !size[1]) return false;
+    frameValues(clock());
+    draw(values,detailOf(state));
+    context.drawImage(canvas,0,0,width,height);
+    return true;
+  }
+  function destroy() {
+    if (gone) return;
+    gone = true;
+    dropFrame(frame);
+    frame = 0;
+    draw = loaded = null;
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+  }
+  canvas.addEventListener("webglcontextlost",e => { e.preventDefault(); draw = null; post({ type: "ready", ready: false }); });
+  canvas.addEventListener("webglcontextrestored",() => { if (loaded && !gone) make(); refresh(); });
+  function receive(msg) {
+    if (gone) return;
+    switch (msg.type) {
+      case "state": update(msg.patch); break;
+      case "camera": {
+        const c = msg.camera;
+        if (c.yaw!==cam.yaw || c.pitch!==cam.pitch || c.zoom!==cam.zoom) turned = true;
+        cam = c;
+        if (!frame) frame = nextFrame(render);
+        break;
+      }
+      case "size":
+        size = [msg.width,msg.height];
+        if (canvas.width!==msg.width || canvas.height!==msg.height) {
+          canvas.width = msg.width;
+          canvas.height = msg.height;
+        }
+        refresh();
+        break;
+      case "show":
+        visible = !!msg.visible;
+        still = !!msg.still;
+        refresh();
+        break;
+      case "capture": {
+        // Drawn and copied at once: a WebGL picture is only good until the frame is shown.
+        let bitmap = null;
+        try {
+          const small = new OffscreenCanvas(msg.width,msg.height);
+          if (capture(small.getContext("2d"),msg.width,msg.height)) bitmap = small.transferToImageBitmap();
+        } catch { bitmap = null; }
+        post({ type: "captured", bitmap }, bitmap ? [bitmap] : []);
+        break;
+      }
+      case "stats": post({ type: "stats", id: msg.id, frames: drawn, size, worker: typeof document==="undefined" }); break;
+      case "destroy": destroy(); break;
+    }
+  }
+  return { receive, capture };
+}
+
+// The worker's side (build.mjs makes SCENE_WORKER of the scene's code and sceneWorker(self)): it says whether it can
+// draw WebGL 2 at all (hello), then draws in the canvas it is handed (start) as the page asks.
+export function sceneWorker(scope) {
+  let engine = null;
+  scope.onmessage = ({ data }) => {
+    if (data.type==="start") {
+      engine = sceneEngine(data.canvas,(msg, transfer = []) => scope.postMessage(msg,transfer),data.init);
+      if (!engine) scope.postMessage({ type: "failed" });
+    } else if (data.type==="destroy") {
+      engine?.receive(data);
+      scope.close();
+    } else engine?.receive(data);
+  };
+  let webgl2 = false;
+  try {
+    const probe = new OffscreenCanvas(1,1).getContext("webgl2");
+    webgl2 = !!probe;
+    probe?.getExtension("WEBGL_lose_context")?.loseContext();
+  } catch { webgl2 = false; }
+  scope.postMessage({ type: "hello", webgl2 });
+}
+
+// One script for every scene's worker on the page (SCENE_WORKER, only in the build).
+let workerScript;
+const workerURL = () => workerScript ??= URL.createObjectURL(new Blob([SCENE_WORKER],{ type: "text/javascript" }));
+// Whether a scene may draw in a worker of its own: the build carries the worker's script and the browser can hand a
+// canvas over to one. Whether it can draw WebGL 2 there the worker says (hello); if not, the scene draws on the page.
+const workable = canvas => typeof SCENE_WORKER==="string" && typeof Worker==="function"
+  && typeof OffscreenCanvas==="function" && typeof canvas.transferControlToOffscreen==="function";
+
+// ---- The scene on the page
+// The camera (the pointer, the device's tilt, a view held from outside, the zoom), what the card lays over the
+// scene (anchors, doorway, lineFade, labelFade), the canvas's size and whether it is seen; the drawing itself is
+// the engine's (above), in a worker where it can be. options: the scene's state (the readings and the look), and
+// pointer (what the camera follows), routes (the power lines' lengths, model.js), onView (the camera moved or the
+// frame changed size), onProgress (0..1 to the first frame), onFail (it cannot draw after all: the card shows its
+// picture), worker (false: draw on the page).
+export function createEnergyScene(canvas, options={}) {
+  const { pointer: pointerOption, routes, onView, onProgress, onFail, worker: allowWorker, ...initial } = options;
+  const state = { ...defaults, ...initial };
+  const still = matchMedia("(prefers-reduced-motion: reduce)");
+  let gone = false, ready = false, sized = false, size = [0,0];
+  let intersecting = false, paused = false;
+  const shown = () => intersecting && !document.hidden && !paused;
+  let yaw = 0, pitch = 0, aimX = 0, aimY = 0, lastMotion = 0, viewed = "", loop = 0;
+  // A view held from outside (the lab's turn and tilt, degrees), which the pointer's parallax then leaves alone.
+  let held = null;
+  // The camera's zoom (state.zoom, from outside: 2 shows half the width), eased to as the turn is; and how far the
+  // view is zoomed from its frame's own (cameraFrame), as of the last frame laid out here.
+  let zoom = 1, zoomed = 0;
+  const zoomAim = () => state.zoom>0 ? state.zoom : 1;
+  const camera = () => ({ yaw, pitch, zoom, settled: yaw===aimX && pitch===aimY });
+  let observer, visibility, snap = null;
+  const events = new AbortController();
+  const progress = f => { if (!gone) onProgress?.(f); };
+  // Where the scene draws: an engine on this page, or a worker with the canvas handed over to it (handed).
+  let engine = null, worker = null, handed = false;
+  const send = msg => {
+    if (gone) return;
+    if (engine) engine.receive(msg);
+    else if (handed) {
+      try { worker.postMessage(msg); }
+      catch (error) { console.warn("energy-flow-card: the 3D scene was not sent", msg.type, error); }  // not cloneable
+    }
+  };
+  function hear(msg) {
+    if (gone) return;
+    if (msg.type==="progress") progress(msg.f);
+    else if (msg.type==="ready") ready = msg.ready;
+    else if (msg.type==="failed") fail();
+    else if (msg.type==="captured") {
+      snap?.bitmap.close();
+      snap = msg.bitmap ? { bitmap: msg.bitmap, at: performance.now() } : null;
+    } else if (msg.type==="stats") {
+      asked.get(msg.id)?.(msg);
+      asked.delete(msg.id);
+    }
+  }
+  const asked = new Map();  // stats asked for, by id
+  const start = () => ({ state, routes, size, camera: camera(), visible: shown(), still: still.matches,
+    origin: performance.timeOrigin, assets: sceneBytes() });
+  function onPage() {
+    engine = sceneEngine(canvas,hear,start());
+    if (!engine) throw Error("WebGL 2 unavailable");
+  }
+  // No worker after all (it could not start or draw WebGL 2 there): the page draws, or failing that the card's picture
+  // shows.
+  function fallBack() {
+    worker?.terminate();
+    worker = null;
+    if (gone) return;
+    try { onPage(); } catch { fail(); }
+  }
+  function fail() {
+    if (gone) return;
+    destroy();
+    onFail?.();
+  }
+  if (allowWorker!==false && workable(canvas)) {
+    try {
+      worker = new Worker(workerURL());
+      worker.onmessage = ({ data }) => {
+        if (data.type!=="hello") return hear(data);
+        if (gone || handed) return;
+        if (!data.webgl2) return fallBack();
+        let offscreen;
+        try { offscreen = canvas.transferControlToOffscreen(); } catch { return fallBack(); }  // drawn on already
+        handed = true;
+        try { worker.postMessage({ type: "start", canvas: offscreen, init: start() },[offscreen]); } catch { fail(); }
+      };
+      // Before the canvas is handed over the page can still draw it; after, an error stays the worker's own.
+      worker.onerror = e => { if (!handed) { e.preventDefault?.(); fallBack(); } };
+    } catch {
+      worker = null;
+      onPage();
+    }
+  } else onPage();
+  progress(.1);
+
+  // The camera eases to its aim on this page, a step a frame while it moves, and the engine draws what it is sent.
+  function sendCamera() { send({ type: "camera", camera: camera() }); }
+  let sent = "";
+  function step(now) {
+    loop = 0;
+    const visible = shown();
+    if (!held && (!visible || still.matches)) yaw = pitch = aimX = aimY = lastMotion = 0;
+    if (still.matches || !visible) zoom = zoomAim();
+    if (visible) {
+      const goal = zoomAim();
+      if (yaw!==aimX || pitch!==aimY || zoom!==goal) {
+        // Exponential easing is independent of input and display refresh rates.
+        const dt = lastMotion ? now-lastMotion : 16;
+        const blend = 1-Math.exp(-dt/115);
+        yaw += (aimX-yaw)*blend;
+        pitch += (aimY-pitch)*blend;
+        zoom += (goal-zoom)*blend;
+        if (Math.abs(aimX-yaw)+Math.abs(aimY-pitch)<.012) {
+          yaw = aimX;
+          pitch = aimY;
+        }
+        if (Math.abs(Math.log(zoom/goal))<.002) zoom = goal;
+      }
+      lastMotion = yaw===aimX && pitch===aimY && zoom===goal ? 0 : now;
+    }
+    const key = `${yaw} ${pitch} ${zoom} ${yaw===aimX && pitch===aimY}`;
+    if (key!==sent) {
+      sent = key;
+      sendCamera();
+    }
+    view();
+    if (lastMotion) kick();
+  }
+  function kick() { if (!loop && !gone) loop = requestAnimationFrame(step); }
   function aim(x,y) {
     aimX = x;
     aimY = y;
-    if (!frame && (yaw!==x || pitch!==y)) frame = requestAnimationFrame(render);
+    kick();
   }
-  // A view held from outside (the lab's turn and tilt, degrees), which the pointer's parallax then leaves alone.
-  let held = null;
+  // The camera moved or the frame changed size: the card lays its leader lines again (see anchors).
+  function view() {
+    const key = `${yaw} ${pitch} ${size[0]} ${size[1]} ${zoom} ${state.width} ${state.target}`;
+    if (key === viewed) return;
+    viewed = key;
+    onView?.();
+  }
   function centre() { if (held) aim(...held); else if (tilt.aim) aim(...tilt.aim); else aim(0,0); }
   // On a phone or tablet the device's tilt stands in for the mouse: tilted away from the way it has lately been
   // held (that rest drifts after the device over a few seconds), the camera leans the same way the pointer
@@ -853,189 +1264,91 @@ export function createEnergyScene(canvas, options={}) {
     const y = saturate((event.clientY-rect.top)/rect.height);
     aim(3.2*(1-2*x),1.65*(1-2*y));
   }
-  let distance;
-  // The camera and the picture's size into the uniforms, ready to draw.
-  function frameValues(now = document.timeline?.currentTime ?? performance.now()) {
-    fading = animateFlow(values,now,still.matches);
-    values.rollers = rollers;
-    values.opening = travel;
-    // Use the picture's absolute beat even after a skipped frame, poll or scene switch.
-    // The weather clock below intentionally caps elapsed time and would drift.
-    const cycle = state.cycleDistance || 1;
-    if (!still.matches || distance == null) distance = (now - (state.beatStart ?? 0))*PULSE_SPEED/1000;
-    const beat = distance % cycle;
-    values.pulseBeat = [beat, cycle, Math.floor(distance/cycle) % 2];
-    // With no EV meter, briefly trace the connection when the door opens.
-    // An idle or unavailable configured meter always leaves the cable still.
-    const tracing = previewCable(doorTime);
-    const direction = tracing ? 1 : values.evFlow;
-    values.evMotion = [direction,still.matches ? -1 : beat];
-    orient(values,45+yaw,state.elevation+pitch);
-    values.clock = time;
-    values.shimmer = still.matches || state.detail==="low" ? 0 : time;
-    values.size = [canvas.width,canvas.height];
-    // Ease from the card's close crop to a view centred on both buildings.
-    const aspect = canvas.width/canvas.height;
-    values.skyShift = [-.36*radians(yaw)/(1.204*aspect),-.36*radians(pitch)];
-    const wide = smooth(1170/1408,1.405,aspect);
-    const [solar,lunar] = values.bodies;
-    values.arc = arcFor(wide);
-    values.disc = skyPoint(values.arc,solar.az,solar.s);
-    [values.moon[0],values.moon[1]] = skyPoint(values.arc,lunar.az,lunar.s);
-    let framed = Math.max(10.05,aspect*(11.83-.56*wide));
-    values.width = state.width ?? framed;
-    values.target = state.target ?? [3.55,2.36,-5.33*wide];
-    values.box = [0,1,0,1];
-    const placed = state.fill && state.fillBox?.length===4, tall = state.fill && aspect<CARD_ASPECT;
-    if (placed || state.fill && aspect>FILL_ASPECT || tall) {
-      if (placed) boxFrame(values,aspect,state.fillBox);
-      else if (tall) tallFrame(values,aspect);
-      else fillFrame(values,aspect);
-      framed = values.width;
-      // the Sun and Moon over the card's box, where they are in the card
-      values.arc = arcFor(0);
-      const [left,share,top,height] = values.box, inFrame = ([x,y]) => [left+share*x,top+height*y];
-      values.disc = inFrame(skyPoint(values.arc,solar.az,solar.s));
-      [values.moon[0],values.moon[1]] = inFrame(skyPoint(values.arc,lunar.az,lunar.s));
-    }
-    // Zoomed about the frame's middle; the card's box stays where it is on the page, its parts moving within it.
-    values.width /= zoom;
-    zoomed = Math.abs(Math.log(framed/values.width));
-    if (!drive) windNow(0,false);
-    values.wind = [drive.lean,carried,fallen,drive.gale];
-    values.drift = drive.carry/drive.fall;
-    // Turned or tilted far past the pointer's parallax, the power lines fade away (the labels fade as they crowd).
-    // The solar line's elbow was lifted along the resting view (model.js, about .32 m); lift it along this one instead.
-    const rest = radians(state.elevation);
-    const resting = [-Math.SQRT1_2*Math.cos(rest),Math.sin(rest),Math.SQRT1_2*Math.cos(rest)];
-    values.lift = values.eye.map((v,i) => ELBOW_LIFT*(v-resting[i]));
-    values.flare = values.sun>0 ? sunShows(values) : 0;
-    values.wallbox = box.at;
-    values.lineFade = lineFade();
-    values.filled = state.fill ? 1 : 0;  // the lying snow fades out towards the frame's foot (shaders.js)
-  }
-  // The wallbox's place on the bay wall (wallboxSlide): looked for again only once the camera has settled, then
-  // glided to over WALLBOX_GLIDE ms from wherever it is; the first place is taken at once.
-  const box = { at: [0,0], from: [0,0], to: null, start: 0, key: "" };
-  function placeWallbox(now) {
-    const key = `${yaw} ${pitch} ${canvas.width} ${canvas.height}`;
-    if (yaw===aimX && pitch===aimY && key!==box.key) {
-      box.key = key;
-      frameValues(now);
-      const to = wallboxSlide(values);
-      if (to && (!box.to || to[0]!==box.to[0] || to[1]!==box.to[1])) {
-        const first = !box.to;
-        box.to = to;
-        box.from = [...box.at];
-        box.start = now;
-        if (first || still.matches) box.at = [...to];
-      }
-    }
-    if (!box.to || (box.at[0]===box.to[0] && box.at[1]===box.to[1])) return false;
-    const t = Math.min(1,(now-box.start)/WALLBOX_GLIDE), e = t*t*t*(t*(6*t-15)+10);
-    box.at = t<1 ? box.from.map((v,i) => v+(box.to[i]-v)*e) : [...box.to];
-    return t<1;
-  }
-  // Turned or tilted far past the pointer's parallax, the power lines fade away (and the card's labels with them).
-  const lineFade = () => (1-smooth(16,30,Math.abs(yaw)))*(1-smooth(16,30,Math.abs(pitch)));
-  // The card's labels fade with the lines, and also as the view zooms in or out from its frame's own: from about 4%
-  // either way, gone by about 20%. The lines stay.
-  const labelFade = () => lineFade()*(1-smooth(.04,.18,zoomed));
-  function render(now) {
-    frame = 0;
-    if (!held && (!visible || document.hidden || still.matches)) {
-      yaw = pitch = aimX = aimY = lastMotion = 0;
-    }
-    if (still.matches || !visible || document.hidden) zoom = zoomAim();
-    if (!draw || !visible || document.hidden || gl.isContextLost() || !canvas.width) return;
-    const orbiting = yaw!==aimX || pitch!==aimY || zoom!==zoomAim();
-    if (orbiting) {
-      // Exponential easing is independent of input and display refresh rates.
-      const dt = lastMotion ? now-lastMotion : 16;
-      const blend = 1-Math.exp(-dt/115);
-      yaw += (aimX-yaw)*blend;
-      pitch += (aimY-pitch)*blend;
-      zoom += (zoomAim()-zoom)*blend;
-      if (Math.abs(aimX-yaw)+Math.abs(aimY-pitch)<.012) {
-        yaw = aimX;
-        pitch = aimY;
-      }
-      if (Math.abs(Math.log(zoom/zoomAim()))<.002) zoom = zoomAim();
-    }
-    lastMotion = yaw===aimX && pitch===aimY && zoom===zoomAim() ? 0 : now;
-    const gliding = placeWallbox(now);
-    view();
-    const { moving: busy, fps } = pace(values,state.detail);
-    const tracing = previewCable(now);
-    const moving = !still.matches && (busy || tracing);
-    const lifting = travel!==(state.garage ? 1 : 0);
-    const detail = detailOf(state);
-    if (moving || lastMotion || lifting || gliding || fading) frame = requestAnimationFrame(render);
-    const rate = orbiting || lifting || gliding ? detail.orbit : tracing || fading ? detail.fps[0] : fps;
-    if (frame && last && now-last<1000/rate-1) return;
-    moveDoor(now);
-    const dt = moving && last ? Math.min(.2,(now-last)/1000) : 0;
-    time += dt;
-    windNow(dt,moving);
-    last = now;
-    frameValues(now);
-    draw(values,detail);
-    if (fading && !frame) frame = requestAnimationFrame(render);
-    if (!shown) {
-      shown = true;
-      progress(1);
-    }
-  }
-  function refresh() {
-    cancelAnimationFrame(frame);
-    last = 0;
-    frame = requestAnimationFrame(render);
+  // Whether the scene is seen (on the screen, the page shown, not paused) and still: the engine draws only then, and
+  // unseen or still the camera goes back to rest (step).
+  function showing() {
+    send({ type: "show", visible: shown(), still: still.matches });
+    kick();
   }
   function resize() {
     const {width,height} = canvas.getBoundingClientRect();
     if (!width || !height) return;
     const { density, cap, pixels } = detailOf(state);
     const scale = Math.min(devicePixelRatio*density,cap,Math.sqrt(pixels/(width*height)));
-    canvas.width = Math.round(width*scale);
-    canvas.height = Math.round(height*scale);
+    size = [Math.round(width*scale),Math.round(height*scale)];
     sized = true;
-    refresh();
+    send({ type: "size", width: size[0], height: size[1] });
     view();
   }
-  const observer = new ResizeObserver(resize);
-  const visibility = new IntersectionObserver(([entry]) => { visible = entry.isIntersecting; refresh(); });
+  observer = new ResizeObserver(resize);
+  visibility = new IntersectionObserver(([entry]) => { intersecting = entry.isIntersecting; showing(); });
   observer.observe(canvas);
   visibility.observe(canvas);
-  const events = new AbortController();
   const listen = (target,type,callback) => target.addEventListener(type,callback,{signal:events.signal});
   // The pointer over the canvas, or over what lies on it (the card's labels and taps).
-  const pointer = options.pointer ?? canvas;
+  const pointer = pointerOption ?? canvas;
   listen(pointer,"pointermove",follow);
   listen(pointer,"pointerleave",centre);
   listen(window,"deviceorientation",tilted);
   if (globalThis.DeviceOrientationEvent?.requestPermission) listen(pointer,"pointerup",e => { if (e.pointerType!=="mouse") askTilt(); });
   listen(pointer,"pointercancel",centre);
   listen(window,"blur",() => { tilt.rest = tilt.aim = null; centre(); });
-  listen(document,"visibilitychange",refresh);
-  listen(still,"change",refresh);
-  listen(canvas,"webglcontextlost",e => { e.preventDefault(); draw = null; });
-  listen(canvas,"webglcontextrestored",() => { if (loaded) draw = renderer(gl,loaded,options.routes); resize(); });
+  listen(document,"visibilitychange",showing);
+  listen(still,"change",showing);
+  // The camera's frame on this page (cameraFrame), for what the card lays over the scene.
+  const laid = {};
+  function frameHere() {
+    zoomed = cameraFrame(laid,state,size,yaw,pitch,zoom).zoomed;
+    return laid;
+  }
+  function destroy() {
+    if (gone) return;
+    gone = true;
+    events.abort();
+    observer?.disconnect();
+    visibility?.disconnect();
+    cancelAnimationFrame(loop);
+    engine?.receive({ type: "destroy" });
+    engine = null;
+    worker?.terminate();
+    worker = null;
+    snap?.bitmap.close();
+    snap = null;
+    for (const resolve of asked.values()) resolve(null);
+    asked.clear();
+  }
   return {
-    get ready() { return !!draw; },
+    get ready() { return ready; },
+    // Where the scene draws: "worker", "page", or "" while that is being found out.
+    get drawing() { return gone ? "" : handed ? "worker" : engine ? "page" : ""; },
+    // How many frames it has drawn, and at what size (for the lab, and for measuring): a promise, null if it is not
+    // drawing yet or no longer.
+    stats() {
+      if (gone || !engine && !handed) return Promise.resolve(null);
+      const id = asked.size ? Math.max(...asked.keys())+1 : 1;
+      const answer = new Promise(resolve => asked.set(id,resolve));
+      send({ type: "stats", id });
+      return answer;
+    },
     update(patch) {
       const detail = detailOf(state);
-      if ("garage" in patch && !!patch.garage!==!!state.garage) doorTime = performance.now();
       Object.assign(state,patch);
-      values = uniforms(state);
-      if (shown) fading = animateFlow(values,document.timeline?.currentTime ?? performance.now(),still.matches);
+      send({ type: "state", patch });
       if (detailOf(state)!==detail) resize();  // drawn at the new level's resolution
-      refresh();
+      if ("zoom" in patch) kick();
+      view();
+    },
+    // Rests (the card's picture is covered, or off the page) or goes on.
+    pause(on) {
+      if (paused===!!on) return;
+      paused = !!on;
+      showing();
     },
     // How far the power lines show for the camera now (1 at rest, 0 turned far).
-    get lineFade() { return lineFade(); },
-    // How far the card's labels show: with the lines, and faded out as the view zooms away from its frame's own. As of
-    // the last frame laid out (a drawn one, or anchors).
-    get labelFade() { return labelFade(); },
+    get lineFade() { return lineFade(yaw,pitch); },
+    // How far the card's labels show: with the lines, and faded out as the view zooms away from its frame's own: from
+    // about 4% either way, gone by about 20%. The lines stay. As of the last frame laid out (anchors).
+    get labelFade() { return lineFade(yaw,pitch)*(1-smooth(.04,.18,zoomed)); },
     // Turn and tilt the camera beyond the pointer's parallax (degrees from the resting view) and hold it there; null
     // gives the camera back to the pointer.
     hold(turn, tilt = 0) {
@@ -1045,33 +1358,33 @@ export function createEnergyScene(canvas, options={}) {
     // Where the leader lines' parts of the model (ANCHORS) are in the frame now, orbit and all: [across, down] as
     // shares of the canvas, by name. Null before the canvas has its size.
     anchors() {
-      if (!sized || !canvas.width || !canvas.height) return null;
-      frameValues();
+      if (!sized) return null;
+      const values = frameHere();
       return Object.fromEntries(Object.entries(ANCHORS).map(([name,point]) => [name,inBox(project(point,values),values.box)]));
     },
     // Project the whole opening, including when the panels are overhead.
     doorway() {
       const { centre, width, height } = garageBay;
+      const values = sized ? frameHere() : laid;
       return [[-1,height],[1,height],[1,0],[-1,0]].map(([side,y]) =>
         inBox(project([0,y,centre+side*width/2],values),values.box));
     },
-    // Draws a frame now and copies it into a 2D context, for what is laid over the scene (the drops on the glass
-    // refract it). The drawing buffer is only good until the frame is shown, so it is drawn and copied at once.
+    // A frame of the scene copied into a 2D context, for what is laid over it (the drops on the glass refract it).
+    // On the page it is drawn and copied at once. From a worker it comes a moment later: asked for now (false), then
+    // copied on the next call (true), as long as it is fresh.
     capture(context, width, height) {
-      if (!draw || gl.isContextLost() || !canvas.width) return false;
-      frameValues();
-      draw(values,detailOf(state));
-      context.drawImage(canvas,0,0,width,height);
-      return true;
+      if (engine) return engine.capture(context,width,height);
+      if (!handed || !ready) return false;
+      if (snap && performance.now()-snap.at<1500 && snap.bitmap.width===width && snap.bitmap.height===height) {
+        context.drawImage(snap.bitmap,0,0,width,height);
+        snap.bitmap.close();
+        snap = null;
+        return true;
+      }
+      send({ type: "capture", width, height });
+      return false;
     },
-    destroy() {
-      gone = true;
-      events.abort();
-      observer.disconnect();
-      visibility.disconnect();
-      cancelAnimationFrame(frame);
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
-    },
+    destroy,
   };
 }
 createEnergyScene.fillShape = FILL_SHAPE;

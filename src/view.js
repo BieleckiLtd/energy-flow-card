@@ -14,6 +14,7 @@ const LANE_FADE = 700;  // ms: a lane going away has faded (.ef-line's .55 s sli
 const LANE_GAP = 19;  // between neighbouring lanes on the wall, in the picture's own units
 const MOON_RADIUS = 22;
 const LOAD_LIMIT = 10000;  // ms: the 3D scene's readings show by then even if it has not drawn
+const ARRANGE_EVERY = 100;  // ms: how often the labels over the 3D scene are rearranged while its camera moves
 const HORIZON = -.27;  // the apparent centre is just below the horizon when the upper edge rises
 const GRID_FLOWS = ["grid", "grid2", "grid3", "grid4"];
 const EV_FLOWS = ["ev", "ev2", "ev3", "ev4"];
@@ -1343,11 +1344,13 @@ export class EnergyFlowView {
     this.rain?.sync();
     this.glare?.sync();
     this.drops?.sync();
+    this.scene?.pause(true);  // covered (a details sheet) or off the page: the 3D scene draws nothing either
   }
 
   resume() {
     if (!this.suspended) return;
     this.suspended = false;
+    this.scene?.pause(false);
     document.addEventListener("visibilitychange", this.onVisibility);
     this.observer?.observe(this.svg);
     addEventListener(EFFECTS_KEY, this.onEffects);
@@ -1457,7 +1460,19 @@ export class EnergyFlowView {
     // the picture's own custom properties, then what makes it a plain layer (a page's own svg rules kept off it)
     const style = `${this.svg.getAttribute("style") || ""};${LABEL_LAYER}`;
     if (top.getAttribute("style") !== style) top.setAttribute("style", style);
-    this.placeLeads();  // a label slid aside (or back) takes its leader to another place on its part
+    this.layLabelsSoon();  // a label slid aside (or back) takes its leader to another place on its part
+  }
+
+  // The leaders and the labels laid out once, when this task is done with them (readings, the root's classes, the
+  // labels' widths): each lay-out reads the page's layout, and one set of readings alone asked for three or four.
+  // Still before the page is drawn. The camera's own moves lay them out at once (placeLeads, from the scene's onView).
+  layLabelsSoon() {
+    if (this.labelsQueued) return;
+    this.labelsQueued = true;
+    queueMicrotask(() => {
+      this.labelsQueued = false;
+      if (!this.placeLeads()) this.arrangeLabels();
+    });
   }
 
   fitLabels() { if (this.labelBox?.offsetParent) this.fit(this.labelBox); }
@@ -1736,7 +1751,7 @@ export class EnergyFlowView {
       place.shift = shift;
       el.style.transform = shift ? `translateX(${shift}px)` : "";
     }
-    this.arrangeLabels();
+    this.layLabelsSoon();
   }
 
   applyEffects() {
@@ -1767,8 +1782,11 @@ export class EnergyFlowView {
       // left of the box or the sky and ground round it the camera would snap back as if the pointer had left.
       const frame = this.svg.parentNode.parentNode ?? this.svg.parentNode;
       try {
+        // It draws in a worker of its own where it can, so it found out it cannot draw at all only later (onFail):
+        // the picture again then, as when it cannot start here.
         this.scene = createEnergyScene(canvas, { light: !!this.cfg.light, pointer: frame, routes: this.sceneRoutes,
-          onView: () => this.placeLeads(), onProgress: (f) => this.loadProgress(f), ...this.sceneState });
+          onView: () => this.placeLeads(true), onProgress: (f) => this.loadProgress(f),
+          onFail: () => { this.sceneFailed = true; this.stage3d(); }, ...this.sceneState });
       } catch {
         this.sceneFailed = true;
         this.endLoading(true);
@@ -1783,6 +1801,7 @@ export class EnergyFlowView {
       this.liftLeads(true);
       this.sceneSwap();
       if (this.turned) this.scene.hold(...this.turned);
+      if (this.suspended) this.scene.pause(true);
     } else if (!want && this.scene) {
       this.sceneGone();
       this.sceneSwap();
@@ -1802,6 +1821,8 @@ export class EnergyFlowView {
     this.attr(this.svg, "opacity", this.scene ? 0 : 1);
     this.syncAnimations(true);
     if (this.svg.isConnected) this.updatePulses();
+    this.flushBeats();  // held back while the scene was up
+    this.alignBeats();
     if ("celsius" in this) this.temperature(this.celsius);
     this.drops?.retake();
   }
@@ -1864,6 +1885,8 @@ export class EnergyFlowView {
 
   sceneGone() {
     this.endLoading(true);
+    clearTimeout(this.arrangeTimer);
+    this.arrangeTimer = 0;
     if (!this.scene) return;
     this.scene.destroy();
     this.sceneResizer?.disconnect();
@@ -1905,9 +1928,13 @@ export class EnergyFlowView {
     this.placeLeads();
   }
 
-  placeLeads() {
+  // Whether it laid them out (over the 3D scene, once it has its size). turning: for the camera as it moves (the
+  // scene's onView), every frame of the move: the leaders and labels follow it at once, but which way round its leader
+  // each label sits is looked at again only every ARRANGE_EVERY ms of the move and as it comes to rest
+  // (arrangeLabels measures the labels, which makes the browser lay the page out there and then).
+  placeLeads(turning = false) {
     const anchors = this.leadsUp && this.scene?.anchors();
-    if (!anchors) return;
+    if (!anchors) return false;
     const corners = this.scene.doorway().map(([x,y]) => `${1170*x} ${1408*y}`);
     this.attr(this.part("ef-tap-garage"), "d", `M${corners.join("L")}Z`);
     for (const { el } of this.leads) {
@@ -1920,8 +1947,16 @@ export class EnergyFlowView {
       (this.leadShift ??= {})[el.id] = shift;
       this.slideWith(el.id);
     }
-    this.arrangeLabels();
+    if (turning) this.arrangeSoon();
+    else this.arrangeLabels();
     this.fadeWithLines(this.scene.labelFade ?? 1);
+    return true;
+  }
+
+  arrangeSoon() {
+    const wait = ARRANGE_EVERY - (performance.now() - (this.arrangedAt ?? -Infinity));
+    if (wait <= 0) this.arrangeLabels();
+    else this.arrangeTimer ||= setTimeout(() => { this.arrangeTimer = 0; this.arrangeLabels(); }, wait);
   }
 
   // Turned or tilted far enough that the scene fades its power lines out (scene.js, lineFade), the labels and their
@@ -1961,6 +1996,9 @@ export class EnergyFlowView {
   // fades out with its leader, not just some; they come back once there is room again. Room means 2 px between labels
   // for the way they sit now and 10 px for any other, so they neither flicker nor hop to and fro.
   arrangeLabels() {
+    clearTimeout(this.arrangeTimer);
+    this.arrangeTimer = 0;
+    this.arrangedAt = performance.now();
     if (!this.leadsUp) return;
     const scale = this.labelSvg?.getScreenCTM?.()?.a || 1, frame = this.svg.getBoundingClientRect(), margin = 3 * scale;
     const shown = [];
@@ -2338,8 +2376,10 @@ export class EnergyFlowView {
   // not at all while the pulse layer draws the pulses (each restart restyles the whole picture).
   restartBeats() { this.beatsDirty = true; }
 
+  // Not while the 3D scene is up: the picture is unseen and still under it, and a restart restyles all of it. Left to
+  // do, it is done as the picture comes back (sceneSwap).
   flushBeats() {
-    if (!this.beatsDirty) return;
+    if (!this.beatsDirty || this.scene) return;
     this.beatsDirty = false;
     if (this.svg.classList.contains("ef-gl")) return;
     this.svg.classList.add("ef-restart");
@@ -2350,7 +2390,7 @@ export class EnergyFlowView {
   // Every wire runs its own beat animation (cheaper than one on the whole picture); they all take their time from
   // the one clock, so a wire that appears joins in step with the others.
   alignBeats() {
-    if (this.svg.classList.contains("ef-gl")) return;
+    if (this.scene || this.svg.classList.contains("ef-gl")) return;  // nothing of the picture's moves under the scene
     if (!this.svg.getAnimations || !this.cycleDistance) return;
     const now = document.timeline?.currentTime ?? performance.now();
     for (const a of this.svg.getAnimations({ subtree: true })) {
