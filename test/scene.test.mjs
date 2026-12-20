@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ANCHORS, flowAnimator, houseRuns, orient, pace, project, RAIN_SLANT, SNOW_DRIFT, windAim, windDrive } from "../src/scene/scene.js";
+import { ANCHORS, arcFor, body, flowAnimator, houseRuns, orient, pace, project, RAIN_SLANT, skyPoint, SNOW_DRIFT, windAim, windDrive } from "../src/scene/scene.js";
 import { windPush, windStorm } from "../src/gpu-layer.js";
 import { shadowVertex } from "../src/scene/shaders.js";
 import { finishes, firMesh, garageBay, houseMesh, panelHeight, shutterPose } from "../src/scene/model.js";
@@ -276,4 +276,21 @@ test("the power lines cast no sun shadow, the house and the batteries do", () =>
   const cut = Number(shadowVertex.match(/id>([\d.]+)/)[1]);
   assert.ok(lines.every((id) => id > cut), "every power line is clipped from the shadow map");
   assert.ok(names.slice(0, first).every((_, id) => id < cut), "the house, roof and batteries still cast");
+});
+
+test("sun shadows align with the sun's position on the sky arc", () => {
+  const rest = camera();
+  const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const noon = body({ progress: .5, altitude: 14.2 });
+  assert.ok(Math.abs(Math.hypot(...noon.direction) - 1) < 1e-9, "unit light direction");
+  assert.ok(Math.abs(dot(noon.direction, noon.east)) < 1e-9, "east is orthogonal to light direction");
+  assert.ok(Math.abs(dot(noon.direction, rest.right)) < 1e-9, "midday light comes straight from behind the house");
+  assert.ok(Math.abs(skyPoint(arcFor(0), noon.az, noon.s)[0] - .5) < 1e-9, "midday disc stays centred");
+  // Winter noon shadow length follows the eased sky height instead of stretching 11 m+ across the yard.
+  const firShadow = 2.88 * Math.hypot(noon.direction[0], noon.direction[2]) / noon.direction[1];
+  assert.ok(firShadow > 4 && firShadow < 6, `winter noon fir shadow is moderate (${firShadow.toFixed(1)} m)`);
+  // Morning and afternoon cast symmetric shadows to the right and left.
+  const am = body({ progress: .25, altitude: 30 }), pm = body({ progress: .75, altitude: 30 });
+  assert.ok(dot(am.direction, rest.right) < -.3, "morning sun is to the left");
+  assert.ok(Math.abs(dot(am.direction, rest.right) + dot(pm.direction, rest.right)) < 1e-9, "morning and afternoon are symmetric");
 });

@@ -68,13 +68,15 @@ export function arcFor(wide) {
 }
 // Where a body stands on the arc, in the picture.
 export function skyPoint([horizon, rise, ease], azimuth, sinAltitude) {
-  return [.5+ARC.across*(azimuth+.19), horizon-rise*Math.sign(sinAltitude)*Math.abs(sinAltitude)**ease];
+  return [.5+ARC.across*(azimuth+Math.PI/4), horizon-rise*Math.sign(sinAltitude)*Math.abs(sinAltitude)**ease];
 }
-// A body's direction for the light, and its place along the arc.
+// A body's direction for the light, and its place along the arc. Centred on the
+// resting camera's view (-45°) and eased like the sky arc, so cast shadows align
+// with where the body stands in the sky.
 export function body({progress, altitude}) {
-  const az = (progress-.5)*Math.PI-.19, alt = radians(altitude);
-  const h = Math.cos(alt), s = Math.sin(alt);
-  return { direction: [Math.cos(az)*h,s,Math.sin(az)*h], east: [-Math.sin(az),0,Math.cos(az)], az, s };
+  const az = (progress-.5)*Math.PI-Math.PI/4, s = Math.sin(radians(altitude));
+  const y = Math.sign(s)*Math.abs(s)**ARC.ease, h = Math.sqrt(Math.max(0,1-y*y));
+  return { direction: [Math.cos(az)*h,y,Math.sin(az)*h], east: [-Math.sin(az),0,Math.cos(az)], az, s };
 }
 
 // Only sources allocated to the house participate. A zero height hides a run.
@@ -829,6 +831,7 @@ export function sceneEngine(canvas, post, init) {
   const state = { ...defaults, ...init.state };
   let values = uniforms(state), frame = 0, last = 0, due = 0, time = 0;
   let visible = !!init.visible, still = !!init.still, size = init.size ?? [0,0];
+  if (size[0] && size[1]) { canvas.width = size[0]; canvas.height = size[1]; }
   let cam = { yaw: 0, pitch: 0, zoom: 1, settled: true, ...init.camera }, turned = false, dirty = true;
   let drawn = 0;  // frames drawn (stats)
   // The page's clock (the readings' beatStart) to this one's: the pulses keep the picture's beat wherever they draw.

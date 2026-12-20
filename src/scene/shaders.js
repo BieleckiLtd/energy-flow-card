@@ -108,7 +108,7 @@ float glow(vec2 p) { return exp(-dot(p,p)); }
 `;
 
 // A panoramic sky shared by the backdrop and the materials, on the sky arc (ARC
-// above). South lies 11 degrees behind the ridge.
+// above). Midday lies straight behind the house along the resting view (-45°).
 export const atmosphere = `
 uniform float cover, storm;
 uniform vec4 moon; // position, illumination, tilt (radians)
@@ -125,7 +125,7 @@ vec3 nightLight(vec3 colour) {
 
 uniform vec3 arc; // the arc's horizon, height and easing for this frame (scene.js)
 vec2 skyUV(vec3 ray) {
-  return vec2(.5+${ARC.across}*(atan(ray.z,ray.x)+.19), arc.x-arc.y*sign(ray.y)*pow(abs(ray.y),arc.z));
+  return vec2(.5+${ARC.across}*(atan(ray.z,ray.x)+${Math.PI/4}), arc.x-arc.y*sign(ray.y)*pow(abs(ray.y),arc.z));
 }
 
 // Resolve the Moon as a lit sphere. The phase and rotation of the terminator
@@ -166,7 +166,7 @@ vec3 sky(vec2 p, float aspect, bool camera) {
   float blur = 1.204/size.y;
   vec2 d = (p-disc)*vec2(aspect,1.);
   float r = length(d);
-  vec3 beam = mix(vec3(1.,.712,.435),vec3(1.,.971,.926),smoothstep(.03,.46,source.y));
+  vec3 beam = mix(vec3(1.,.712,.435),vec3(1.,.971,.926),smoothstep(.03,.46,pow(max(0.,source.y),${(1/ARC.ease).toFixed(2)})));
   float clear = smoothstep(.4,1.,sun);
   float core = exp(-sq(r/.032));
   float bloom = .59*exp(-r*11.)+.235*exp(-r*4.);
