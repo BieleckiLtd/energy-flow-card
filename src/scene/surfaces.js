@@ -1,7 +1,120 @@
-import { finishes, trackDepth, bayWallZ, chargerX, chargerY, carZ, rearAxle, frontAxle, wheelRadius, archRadius } from "./model.js";
+import { finishes, trackDepth, bayWallZ, chargerX, chargerY, carZ, rearAxle, frontAxle, wheelRadius, archRadius, GLOW_REACH, meterBox } from "./model.js";
 import { common, atmosphere, moveShutter, strandLit } from "./shaders.js";
 
 export const names = Object.keys(finishes);
+const materialNames = names.map((name,i) => `const int M_${name} = ${i};`).join("\n");
+
+// A power line's pulse here, for its tube (surface, conduit) and its halo (glowFragment): its colour, lit to full by its
+// strongest channel and no further, so a colour stays itself (light added on top clipped both batteries' pulses to the
+// same pale cyan), and pushed a third further from its grey, so it burns vivid rather than pastel; and how strong it is
+// here, 0 to 1. Needs uv and mat.
+const pulseLight = `
+uniform vec4 flow; // signed intensities for solar, pack 1, pack 2 and grid
+uniform float homePulse;
+uniform vec3 pulseBeat; // distance since crossing, cycle distance, cycle parity
+uniform vec4 evMix;
+uniform vec3 evColor;
+uniform vec3 packPulse[2]; // each battery's own colour (the card's, or the more colourful of its chosen finishes)
+const vec3 gold = vec3(1.,.782,.24);
+const vec3 white = vec3(.96,.98,1.);
+// U is zero at the box. An incoming head reaches zero exactly as the
+// outgoing head leaves it. Modulo also allows several heads on the grid.
+float wirePulse(float direction) {
+  float behind = mod(pulseBeat.x-direction*uv.x,pulseBeat.y);
+  return smoothstep(0.,2.,behind)*(1.-smoothstep(4.,148.,behind));
+}
+vec4 pulseLight() {
+  float strength = mat==M_solar ? flow.x : mat==M_grid ? flow.w :
+    mat==M_pack1 ? flow.y : mat==M_pack2 ? flow.z : homePulse;
+  vec3 colour = mat==M_solar ? gold : mat==M_pack1 ? packPulse[0] : mat==M_pack2 ? packPulse[1] : white;
+  if (mat==M_home) {
+    if (uv.y<.5) colour = gold;
+    else if (uv.y<2.5) {
+      colour = packPulse[uv.y<1.5 ? 0 : 1];
+      // Select by the beat at the box when this pulse left. Its tail keeps
+      // the same colour even after the next pulse has started.
+      float launch = pulseBeat.z+floor((pulseBeat.x-uv.x)/pulseBeat.y);
+      int beat = int(mod(launch,2.));
+      colour = mix(colour,evColor,evMix[(uv.y<1.5 ? 0 : 2)+beat]);
+    }
+  }
+  vec3 vivid = colour/max(.001,max(colour.r,max(colour.g,colour.b)));
+  vivid = max(vec3(0.),mix(vec3(dot(vivid,vec3(.2126,.7152,.0722))),vivid,1.33));
+  vivid /= max(.001,max(vivid.r,max(vivid.g,vivid.b)));
+  return vec4(vivid,abs(strength)*wirePulse(sign(strength)));
+}`;
+
+// The power lines' halos (model.js, houseMesh's glow), placed as their tubes are (the house's lanes, battery 2, the
+// solar line's elbow). Each ribbon faces the camera: across the line as it is seen, it reaches GLOW_REACH past the
+// tube's outline on either side alike, and as far past each end. It then lies flat on the tube's back (towards the
+// wall or the ground it runs on), moved only along the line of sight, which in this parallel view leaves it where it is
+// on screen: in front of the wall, behind the meter box and the packs, which hide it as they hide the tube.
+// spot: across and along from the line's middle, metres; inner: the tube's half-width as seen, metres.
+export const glowVertex = `#version 300 es
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 tangent;
+layout(location=2) in vec2 tex;
+layout(location=3) in float id;
+layout(location=4) in vec2 corner;
+layout(location=5) in vec3 across;
+layout(location=6) in vec3 back;
+uniform vec3 right, up, eye, target;
+uniform vec2 size;
+uniform float width, pass, pack2;
+uniform vec4 houseY;
+uniform vec3 lift;
+out vec3 world;
+out vec2 uv, spot;
+out float inner;
+flat out int mat;
+void main() {
+  mat = int(id);
+  vec3 centre = position;
+  float height = mat==${names.indexOf("home")} ? houseY[int(tex.y)] : 1.;
+  if (height==0. || pack2<.5 && mat==${names.indexOf("pack2")}) {
+    gl_Position = vec4(0.,0.,2.,1.);
+    return;
+  }
+  if (mat==${names.indexOf("home")}) centre.y += height;
+  if (mat==${names.indexOf("solar")} && centre.y>2.05) centre += lift;
+  vec3 side = cross(tangent,eye);
+  float l = length(side);
+  side = l>1e-4 ? side/l : right;
+  vec3 b = dot(back,eye)>0. ? -back : back;
+  inner = abs(dot(across,side))+.03*abs(dot(normalize(cross(tangent,across)),side));
+  spot = corner*vec2(inner+${GLOW_REACH},${GLOW_REACH});
+  world = centre+side*spot.x+tangent*spot.y;
+  world += eye*clamp((dot(world-centre,b)-.026)/max(-dot(eye,b),.05),-.5,.5);
+  uv = tex;
+  vec3 p = world*vec3(1.,pass,1.)-target;
+  gl_Position = vec4(dot(p,right)*2./width, dot(p,up)*2./width*size.x/size.y, -dot(p,eye)/22.,1.);
+}`;
+// Added onto what lies behind, only outside the tube's outline (the tube itself burns, conduit): brightest at its edge,
+// falling off softly to nothing at the reach, rounded past the ends. It fades with the line (the grid's into the
+// distance, a house lane with its feed, all as the camera turns far), and in the light theme a little, where the wall
+// behind is pale.
+export const glowFragment = `#version 300 es
+precision highp float;
+${materialNames}
+in vec3 world;
+in vec2 uv, spot;
+in float inner;
+flat in int mat;
+uniform vec4 houseAlpha;
+uniform float lineFade, light;
+out vec4 pixel;
+${pulseLight}
+void main() {
+  vec2 past = vec2(max(abs(spot.x)-inner,0.),abs(spot.y));
+  float e = length(past)/${GLOW_REACH};
+  // Nothing over the tube (adding nothing rather than discarding, which costs a tiled GPU more).
+  float halo = .42*exp(-e*4.)*(1.-smoothstep(.45,1.,e))*step(1e-5,past.x+past.y);
+  vec4 lit = pulseLight();
+  float fade = lineFade*(1.-.35*light);
+  if (mat==M_grid) fade *= 1.-smoothstep(3.42,5.07,world.z);
+  if (mat==M_home) fade *= houseAlpha[int(uv.y+.5)];
+  pixel = vec4(lit.rgb*(lit.a*halo*fade),1.);
+}`;
 
 export const vertex = `#version 300 es
 layout(location=0) in vec3 position;
@@ -56,7 +169,7 @@ void main() {
 export const surface = `#version 300 es
 ${common}
 ${atmosphere}
-${names.map((name,i) => `const int M_${name} = ${i};`).join("\n")}
+${materialNames}
 in vec3 world, N, base;
 uniform vec3 colours[${names.length}];
 in vec2 uv;
@@ -64,13 +177,8 @@ flat in int mat;
 uniform vec3 lunar;
 uniform float pass;
 uniform vec2 charge;
-uniform vec4 flow; // signed intensities for solar, pack 1, pack 2 and grid
-uniform float homePulse;
 uniform vec4 houseAlpha;
-uniform vec3 pulseBeat; // distance since crossing, cycle distance, cycle parity
-uniform vec4 evMix;
 uniform vec2 evMotion; // direction and beat, negative holds a steady light
-uniform vec3 evColor;
 uniform vec2 wallbox;
 uniform float pack2;
 ${strandLit}
@@ -153,7 +261,7 @@ vec3 facade(vec3 col) {
     col *= 1.-.61*exp(-abs(world.y-2.4)*6.);
     col *= 1.-.73*shadow(world.xy-vec2(.84,.722),vec2(.41,.727),.078);
     col *= 1.-.73*pack2*shadow(world.xy-vec2(2.,.661),vec2(.38,.66),.078);
-    col *= 1.-.52*shadow(world.xy-vec2(3.098,1.271),vec2(.167,.337),.058);
+    col *= 1.-.52*shadow(world.xy-vec2(${meterBox.x+.018},${meterBox.y-.021}),vec2(.167,.337),.058);  // the meter box
     col *= 1.-.31*lineFade*exp(-sq((world.x-3.1)*11.));
     col *= 1.-.17*shadow(world.xy-vec2(6.02,1.375),vec2(.94,.725),.03);
     col += vec3(.027,.017,.008)*glow((world.xy-vec2(6.02,1.375))*.91);
@@ -167,46 +275,24 @@ vec3 facade(vec3 col) {
   return col;
 }
 
-uniform vec3 packPulse[2]; // each battery's own colour (the card's, or the more colourful of its chosen finishes)
-const vec3 gold = vec3(1.,.782,.24);
-const vec3 white = vec3(.96,.98,1.);
-// U is zero at the box. An incoming head reaches zero exactly as the
-// outgoing head leaves it. Modulo also allows several heads on the grid.
-float wirePulse(float direction) {
-  float behind = mod(pulseBeat.x-direction*uv.x,pulseBeat.y);
-  return smoothstep(0.,2.,behind)*(1.-smoothstep(4.,148.,behind));
-}
+${pulseLight}
 // The power lines are translucent tubes: the wall and the ground show through the faces turned to the eye, the sides
 // read denser, and each pulse glows inside with a light of its own, whatever the daylight, solid at its head (as the
-// picture's lanes). Nothing of it spills onto the wall, and no sunlight, shadow, glare, lamp, snow or fog falls on it:
-// only the sky's ambient light, as on the house out of the Sun (fill, from main), so its top and the side turned to
-// the open sky read lighter than its front and underside. The pulse keeps its own light, its colour whatever the hour,
-// but takes part of the same shading round the tube, so it reads as a lit bar and not a flat stripe.
+// picture's lanes). No sunlight, shadow, glare, lamp, snow or fog falls on a tube: only the sky's ambient light, as on
+// the house out of the Sun (fill, from main), so its top and the side turned to the open sky read lighter than its
+// front and underside. A pulse burns like a blade: white-hot towards its head, its own colour down its tail, with a
+// halo of that colour round it on the wall (glowFragment, drawn after). It keeps part of the tube's shading, so it
+// still reads as a lit bar and not a flat stripe.
 vec4 conduit(vec3 ambient, float fill, vec3 n, vec3 view) {
-  float strength = mat==M_solar ? flow.x : mat==M_grid ? flow.w :
-    mat==M_pack1 ? flow.y : mat==M_pack2 ? flow.z : homePulse;
-  vec3 colour = mat==M_solar ? gold : mat==M_pack1 ? packPulse[0] : mat==M_pack2 ? packPulse[1] : white;
-  if (mat==M_home) {
-    if (uv.y<.5) colour = gold;
-    else if (uv.y<2.5) {
-      colour = packPulse[uv.y<1.5 ? 0 : 1];
-      // Select by the beat at the box when this pulse left. Its tail keeps
-      // the same colour even after the next pulse has started.
-      float launch = pulseBeat.z+floor((pulseBeat.x-uv.x)/pulseBeat.y);
-      int beat = int(mod(launch,2.));
-      colour = mix(colour,evColor,evMix[(uv.y<1.5 ? 0 : 2)+beat]);
-    }
-  }
-  float pulse = abs(strength)*wirePulse(sign(strength));
+  vec4 lit = pulseLight();
+  vec3 vivid = lit.rgb;
+  float pulse = lit.a;
   float facing = clamp(dot(n,view),0.,1.);
   vec3 tube = ambient*(1.06+.26*facing);
   // The brightest face (towards the sky's fill, up and to the left) is 1, the front about .74 and the underside .7.
   float shade = 1.-.55*(1.-min(1.,fill/1.239));
-  // Lit to full by its strongest channel and no further, so a colour stays itself: light added on top clipped both
-  // batteries' pulses to the same pale cyan. Only the very head whitens, a little.
-  vec3 vivid = colour/max(.001,max(colour.r,max(colour.g,colour.b)));
-  vec3 glow = vivid*(.86+.14*pulse)*shade+.05*pulse*pulse*pulse;
-  return vec4(mix(tube,glow,pulse),mix(mix(.78,.4,facing),1.,sqrt(pulse)));
+  vec3 core = mix(vivid*(.95+.05*pulse)*mix(1.,shade,.75),vec3(mix(1.,shade,.4)),.5*pulse*pulse);
+  return vec4(mix(tube,core,pulse),mix(mix(.78,.4,facing),1.,sqrt(pulse)));
 }
 
 // A signed edge in metres, filtered down to the small dashboard view.

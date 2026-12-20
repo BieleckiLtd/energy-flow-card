@@ -1,6 +1,6 @@
-import { houseMesh, firMesh, finishes, garageBay, shutterPose, packFront, packLineY, lineGap, chargerX, chargerY, bayWallZ, carZ } from "./model.js";
+import { houseMesh, firMesh, finishes, garageBay, shutterPose, packFront, packLineY, lineGap, chargerX, chargerY, bayWallZ, carZ, GLOW_STRIDE } from "./model.js";
 import { ARC, GHOSTS, screenVertex, environment, optics, shadowVertex, depthOnly, cableVertices, bulbCount, strandVertex, strandFragment } from "./shaders.js";
-import { vertex, surface, names } from "./surfaces.js";
+import { vertex, surface, names, glowVertex, glowFragment } from "./surfaces.js";
 import { catalogue, starView, starVertex, starFragment } from "./stars.js";
 import { windPush, windStorm, WIND_EASE } from "../gpu-layer.js";
 import { RAIN_WIND } from "../skies.js";
@@ -497,6 +497,41 @@ function renderer(gl, { lunar, stars }, routes) {
   const vao = vertexArray(mesh.vertices);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,Uint16Array.from([...mesh.indices,...near]),gl.STATIC_DRAW);  // the occluders after
+  // The power lines' halos (glowVertex): their own ribbons, indices and program, made the first time one is drawn.
+  let halo, haloProgram;
+  // Only the lines carrying a pulse now: a house lane that is laid, battery 2 when it is there.
+  const flowOf = { [names.indexOf("solar")]: 0, [names.indexOf("pack1")]: 1, [names.indexOf("pack2")]: 2, [names.indexOf("grid")]: 3 };
+  function drawGlow(values) {
+    const lit = mesh.glowSpans.filter(({ id, lane }) => id in flowOf
+      ? values.flow[flowOf[id]] && (id!==names.indexOf("pack2") || values.pack2)
+      : values.homePulse && values.houseY[lane]);
+    if (!lit.length) return;
+    if (!halo) {
+      haloProgram = program(gl,glowVertex,glowFragment);
+      halo = gl.createVertexArray();
+      gl.bindVertexArray(halo);
+      gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER,mesh.glow,gl.STATIC_DRAW);
+      // middle, way along, U and V, material, place in the halo, wide side, back (model.js, ribbon)
+      for (const [i,count,offset] of [[0,3,0],[1,3,3],[2,2,12],[3,1,14],[4,2,15],[5,3,6],[6,3,9]]) {
+        gl.enableVertexAttribArray(i);
+        gl.vertexAttribPointer(i,count,gl.FLOAT,false,GLOW_STRIDE*4,offset*4);
+      }
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,mesh.glowIndices,gl.STATIC_DRAW);
+    }
+    haloProgram(values);
+    gl.bindVertexArray(halo);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE,gl.ONE);
+    for (const { start, count } of lit) gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_SHORT,start*2);
+    gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(true);
+    gl.disable(gl.DEPTH_TEST);
+    gl.bindVertexArray(null);
+  }
   let fir, firCount, strand;
   function drawFir() {
     if (!fir) {
@@ -680,6 +715,8 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.disable(gl.DEPTH_TEST);
     if (strung(values.strandRun)) drawLights(values,w);
     drawHouse(house,values,1,[from,to]);
+    // The pulses' halos, over the lines' depth: hidden inside the tubes and behind the meter box and the packs.
+    if (values.lineFade>0 && detail.level<2) drawGlow(values);  // not on Low
     if (values.sun>.4 && values.flare>0) {
       if (!detail.ghosts) return;
       gl.blendFunc(gl.ONE,gl.ONE);
@@ -723,6 +760,10 @@ export function createEnergyScene(canvas, options={}) {
     doorTime = now;
   }
   let yaw = 0, pitch = 0, aimX = 0, aimY = 0, lastMotion = 0, viewed = "", sized = false;
+  // The camera's zoom (state.zoom, from outside: 2 shows half the width), eased to as the turn is; and how far the
+  // view is zoomed from its frame's own (|ln| of the widths: the zoom, or state.width in the card's own crop).
+  let zoom = 1, zoomed = 0;
+  const zoomAim = () => state.zoom>0 ? state.zoom : 1;
   // The wind now, eased to the reading's over a few seconds (at once while held still), the way it last blew, and
   // how far it has carried the snow across and brought it down (seconds of still air's fall).
   let blow = null, way = 0, carried = 0, fallen = 0, drive = null;
@@ -741,7 +782,7 @@ export function createEnergyScene(canvas, options={}) {
   }
   // The camera moved or the frame changed size: the card lays its leader lines again (see anchors).
   function view() {
-    const key = `${yaw} ${pitch} ${canvas.width} ${canvas.height}`;
+    const key = `${yaw} ${pitch} ${canvas.width} ${canvas.height} ${zoom} ${state.width} ${state.target}`;
     if (key === viewed) return;
     viewed = key;
     options.onView?.();
@@ -839,7 +880,8 @@ export function createEnergyScene(canvas, options={}) {
     values.arc = arcFor(wide);
     values.disc = skyPoint(values.arc,solar.az,solar.s);
     [values.moon[0],values.moon[1]] = skyPoint(values.arc,lunar.az,lunar.s);
-    values.width = state.width ?? Math.max(10.05,aspect*(11.83-.56*wide));
+    let framed = Math.max(10.05,aspect*(11.83-.56*wide));
+    values.width = state.width ?? framed;
     values.target = state.target ?? [3.55,2.36,-5.33*wide];
     values.box = [0,1,0,1];
     const placed = state.fill && state.fillBox?.length===4, tall = state.fill && aspect<CARD_ASPECT;
@@ -847,12 +889,16 @@ export function createEnergyScene(canvas, options={}) {
       if (placed) boxFrame(values,aspect,state.fillBox);
       else if (tall) tallFrame(values,aspect);
       else fillFrame(values,aspect);
+      framed = values.width;
       // the Sun and Moon over the card's box, where they are in the card
       values.arc = arcFor(0);
       const [left,share,top,height] = values.box, inFrame = ([x,y]) => [left+share*x,top+height*y];
       values.disc = inFrame(skyPoint(values.arc,solar.az,solar.s));
       [values.moon[0],values.moon[1]] = inFrame(skyPoint(values.arc,lunar.az,lunar.s));
     }
+    // Zoomed about the frame's middle; the card's box stays where it is on the page, its parts moving within it.
+    values.width /= zoom;
+    zoomed = Math.abs(Math.log(framed/values.width));
     if (!drive) windNow(0,false);
     values.wind = [drive.lean,carried,fallen,drive.gale];
     values.drift = drive.carry/drive.fall;
@@ -889,25 +935,31 @@ export function createEnergyScene(canvas, options={}) {
   }
   // Turned or tilted far past the pointer's parallax, the power lines fade away (and the card's labels with them).
   const lineFade = () => (1-smooth(16,30,Math.abs(yaw)))*(1-smooth(16,30,Math.abs(pitch)));
+  // The card's labels fade with the lines, and also as the view zooms in or out from its frame's own: from about 4%
+  // either way, gone by about 20%. The lines stay.
+  const labelFade = () => lineFade()*(1-smooth(.04,.18,zoomed));
   function render(now) {
     frame = 0;
     if (!held && (!visible || document.hidden || still.matches)) {
       yaw = pitch = aimX = aimY = lastMotion = 0;
     }
+    if (still.matches || !visible || document.hidden) zoom = zoomAim();
     if (!draw || !visible || document.hidden || gl.isContextLost() || !canvas.width) return;
-    const orbiting = yaw!==aimX || pitch!==aimY;
+    const orbiting = yaw!==aimX || pitch!==aimY || zoom!==zoomAim();
     if (orbiting) {
       // Exponential easing is independent of input and display refresh rates.
       const dt = lastMotion ? now-lastMotion : 16;
       const blend = 1-Math.exp(-dt/115);
       yaw += (aimX-yaw)*blend;
       pitch += (aimY-pitch)*blend;
+      zoom += (zoomAim()-zoom)*blend;
       if (Math.abs(aimX-yaw)+Math.abs(aimY-pitch)<.012) {
         yaw = aimX;
         pitch = aimY;
       }
+      if (Math.abs(Math.log(zoom/zoomAim()))<.002) zoom = zoomAim();
     }
-    lastMotion = yaw===aimX && pitch===aimY ? 0 : now;
+    lastMotion = yaw===aimX && pitch===aimY && zoom===zoomAim() ? 0 : now;
     const gliding = placeWallbox(now);
     view();
     const { moving: busy, fps } = pace(values,state.detail);
@@ -976,10 +1028,13 @@ export function createEnergyScene(canvas, options={}) {
       if (detailOf(state)!==detail) resize();  // drawn at the new level's resolution
       refresh();
     },
+    // How far the power lines show for the camera now (1 at rest, 0 turned far).
+    get lineFade() { return lineFade(); },
+    // How far the card's labels show: with the lines, and faded out as the view zooms away from its frame's own. As of
+    // the last frame laid out (a drawn one, or anchors).
+    get labelFade() { return labelFade(); },
     // Turn and tilt the camera beyond the pointer's parallax (degrees from the resting view) and hold it there; null
     // gives the camera back to the pointer.
-    // How far the power lines show for the camera now (1 at rest, 0 turned far), for the labels to fade with them.
-    get lineFade() { return lineFade(); },
     hold(turn, tilt = 0) {
       held = turn==null ? null : [turn, Math.max(-state.elevation+2, Math.min(70-state.elevation, tilt))];
       centre();

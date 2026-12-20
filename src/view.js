@@ -498,6 +498,9 @@ class HeatShimmer {
 // An element that what is laid over it is placed against. Home Assistant makes a card (and the first readings go in)
 // before it is on the page, when nothing has a computed position yet: anything but a known one counts as static.
 // Otherwise the canvases are placed against some element outside the card and stay behind when the card moves.
+// The labels over the 3D scene fade out and back as the view turns far or zooms (fadeWithLines), rather than at once
+// when the camera jumps; hidden (no taps) only once faded, shown again at once.
+const LABEL_FADE = "opacity .25s,visibility .25s";
 // The labels' svg as a plain layer over the picture: SVG's own defaults, whatever the page's rules for svg say.
 const LABEL_LAYER = "position:absolute;left:0;top:0;width:100%;height:100%;display:block;overflow:visible;pointer-events:none;"
   + "fill:#000;stroke:none;stroke-width:1;stroke-linecap:butt;stroke-linejoin:miter;letter-spacing:normal";
@@ -1428,6 +1431,7 @@ export class EnergyFlowView {
     const box = this.labelBox = document.createElement("div");
     box.setAttribute("aria-hidden", "true");
     box.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none";
+    box.style.transition = LABEL_FADE;
     const top = this.labelSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     top.setAttribute("viewBox", "0 0 1170 1408");
     labels.style.pointerEvents = "auto";  // a tap on a label still opens its details
@@ -1849,7 +1853,7 @@ export class EnergyFlowView {
       box.style.opacity = "0";
       setTimeout(() => {
         box.remove();
-        for (const el of faded) el.style.transition = "";
+        for (const el of faded) el.style.transition = el === this.labelBox ? LABEL_FADE : "";
       }, 500);
     }
   }
@@ -1913,11 +1917,12 @@ export class EnergyFlowView {
       this.slideWith(el.id);
     }
     this.arrangeLabels();
-    this.fadeWithLines(this.scene.lineFade ?? 1);
+    this.fadeWithLines(this.scene.labelFade ?? 1);
   }
 
   // Turned or tilted far enough that the scene fades its power lines out (scene.js, lineFade), the labels and their
-  // leaders fade with them, as far; fully faded, they take no taps. 1: shown as they are.
+  // leaders fade with them, as far; zoomed in or out, they fade too, the lines staying (labelFade). Fully faded, they
+  // take no taps. 1: shown as they are.
   fadeWithLines(fade) {
     const box = this.labelBox;
     if (!box) return;

@@ -59,6 +59,10 @@ export const rearAxle = 1.035, frontAxle = 4.23, wheelRadius = .355, archRadius 
 export const panelHeight = .54, trackDepth = .265;
 export const packDepth = .16, packFront = packDepth+.012;
 export const packLineY = 1.414, lineGap = .15;
+// The power lines' halos (houseMesh's glow): floats per vertex, and how far each reaches past its tube's outline (m).
+export const GLOW_STRIDE = 17, GLOW_REACH = .07;
+// The meter box, centred on the power lines: halfway between the battery lines, as between the house's outer lanes.
+export const meterBox = { x: 3.08, y: packLineY-lineGap/2, halfWidth: .162, halfHeight: .329 };
 
 // In the gap past the window, inside the card's crop even when the phone tilts.
 export const firBase = [8.33,0,.73];
@@ -211,11 +215,41 @@ export function houseMesh(routes = {}) {
     }
   }
 
+  // Each power line's halo (scene.js, drawGlow): a ribbon down the line, which the vertex shader turns to face the
+  // camera and spreads to GLOW_REACH past the tube's outline on either side and past both ends. Per vertex
+  // (GLOW_STRIDE): the line's middle (3), its way along (3), its wide side, half its width long (3), its back (3, the
+  // way to the wall or the ground it runs on), the line's U and V (2), the material (1), and where the vertex lies in
+  // the halo (2: across, -1 or 1, and past an end, -1, 0 or 1). glowSpans: each line's run of glowIndices, to draw only
+  // the lines that carry a pulse.
+  const glow = [], glowIndices = [], glowSpans = [];
+  const resting = [-.68,.28,.68];  // towards the camera at rest (scene.js, orient): a line's back faces away from it
+  function ribbon(material, path, across, width) {
+    const id = materials.indexOf(material), first = glow.length/GLOW_STRIDE, start = glowIndices.length;
+    let along = 0;
+    path.forEach((p, i) => {
+      const incoming = i && unit(sub(p,path[i-1]));
+      const outgoing = i<path.length-1 && unit(sub(path[i+1],p));
+      const tangent = incoming && outgoing ? unit(add(incoming,outgoing)) : incoming || outgoing;
+      let back = unit(cross(tangent,across));
+      if (dot(back,resting) > 0) back = mul(back,-1);
+      if (i) along += Math.hypot(...sub(p,path[i-1]));
+      const ends = i === 0 ? [-1,0] : i === path.length-1 ? [0,1] : [0];
+      for (const past of ends) for (const side of [-1,1])
+        glow.push(...p, ...tangent, ...mul(across,width/2), ...back, along, 0, id, side, past);
+    });
+    const pairs = path.length+2;
+    for (let i=0; i<pairs-1; i++) {
+      const a = first+2*i;
+      glowIndices.push(a,a+1,a+3,a,a+3,a+2);
+    }
+    glowSpans.push({ id, lane: 0, start, count: glowIndices.length-start });
+  }
+
   // Sweep a rectangular section around the bends. Adjacent lengths meet on
   // the angle bisector. U counts picture units away from the meter box.
   // The pipe continues under its fittings, but the pulse runs edge to edge.
   function line(material, path, width, inset = 0, sharedScale) {
-    const thickness = .06, start = vertices.length;
+    const thickness = .06, start = vertices.length, glowStart = glow.length;
     const across = path[0][0] === path[1][0] ? X : Y;
     let along = 0, previous;
     path.forEach((p, i) => {
@@ -245,6 +279,8 @@ export function houseMesh(routes = {}) {
     });
     const scale = sharedScale ?? (routes[material] ?? 1)/(along-inset);
     for (let i=start+6; i<vertices.length; i+=9) vertices[i] = (vertices[i]-inset)*scale;
+    ribbon(material, path, across, width);
+    for (let i=glowStart+12; i<glow.length; i+=GLOW_STRIDE) glow[i] = (glow[i]-inset)*scale;
   }
 
   // Tile the outer wall around the openings. All inserts use the same local
@@ -385,28 +421,32 @@ export function houseMesh(routes = {}) {
   box("trim",[-.088,.031,entrance],[.89,.062,1.474],.009);
 
   // Solar string, home supply, two storage circuits and the service entrance.
-  const mx = 3.08, my = 1.292, halfWidth = .162, halfHeight = .329;
+  const { x: mx, y: my, halfWidth, halfHeight } = meterBox;
   const pack1X = .84, pack2X = 2, pack1Width = .826, pack2Width = .769;
   const point = (y,z) => [mx,y,z];
   // Lift the elbow towards the dimetric camera along its viewing direction.
   // It clears the lip of the eave without a second visible bend. The offset
   // tapers to zero where the straight section enters the fuse box.
-  const elbow = vertices.length;
+  const elbow = vertices.length, glowElbow = glow.length;
   // End the taper on the lid. Extending it inside the case let the lifted
   // front of the tube stick out through the face just below the top edge.
   line("solar",[point(my+halfHeight,.06),point(2.325,.06),point(2.364,.057),point(2.4,.046),
     point(2.43,.027),point(2.454,-.003),point(2.556,-.164)],.112);
-  for (let i=elbow; i<vertices.length; i+=9) {
-    if (vertices[i+1]<2) continue;
-    vertices[i] -= .218;
-    vertices[i+1] += .09;
-    vertices[i+2] += .218;
+  for (const [list,from,stride] of [[vertices,elbow,9],[glow,glowElbow,GLOW_STRIDE]]) {
+    for (let i=from; i<list.length; i+=stride) {
+      if (list[i+1]<2) continue;
+      list[i] -= .218;
+      list[i+1] += .09;
+      list[i+2] += .218;
+    }
   }
   // The second UV coordinate identifies solar, pack 1, pack 2 and grid.
   for (let lane=0; lane<4; lane++) {
-    const start = vertices.length;
+    const start = vertices.length, glowStart = glow.length;
     line("home", [[mx,0,.06],[5.018,0,.06]],.09,halfWidth);
     for (let i=start+7; i<vertices.length; i+=9) vertices[i] = lane;
+    for (let i=glowStart+13; i<glow.length; i+=GLOW_STRIDE) glow[i] = lane;
+    glowSpans.at(-1).lane = lane;
   }
   // Both pack fronts stand equally far out from the wall, hiding the same
   // extra length of pipe. Taking the difference cancels that overlap and
@@ -735,5 +775,6 @@ export function houseMesh(routes = {}) {
   for (const axle of [rearAxle,frontAxle]) for (const side of [-1,1]) wheel(axle,side,true);
   const flatEnd = indices.length;
   for (const axle of [rearAxle,frontAxle]) for (const side of [-1,1]) wheel(axle,side,false);
-  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices), interior, wheels, flatEnd };
+  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices), interior, wheels, flatEnd,
+    glow: new Float32Array(glow), glowIndices: new Uint16Array(glowIndices), glowSpans };
 }

@@ -2975,6 +2975,10 @@ const rearAxle = 1.035, frontAxle = 4.23, wheelRadius = .355, archRadius = .389;
 const panelHeight = .54, trackDepth = .265;
 const packDepth = .16, packFront = packDepth+.012;
 const packLineY = 1.414, lineGap = .15;
+// The power lines' halos (houseMesh's glow): floats per vertex, and how far each reaches past its tube's outline (m).
+const GLOW_STRIDE = 17, GLOW_REACH = .07;
+// The meter box, centred on the power lines: halfway between the battery lines, as between the house's outer lanes.
+const meterBox = { x: 3.08, y: packLineY-lineGap/2, halfWidth: .162, halfHeight: .329 };
 
 // In the gap past the window, inside the card's crop even when the phone tilts.
 const firBase = [8.33,0,.73];
@@ -3127,11 +3131,41 @@ function houseMesh(routes = {}) {
     }
   }
 
+  // Each power line's halo (scene.js, drawGlow): a ribbon down the line, which the vertex shader turns to face the
+  // camera and spreads to GLOW_REACH past the tube's outline on either side and past both ends. Per vertex
+  // (GLOW_STRIDE): the line's middle (3), its way along (3), its wide side, half its width long (3), its back (3, the
+  // way to the wall or the ground it runs on), the line's U and V (2), the material (1), and where the vertex lies in
+  // the halo (2: across, -1 or 1, and past an end, -1, 0 or 1). glowSpans: each line's run of glowIndices, to draw only
+  // the lines that carry a pulse.
+  const glow = [], glowIndices = [], glowSpans = [];
+  const resting = [-.68,.28,.68];  // towards the camera at rest (scene.js, orient): a line's back faces away from it
+  function ribbon(material, path, across, width) {
+    const id = materials.indexOf(material), first = glow.length/GLOW_STRIDE, start = glowIndices.length;
+    let along = 0;
+    path.forEach((p, i) => {
+      const incoming = i && unit(sub(p,path[i-1]));
+      const outgoing = i<path.length-1 && unit(sub(path[i+1],p));
+      const tangent = incoming && outgoing ? unit(add(incoming,outgoing)) : incoming || outgoing;
+      let back = unit(cross(tangent,across));
+      if (dot(back,resting) > 0) back = mul(back,-1);
+      if (i) along += Math.hypot(...sub(p,path[i-1]));
+      const ends = i === 0 ? [-1,0] : i === path.length-1 ? [0,1] : [0];
+      for (const past of ends) for (const side of [-1,1])
+        glow.push(...p, ...tangent, ...mul(across,width/2), ...back, along, 0, id, side, past);
+    });
+    const pairs = path.length+2;
+    for (let i=0; i<pairs-1; i++) {
+      const a = first+2*i;
+      glowIndices.push(a,a+1,a+3,a,a+3,a+2);
+    }
+    glowSpans.push({ id, lane: 0, start, count: glowIndices.length-start });
+  }
+
   // Sweep a rectangular section around the bends. Adjacent lengths meet on
   // the angle bisector. U counts picture units away from the meter box.
   // The pipe continues under its fittings, but the pulse runs edge to edge.
   function line(material, path, width, inset = 0, sharedScale) {
-    const thickness = .06, start = vertices.length;
+    const thickness = .06, start = vertices.length, glowStart = glow.length;
     const across = path[0][0] === path[1][0] ? X : Y;
     let along = 0, previous;
     path.forEach((p, i) => {
@@ -3161,6 +3195,8 @@ function houseMesh(routes = {}) {
     });
     const scale = sharedScale ?? (routes[material] ?? 1)/(along-inset);
     for (let i=start+6; i<vertices.length; i+=9) vertices[i] = (vertices[i]-inset)*scale;
+    ribbon(material, path, across, width);
+    for (let i=glowStart+12; i<glow.length; i+=GLOW_STRIDE) glow[i] = (glow[i]-inset)*scale;
   }
 
   // Tile the outer wall around the openings. All inserts use the same local
@@ -3301,28 +3337,32 @@ function houseMesh(routes = {}) {
   box("trim",[-.088,.031,entrance],[.89,.062,1.474],.009);
 
   // Solar string, home supply, two storage circuits and the service entrance.
-  const mx = 3.08, my = 1.292, halfWidth = .162, halfHeight = .329;
+  const { x: mx, y: my, halfWidth, halfHeight } = meterBox;
   const pack1X = .84, pack2X = 2, pack1Width = .826, pack2Width = .769;
   const point = (y,z) => [mx,y,z];
   // Lift the elbow towards the dimetric camera along its viewing direction.
   // It clears the lip of the eave without a second visible bend. The offset
   // tapers to zero where the straight section enters the fuse box.
-  const elbow = vertices.length;
+  const elbow = vertices.length, glowElbow = glow.length;
   // End the taper on the lid. Extending it inside the case let the lifted
   // front of the tube stick out through the face just below the top edge.
   line("solar",[point(my+halfHeight,.06),point(2.325,.06),point(2.364,.057),point(2.4,.046),
     point(2.43,.027),point(2.454,-.003),point(2.556,-.164)],.112);
-  for (let i=elbow; i<vertices.length; i+=9) {
-    if (vertices[i+1]<2) continue;
-    vertices[i] -= .218;
-    vertices[i+1] += .09;
-    vertices[i+2] += .218;
+  for (const [list,from,stride] of [[vertices,elbow,9],[glow,glowElbow,GLOW_STRIDE]]) {
+    for (let i=from; i<list.length; i+=stride) {
+      if (list[i+1]<2) continue;
+      list[i] -= .218;
+      list[i+1] += .09;
+      list[i+2] += .218;
+    }
   }
   // The second UV coordinate identifies solar, pack 1, pack 2 and grid.
   for (let lane=0; lane<4; lane++) {
-    const start = vertices.length;
+    const start = vertices.length, glowStart = glow.length;
     line("home", [[mx,0,.06],[5.018,0,.06]],.09,halfWidth);
     for (let i=start+7; i<vertices.length; i+=9) vertices[i] = lane;
+    for (let i=glowStart+13; i<glow.length; i+=GLOW_STRIDE) glow[i] = lane;
+    glowSpans.at(-1).lane = lane;
   }
   // Both pack fronts stand equally far out from the wall, hiding the same
   // extra length of pipe. Taking the difference cancels that overlap and
@@ -3651,7 +3691,8 @@ function houseMesh(routes = {}) {
   for (const axle of [rearAxle,frontAxle]) for (const side of [-1,1]) wheel(axle,side,true);
   const flatEnd = indices.length;
   for (const axle of [rearAxle,frontAxle]) for (const side of [-1,1]) wheel(axle,side,false);
-  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices), interior, wheels, flatEnd };
+  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices), interior, wheels, flatEnd,
+    glow: new Float32Array(glow), glowIndices: new Uint16Array(glowIndices), glowSpans };
 }
 
 
@@ -4037,6 +4078,119 @@ void main() {
 
 
 const names = Object.keys(finishes);
+const materialNames = names.map((name,i) => `const int M_${name} = ${i};`).join("\n");
+
+// A power line's pulse here, for its tube (surface, conduit) and its halo (glowFragment): its colour, lit to full by its
+// strongest channel and no further, so a colour stays itself (light added on top clipped both batteries' pulses to the
+// same pale cyan), and pushed a third further from its grey, so it burns vivid rather than pastel; and how strong it is
+// here, 0 to 1. Needs uv and mat.
+const pulseLight = `
+uniform vec4 flow; // signed intensities for solar, pack 1, pack 2 and grid
+uniform float homePulse;
+uniform vec3 pulseBeat; // distance since crossing, cycle distance, cycle parity
+uniform vec4 evMix;
+uniform vec3 evColor;
+uniform vec3 packPulse[2]; // each battery's own colour (the card's, or the more colourful of its chosen finishes)
+const vec3 gold = vec3(1.,.782,.24);
+const vec3 white = vec3(.96,.98,1.);
+// U is zero at the box. An incoming head reaches zero exactly as the
+// outgoing head leaves it. Modulo also allows several heads on the grid.
+float wirePulse(float direction) {
+  float behind = mod(pulseBeat.x-direction*uv.x,pulseBeat.y);
+  return smoothstep(0.,2.,behind)*(1.-smoothstep(4.,148.,behind));
+}
+vec4 pulseLight() {
+  float strength = mat==M_solar ? flow.x : mat==M_grid ? flow.w :
+    mat==M_pack1 ? flow.y : mat==M_pack2 ? flow.z : homePulse;
+  vec3 colour = mat==M_solar ? gold : mat==M_pack1 ? packPulse[0] : mat==M_pack2 ? packPulse[1] : white;
+  if (mat==M_home) {
+    if (uv.y<.5) colour = gold;
+    else if (uv.y<2.5) {
+      colour = packPulse[uv.y<1.5 ? 0 : 1];
+      // Select by the beat at the box when this pulse left. Its tail keeps
+      // the same colour even after the next pulse has started.
+      float launch = pulseBeat.z+floor((pulseBeat.x-uv.x)/pulseBeat.y);
+      int beat = int(mod(launch,2.));
+      colour = mix(colour,evColor,evMix[(uv.y<1.5 ? 0 : 2)+beat]);
+    }
+  }
+  vec3 vivid = colour/max(.001,max(colour.r,max(colour.g,colour.b)));
+  vivid = max(vec3(0.),mix(vec3(dot(vivid,vec3(.2126,.7152,.0722))),vivid,1.33));
+  vivid /= max(.001,max(vivid.r,max(vivid.g,vivid.b)));
+  return vec4(vivid,abs(strength)*wirePulse(sign(strength)));
+}`;
+
+// The power lines' halos (model.js, houseMesh's glow), placed as their tubes are (the house's lanes, battery 2, the
+// solar line's elbow). Each ribbon faces the camera: across the line as it is seen, it reaches GLOW_REACH past the
+// tube's outline on either side alike, and as far past each end. It then lies flat on the tube's back (towards the
+// wall or the ground it runs on), moved only along the line of sight, which in this parallel view leaves it where it is
+// on screen: in front of the wall, behind the meter box and the packs, which hide it as they hide the tube.
+// spot: across and along from the line's middle, metres; inner: the tube's half-width as seen, metres.
+const glowVertex = `#version 300 es
+layout(location=0) in vec3 position;
+layout(location=1) in vec3 tangent;
+layout(location=2) in vec2 tex;
+layout(location=3) in float id;
+layout(location=4) in vec2 corner;
+layout(location=5) in vec3 across;
+layout(location=6) in vec3 back;
+uniform vec3 right, up, eye, target;
+uniform vec2 size;
+uniform float width, pass, pack2;
+uniform vec4 houseY;
+uniform vec3 lift;
+out vec3 world;
+out vec2 uv, spot;
+out float inner;
+flat out int mat;
+void main() {
+  mat = int(id);
+  vec3 centre = position;
+  float height = mat==${names.indexOf("home")} ? houseY[int(tex.y)] : 1.;
+  if (height==0. || pack2<.5 && mat==${names.indexOf("pack2")}) {
+    gl_Position = vec4(0.,0.,2.,1.);
+    return;
+  }
+  if (mat==${names.indexOf("home")}) centre.y += height;
+  if (mat==${names.indexOf("solar")} && centre.y>2.05) centre += lift;
+  vec3 side = cross(tangent,eye);
+  float l = length(side);
+  side = l>1e-4 ? side/l : right;
+  vec3 b = dot(back,eye)>0. ? -back : back;
+  inner = abs(dot(across,side))+.03*abs(dot(normalize(cross(tangent,across)),side));
+  spot = corner*vec2(inner+${GLOW_REACH},${GLOW_REACH});
+  world = centre+side*spot.x+tangent*spot.y;
+  world += eye*clamp((dot(world-centre,b)-.026)/max(-dot(eye,b),.05),-.5,.5);
+  uv = tex;
+  vec3 p = world*vec3(1.,pass,1.)-target;
+  gl_Position = vec4(dot(p,right)*2./width, dot(p,up)*2./width*size.x/size.y, -dot(p,eye)/22.,1.);
+}`;
+// Added onto what lies behind, only outside the tube's outline (the tube itself burns, conduit): brightest at its edge,
+// falling off softly to nothing at the reach, rounded past the ends. It fades with the line (the grid's into the
+// distance, a house lane with its feed, all as the camera turns far), and in the light theme a little, where the wall
+// behind is pale.
+const glowFragment = `#version 300 es
+precision highp float;
+${materialNames}
+in vec3 world;
+in vec2 uv, spot;
+in float inner;
+flat in int mat;
+uniform vec4 houseAlpha;
+uniform float lineFade, light;
+out vec4 pixel;
+${pulseLight}
+void main() {
+  vec2 past = vec2(max(abs(spot.x)-inner,0.),abs(spot.y));
+  float e = length(past)/${GLOW_REACH};
+  // Nothing over the tube (adding nothing rather than discarding, which costs a tiled GPU more).
+  float halo = .42*exp(-e*4.)*(1.-smoothstep(.45,1.,e))*step(1e-5,past.x+past.y);
+  vec4 lit = pulseLight();
+  float fade = lineFade*(1.-.35*light);
+  if (mat==M_grid) fade *= 1.-smoothstep(3.42,5.07,world.z);
+  if (mat==M_home) fade *= houseAlpha[int(uv.y+.5)];
+  pixel = vec4(lit.rgb*(lit.a*halo*fade),1.);
+}`;
 
 const vertex = `#version 300 es
 layout(location=0) in vec3 position;
@@ -4091,7 +4245,7 @@ void main() {
 const surface = `#version 300 es
 ${common}
 ${atmosphere}
-${names.map((name,i) => `const int M_${name} = ${i};`).join("\n")}
+${materialNames}
 in vec3 world, N, base;
 uniform vec3 colours[${names.length}];
 in vec2 uv;
@@ -4099,13 +4253,8 @@ flat in int mat;
 uniform vec3 lunar;
 uniform float pass;
 uniform vec2 charge;
-uniform vec4 flow; // signed intensities for solar, pack 1, pack 2 and grid
-uniform float homePulse;
 uniform vec4 houseAlpha;
-uniform vec3 pulseBeat; // distance since crossing, cycle distance, cycle parity
-uniform vec4 evMix;
 uniform vec2 evMotion; // direction and beat, negative holds a steady light
-uniform vec3 evColor;
 uniform vec2 wallbox;
 uniform float pack2;
 ${strandLit}
@@ -4188,7 +4337,7 @@ vec3 facade(vec3 col) {
     col *= 1.-.61*exp(-abs(world.y-2.4)*6.);
     col *= 1.-.73*shadow(world.xy-vec2(.84,.722),vec2(.41,.727),.078);
     col *= 1.-.73*pack2*shadow(world.xy-vec2(2.,.661),vec2(.38,.66),.078);
-    col *= 1.-.52*shadow(world.xy-vec2(3.098,1.271),vec2(.167,.337),.058);
+    col *= 1.-.52*shadow(world.xy-vec2(${meterBox.x+.018},${meterBox.y-.021}),vec2(.167,.337),.058);  // the meter box
     col *= 1.-.31*lineFade*exp(-sq((world.x-3.1)*11.));
     col *= 1.-.17*shadow(world.xy-vec2(6.02,1.375),vec2(.94,.725),.03);
     col += vec3(.027,.017,.008)*glow((world.xy-vec2(6.02,1.375))*.91);
@@ -4202,46 +4351,24 @@ vec3 facade(vec3 col) {
   return col;
 }
 
-uniform vec3 packPulse[2]; // each battery's own colour (the card's, or the more colourful of its chosen finishes)
-const vec3 gold = vec3(1.,.782,.24);
-const vec3 white = vec3(.96,.98,1.);
-// U is zero at the box. An incoming head reaches zero exactly as the
-// outgoing head leaves it. Modulo also allows several heads on the grid.
-float wirePulse(float direction) {
-  float behind = mod(pulseBeat.x-direction*uv.x,pulseBeat.y);
-  return smoothstep(0.,2.,behind)*(1.-smoothstep(4.,148.,behind));
-}
+${pulseLight}
 // The power lines are translucent tubes: the wall and the ground show through the faces turned to the eye, the sides
 // read denser, and each pulse glows inside with a light of its own, whatever the daylight, solid at its head (as the
-// picture's lanes). Nothing of it spills onto the wall, and no sunlight, shadow, glare, lamp, snow or fog falls on it:
-// only the sky's ambient light, as on the house out of the Sun (fill, from main), so its top and the side turned to
-// the open sky read lighter than its front and underside. The pulse keeps its own light, its colour whatever the hour,
-// but takes part of the same shading round the tube, so it reads as a lit bar and not a flat stripe.
+// picture's lanes). No sunlight, shadow, glare, lamp, snow or fog falls on a tube: only the sky's ambient light, as on
+// the house out of the Sun (fill, from main), so its top and the side turned to the open sky read lighter than its
+// front and underside. A pulse burns like a blade: white-hot towards its head, its own colour down its tail, with a
+// halo of that colour round it on the wall (glowFragment, drawn after). It keeps part of the tube's shading, so it
+// still reads as a lit bar and not a flat stripe.
 vec4 conduit(vec3 ambient, float fill, vec3 n, vec3 view) {
-  float strength = mat==M_solar ? flow.x : mat==M_grid ? flow.w :
-    mat==M_pack1 ? flow.y : mat==M_pack2 ? flow.z : homePulse;
-  vec3 colour = mat==M_solar ? gold : mat==M_pack1 ? packPulse[0] : mat==M_pack2 ? packPulse[1] : white;
-  if (mat==M_home) {
-    if (uv.y<.5) colour = gold;
-    else if (uv.y<2.5) {
-      colour = packPulse[uv.y<1.5 ? 0 : 1];
-      // Select by the beat at the box when this pulse left. Its tail keeps
-      // the same colour even after the next pulse has started.
-      float launch = pulseBeat.z+floor((pulseBeat.x-uv.x)/pulseBeat.y);
-      int beat = int(mod(launch,2.));
-      colour = mix(colour,evColor,evMix[(uv.y<1.5 ? 0 : 2)+beat]);
-    }
-  }
-  float pulse = abs(strength)*wirePulse(sign(strength));
+  vec4 lit = pulseLight();
+  vec3 vivid = lit.rgb;
+  float pulse = lit.a;
   float facing = clamp(dot(n,view),0.,1.);
   vec3 tube = ambient*(1.06+.26*facing);
   // The brightest face (towards the sky's fill, up and to the left) is 1, the front about .74 and the underside .7.
   float shade = 1.-.55*(1.-min(1.,fill/1.239));
-  // Lit to full by its strongest channel and no further, so a colour stays itself: light added on top clipped both
-  // batteries' pulses to the same pale cyan. Only the very head whitens, a little.
-  vec3 vivid = colour/max(.001,max(colour.r,max(colour.g,colour.b)));
-  vec3 glow = vivid*(.86+.14*pulse)*shade+.05*pulse*pulse*pulse;
-  return vec4(mix(tube,glow,pulse),mix(mix(.78,.4,facing),1.,sqrt(pulse)));
+  vec3 core = mix(vivid*(.95+.05*pulse)*mix(1.,shade,.75),vec3(mix(1.,shade,.4)),.5*pulse*pulse);
+  return vec4(mix(tube,core,pulse),mix(mix(.78,.4,facing),1.,sqrt(pulse)));
 }
 
 // A signed edge in metres, filtered down to the small dashboard view.
@@ -5039,6 +5166,41 @@ function renderer(gl, { lunar, stars }, routes) {
   const vao = vertexArray(mesh.vertices);
   gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
   gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,Uint16Array.from([...mesh.indices,...near]),gl.STATIC_DRAW);  // the occluders after
+  // The power lines' halos (glowVertex): their own ribbons, indices and program, made the first time one is drawn.
+  let halo, haloProgram;
+  // Only the lines carrying a pulse now: a house lane that is laid, battery 2 when it is there.
+  const flowOf = { [names.indexOf("solar")]: 0, [names.indexOf("pack1")]: 1, [names.indexOf("pack2")]: 2, [names.indexOf("grid")]: 3 };
+  function drawGlow(values) {
+    const lit = mesh.glowSpans.filter(({ id, lane }) => id in flowOf
+      ? values.flow[flowOf[id]] && (id!==names.indexOf("pack2") || values.pack2)
+      : values.homePulse && values.houseY[lane]);
+    if (!lit.length) return;
+    if (!halo) {
+      haloProgram = program(gl,glowVertex,glowFragment);
+      halo = gl.createVertexArray();
+      gl.bindVertexArray(halo);
+      gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER,mesh.glow,gl.STATIC_DRAW);
+      // middle, way along, U and V, material, place in the halo, wide side, back (model.js, ribbon)
+      for (const [i,count,offset] of [[0,3,0],[1,3,3],[2,2,12],[3,1,14],[4,2,15],[5,3,6],[6,3,9]]) {
+        gl.enableVertexAttribArray(i);
+        gl.vertexAttribPointer(i,count,gl.FLOAT,false,GLOW_STRIDE*4,offset*4);
+      }
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,mesh.glowIndices,gl.STATIC_DRAW);
+    }
+    haloProgram(values);
+    gl.bindVertexArray(halo);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE,gl.ONE);
+    for (const { start, count } of lit) gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_SHORT,start*2);
+    gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(true);
+    gl.disable(gl.DEPTH_TEST);
+    gl.bindVertexArray(null);
+  }
   let fir, firCount, strand;
   function drawFir() {
     if (!fir) {
@@ -5222,6 +5384,8 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.disable(gl.DEPTH_TEST);
     if (strung(values.strandRun)) drawLights(values,w);
     drawHouse(house,values,1,[from,to]);
+    // The pulses' halos, over the lines' depth: hidden inside the tubes and behind the meter box and the packs.
+    if (values.lineFade>0 && detail.level<2) drawGlow(values);  // not on Low
     if (values.sun>.4 && values.flare>0) {
       if (!detail.ghosts) return;
       gl.blendFunc(gl.ONE,gl.ONE);
@@ -5265,6 +5429,10 @@ function createEnergyScene(canvas, options={}) {
     doorTime = now;
   }
   let yaw = 0, pitch = 0, aimX = 0, aimY = 0, lastMotion = 0, viewed = "", sized = false;
+  // The camera's zoom (state.zoom, from outside: 2 shows half the width), eased to as the turn is; and how far the
+  // view is zoomed from its frame's own (|ln| of the widths: the zoom, or state.width in the card's own crop).
+  let zoom = 1, zoomed = 0;
+  const zoomAim = () => state.zoom>0 ? state.zoom : 1;
   // The wind now, eased to the reading's over a few seconds (at once while held still), the way it last blew, and
   // how far it has carried the snow across and brought it down (seconds of still air's fall).
   let blow = null, way = 0, carried = 0, fallen = 0, drive = null;
@@ -5283,7 +5451,7 @@ function createEnergyScene(canvas, options={}) {
   }
   // The camera moved or the frame changed size: the card lays its leader lines again (see anchors).
   function view() {
-    const key = `${yaw} ${pitch} ${canvas.width} ${canvas.height}`;
+    const key = `${yaw} ${pitch} ${canvas.width} ${canvas.height} ${zoom} ${state.width} ${state.target}`;
     if (key === viewed) return;
     viewed = key;
     options.onView?.();
@@ -5381,7 +5549,8 @@ function createEnergyScene(canvas, options={}) {
     values.arc = arcFor(wide);
     values.disc = skyPoint(values.arc,solar.az,solar.s);
     [values.moon[0],values.moon[1]] = skyPoint(values.arc,lunar.az,lunar.s);
-    values.width = state.width ?? Math.max(10.05,aspect*(11.83-.56*wide));
+    let framed = Math.max(10.05,aspect*(11.83-.56*wide));
+    values.width = state.width ?? framed;
     values.target = state.target ?? [3.55,2.36,-5.33*wide];
     values.box = [0,1,0,1];
     const placed = state.fill && state.fillBox?.length===4, tall = state.fill && aspect<CARD_ASPECT;
@@ -5389,12 +5558,16 @@ function createEnergyScene(canvas, options={}) {
       if (placed) boxFrame(values,aspect,state.fillBox);
       else if (tall) tallFrame(values,aspect);
       else fillFrame(values,aspect);
+      framed = values.width;
       // the Sun and Moon over the card's box, where they are in the card
       values.arc = arcFor(0);
       const [left,share,top,height] = values.box, inFrame = ([x,y]) => [left+share*x,top+height*y];
       values.disc = inFrame(skyPoint(values.arc,solar.az,solar.s));
       [values.moon[0],values.moon[1]] = inFrame(skyPoint(values.arc,lunar.az,lunar.s));
     }
+    // Zoomed about the frame's middle; the card's box stays where it is on the page, its parts moving within it.
+    values.width /= zoom;
+    zoomed = Math.abs(Math.log(framed/values.width));
     if (!drive) windNow(0,false);
     values.wind = [drive.lean,carried,fallen,drive.gale];
     values.drift = drive.carry/drive.fall;
@@ -5431,25 +5604,31 @@ function createEnergyScene(canvas, options={}) {
   }
   // Turned or tilted far past the pointer's parallax, the power lines fade away (and the card's labels with them).
   const lineFade = () => (1-smooth(16,30,Math.abs(yaw)))*(1-smooth(16,30,Math.abs(pitch)));
+  // The card's labels fade with the lines, and also as the view zooms in or out from its frame's own: from about 4%
+  // either way, gone by about 20%. The lines stay.
+  const labelFade = () => lineFade()*(1-smooth(.04,.18,zoomed));
   function render(now) {
     frame = 0;
     if (!held && (!visible || document.hidden || still.matches)) {
       yaw = pitch = aimX = aimY = lastMotion = 0;
     }
+    if (still.matches || !visible || document.hidden) zoom = zoomAim();
     if (!draw || !visible || document.hidden || gl.isContextLost() || !canvas.width) return;
-    const orbiting = yaw!==aimX || pitch!==aimY;
+    const orbiting = yaw!==aimX || pitch!==aimY || zoom!==zoomAim();
     if (orbiting) {
       // Exponential easing is independent of input and display refresh rates.
       const dt = lastMotion ? now-lastMotion : 16;
       const blend = 1-Math.exp(-dt/115);
       yaw += (aimX-yaw)*blend;
       pitch += (aimY-pitch)*blend;
+      zoom += (zoomAim()-zoom)*blend;
       if (Math.abs(aimX-yaw)+Math.abs(aimY-pitch)<.012) {
         yaw = aimX;
         pitch = aimY;
       }
+      if (Math.abs(Math.log(zoom/zoomAim()))<.002) zoom = zoomAim();
     }
-    lastMotion = yaw===aimX && pitch===aimY ? 0 : now;
+    lastMotion = yaw===aimX && pitch===aimY && zoom===zoomAim() ? 0 : now;
     const gliding = placeWallbox(now);
     view();
     const { moving: busy, fps } = pace(values,state.detail);
@@ -5518,10 +5697,13 @@ function createEnergyScene(canvas, options={}) {
       if (detailOf(state)!==detail) resize();  // drawn at the new level's resolution
       refresh();
     },
+    // How far the power lines show for the camera now (1 at rest, 0 turned far).
+    get lineFade() { return lineFade(); },
+    // How far the card's labels show: with the lines, and faded out as the view zooms away from its frame's own. As of
+    // the last frame laid out (a drawn one, or anchors).
+    get labelFade() { return labelFade(); },
     // Turn and tilt the camera beyond the pointer's parallax (degrees from the resting view) and hold it there; null
     // gives the camera back to the pointer.
-    // How far the power lines show for the camera now (1 at rest, 0 turned far), for the labels to fade with them.
-    get lineFade() { return lineFade(); },
     hold(turn, tilt = 0) {
       held = turn==null ? null : [turn, Math.max(-state.elevation+2, Math.min(70-state.elevation, tilt))];
       centre();
@@ -6055,6 +6237,9 @@ class HeatShimmer {
 // An element that what is laid over it is placed against. Home Assistant makes a card (and the first readings go in)
 // before it is on the page, when nothing has a computed position yet: anything but a known one counts as static.
 // Otherwise the canvases are placed against some element outside the card and stay behind when the card moves.
+// The labels over the 3D scene fade out and back as the view turns far or zooms (fadeWithLines), rather than at once
+// when the camera jumps; hidden (no taps) only once faded, shown again at once.
+const LABEL_FADE = "opacity .25s,visibility .25s";
 // The labels' svg as a plain layer over the picture: SVG's own defaults, whatever the page's rules for svg say.
 const LABEL_LAYER = "position:absolute;left:0;top:0;width:100%;height:100%;display:block;overflow:visible;pointer-events:none;"
   + "fill:#000;stroke:none;stroke-width:1;stroke-linecap:butt;stroke-linejoin:miter;letter-spacing:normal";
@@ -6985,6 +7170,7 @@ class EnergyFlowView {
     const box = this.labelBox = document.createElement("div");
     box.setAttribute("aria-hidden", "true");
     box.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none";
+    box.style.transition = LABEL_FADE;
     const top = this.labelSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
     top.setAttribute("viewBox", "0 0 1170 1408");
     labels.style.pointerEvents = "auto";  // a tap on a label still opens its details
@@ -7406,7 +7592,7 @@ class EnergyFlowView {
       box.style.opacity = "0";
       setTimeout(() => {
         box.remove();
-        for (const el of faded) el.style.transition = "";
+        for (const el of faded) el.style.transition = el === this.labelBox ? LABEL_FADE : "";
       }, 500);
     }
   }
@@ -7470,11 +7656,12 @@ class EnergyFlowView {
       this.slideWith(el.id);
     }
     this.arrangeLabels();
-    this.fadeWithLines(this.scene.lineFade ?? 1);
+    this.fadeWithLines(this.scene.labelFade ?? 1);
   }
 
   // Turned or tilted far enough that the scene fades its power lines out (scene.js, lineFade), the labels and their
-  // leaders fade with them, as far; fully faded, they take no taps. 1: shown as they are.
+  // leaders fade with them, as far; zoomed in or out, they fade too, the lines staying (labelFade). Fully faded, they
+  // take no taps. 1: shown as they are.
   fadeWithLines(fade) {
     const box = this.labelBox;
     if (!box) return;

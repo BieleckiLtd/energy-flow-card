@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DETAILS, ghostBoxes, linesSpan, occluders } from "../src/scene/scene.js";
 import { GHOSTS } from "../src/scene/shaders.js";
-import { houseMesh, finishes } from "../src/scene/model.js";
+import { houseMesh, finishes, meterBox } from "../src/scene/model.js";
 
 test("High keeps the resolution, the mirror and the ghosts it had, at up to 60 frames a second", () => {
   assert.deepEqual(DETAILS.high, { level: 0, density: 1, cap: 2.5, pixels: 2.2e6, mirror: 1, fps: [60, 15, 8], orbit: Infinity, ghosts: true });
@@ -52,10 +52,11 @@ test("every 3D power line measures its picture route from the edge of the box", 
   assert.deepEqual(range("solar"), [0, routes.solar]);
   // The solar elbow must finish on the lid, clear of the chamfer at the front.
   const solar = Object.keys(finishes).indexOf("solar");
+  const lid = meterBox.y+meterBox.halfHeight;
   for (let i=0; i<vertices.length; i+=9) if (vertices[i+8] === solar) {
-    assert.ok(vertices[i+1] >= 1.621 - 1e-6);
+    assert.ok(vertices[i+1] >= lid - 1e-6);
     if (vertices[i+6] === 0) {
-      assert.ok(Math.abs(vertices[i+1] - 1.621) < 1e-6);
+      assert.ok(Math.abs(vertices[i+1] - lid) < 1e-6);
       assert.ok(vertices[i+2] < .11 - .009);
     }
   }
