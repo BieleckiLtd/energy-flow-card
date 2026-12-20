@@ -1,6 +1,6 @@
-import { houseMesh, firMesh, finishes, garageBay, shutterPose, packFront, packLineY, lineGap, chargerX, chargerY, bayWallZ, carZ, GLOW_STRIDE } from "./model.js";
+import { houseMesh, firMesh, finishes, garageBay, shutterPose, packFront, packLineY, lineGap, chargerX, chargerY, bayWallZ, carZ, GLOW_STRIDE, GLOW_REACH, BOX_CROSS } from "./model.js";
 import { ARC, GHOSTS, screenVertex, environment, optics, shadowVertex, depthOnly, cableVertices, bulbCount, strandVertex, strandFragment } from "./shaders.js";
-import { vertex, surface, names, glowVertex, glowFragment } from "./surfaces.js";
+import { vertex, surface, names, glowVertex, glowFragment, bloomVertex, bloomFragment } from "./surfaces.js";
 import { catalogue, starView, starVertex, starFragment } from "./stars.js";
 import { windPush, windStorm, WIND_EASE } from "../gpu-layer.js";
 import { RAIN_WIND } from "../skies.js";
@@ -46,11 +46,14 @@ const looks = { // cloud cover, direct visibility, rain
 // the picture is drawn at, up to cap and to about pixels in all. mirror: the floor's mirrored pass, as a share of
 // High's size (0: none, the floor reflects nothing). Their shaders also differ (DETAIL in shaders.js): fewer cloud
 // octaves on Medium and Low. fps: while power flows or rain or snow falls, on a starry night, otherwise; orbit:
-// while the camera follows the pointer. ghosts: the lens ghosts under a clear Sun.
+// while the camera follows the pointer (the page steps the camera and lays the card's labels out no more often
+// either). ghosts: the lens ghosts under a clear Sun. tilt: whether the camera leans with the device's tilt: a phone
+// in the hand never holds still, so with it the scene and its labels never rest. High's pixels take in a 2880 by 1800
+// screen whole: drawn smaller and scaled up to it, the picture was soft and its lines' edges stepped.
 export const DETAILS = {
-  high:   { level: 0, density: 1,  cap: 2.5,  pixels: 2.2e6, mirror: 1,  fps: [60,15,8], orbit: Infinity, ghosts: true },
-  medium: { level: 1, density: .8, cap: 2,    pixels: 1.3e6, mirror: .5, fps: [30,12,8], orbit: 30,       ghosts: true },
-  low:    { level: 2, density: .6, cap: 1.25, pixels: 5e5,   mirror: 0,  fps: [20,10,5], orbit: 20,       ghosts: false },
+  high:   { level: 0, density: 1,  cap: 2.5,  pixels: 5e6,   mirror: 1,  fps: [60,15,8], orbit: Infinity, ghosts: true,  tilt: true },
+  medium: { level: 1, density: .8, cap: 2,    pixels: 1.3e6, mirror: .5, fps: [30,12,8], orbit: 30,       ghosts: true,  tilt: true },
+  low:    { level: 2, density: .6, cap: 1.25, pixels: 5e5,   mirror: 0,  fps: [20,10,5], orbit: 20,       ghosts: false, tilt: false },
 };
 const detailOf = state => DETAILS[state.detail] ?? DETAILS.high;
 
@@ -577,10 +580,99 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE,gl.ONE);
     for (const { start, count } of lit) gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_SHORT,start*2);
+    drawBlooms(values,lit);  // over the tubes
     gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(true);
     gl.disable(gl.DEPTH_TEST);
     gl.bindVertexArray(null);
+  }
+  // The blooms round the pulses' heads (bloomFragment): a strip for each head, laid out here each frame. It is cut
+  // across its line every few centimetres from the bloom's nose back to the end of its tail, each cut square to the
+  // line as that is seen there, so the bloom follows the line round a bend (one flat shape pointed off the pipe just
+  // after one). Inside a bend tighter than the bloom is wide, neighbouring cuts would cross and the strip fold over
+  // itself into spikes, so there a cut ends where it meets its neighbour: the cuts fan out from the bend's middle.
+  // Each end of a cut is then moved along the line of sight onto a plane 4 cm in front of the tube's middle, parallel
+  // to the wall or the ground the tube runs on: in front of the tube, behind the fronts of the meter box and the
+  // packs. Per corner (BLOOM_STRIDE): its place (3), bloomVertex's place (4) and line (3).
+  const BLOOM_STRIDE = 10, BLOOM_CUTS = 16, solarLine = names.indexOf("solar");
+  let bloomProgram, bloomArray, bloomBuffer;
+  function drawBlooms(values, lit) {
+    const [beat,cycle] = values.pulseBeat, { eye, right, up } = values;
+    if (!(cycle>0)) return;
+    const dot = (a,b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+    const corners = [];
+    for (const { id, lane, path, us, across, width, scale } of lit) {
+      const home = !(id in flowOf), way = Math.sign(home ? values.homePulse : values.flow[flowOf[id]]);
+      if (!way) continue;
+      // Where the line is at a U, and which of its lengths that is on.
+      const at = u => {
+        let i = 1;
+        while (i<us.length-1 && us[i]<u) i++;
+        const f = (u-us[i-1])/(us[i]-us[i-1] || 1);  // past either end, straight on
+        const p = path[i-1].map((v,k) => v+(path[i][k]-v)*f);
+        if (home) p[1] += values.houseY[lane];
+        else if (id===solarLine && p[1]>2.05) values.lift.forEach((v,k) => p[k] += v);
+        return [p,i];
+      };
+      const reach = width/2+2*GLOW_REACH, last = us.at(-1);
+      // A head is where the pulse's distance behind it is 0 (wirePulse): every cycle along the line. One running
+      // away from the meter box is behind by its wait in the box (model.js, BOX_CROSS).
+      const first = way>0 ? ((beat-BOX_CROSS*scale)%cycle+cycle)%cycle : cycle-beat;
+      for (let u = first; u<=last; u += cycle) {
+        const tail = 2.5*reach+.06, nose = reach/1.8, cuts = [];
+        let square;
+        for (const a of [nose,nose/2,0,...Array.from({ length: BLOOM_CUTS },(_,k) => -tail*(k+1)/BLOOM_CUTS)]) {
+          const here = u+way*a*scale, [middle,i] = at(here);  // a: metres ahead of the head
+          const length = path[i].map((v,k) => (v-path[i-1][k])*way);  // the way the pulse runs here
+          const seen = [dot(length,right),dot(length,up)], span = Math.hypot(...seen);
+          // across the line as it is seen (seen end on: as at the cut before)
+          if (span>1e-4) square = [-seen[1]/span,seen[0]/span];
+          if (!square) continue;
+          let front = [length[1]*across[2]-length[2]*across[1],length[2]*across[0]-length[0]*across[2],
+            length[0]*across[1]-length[1]*across[0]];
+          const size = Math.hypot(...front)*Math.sign(dot(front,eye) || 1);
+          front = front.map(v => v/size);  // out of the tube's face, towards the eye
+          cuts.push({ a, here, middle, square, front, at: [dot(middle,right),dot(middle,up)], reach: [reach,reach] });
+        }
+        // Where a cut meets the one before it, on the picture: neither reaches further that side.
+        for (let k=1; k<cuts.length; k++) {
+          const p = cuts[k-1], q = cuts[k], d = [q.at[0]-p.at[0],q.at[1]-p.at[1]];
+          const turn = p.square[1]*q.square[0]-p.square[0]*q.square[1];
+          if (Math.abs(turn)<1e-5) continue;
+          const far = (q.square[0]*d[1]-q.square[1]*d[0])/turn, near = (p.square[0]*d[1]-p.square[1]*d[0])/turn;
+          if (far*near<=0) continue;
+          const side = far>0 ? 1 : 0;
+          p.reach[side] = Math.min(p.reach[side],Math.abs(far));
+          q.reach[side] = Math.min(q.reach[side],Math.abs(near));
+        }
+        const strip = cuts.map(({ a, here, middle, square, front, reach: [low,high] }) => [-low,high].map(c => {
+          const offset = right.map((v,k) => (v*square[0]+up[k]*square[1])*c);
+          const t = (.04-dot(offset,front))/Math.max(dot(eye,front),.05);
+          return [...middle.map((v,k) => v+offset[k]+eye[k]*t),a,c,reach,here,u-way*.5,lane,id];
+        }));
+        for (let k=1; k<strip.length; k++) {
+          const [a,b] = strip[k-1], [c,d] = strip[k];
+          corners.push(...a,...b,...d,...a,...d,...c);
+        }
+      }
+    }
+    if (!corners.length) return;
+    if (!bloomProgram) {
+      bloomProgram = program(gl,bloomVertex,bloomFragment);
+      bloomArray = gl.createVertexArray();
+      bloomBuffer = gl.createBuffer();
+      gl.bindVertexArray(bloomArray);
+      gl.bindBuffer(gl.ARRAY_BUFFER,bloomBuffer);
+      for (const [i,count,offset] of [[0,3,0],[1,4,3],[2,3,7]]) {
+        gl.enableVertexAttribArray(i);
+        gl.vertexAttribPointer(i,count,gl.FLOAT,false,BLOOM_STRIDE*4,offset*4);
+      }
+    }
+    bloomProgram(values);
+    gl.bindVertexArray(bloomArray);
+    gl.bindBuffer(gl.ARRAY_BUFFER,bloomBuffer);
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(corners),gl.DYNAMIC_DRAW);
+    gl.drawArrays(gl.TRIANGLES,0,corners.length/BLOOM_STRIDE);
   }
   let fir, firCount, strand;
   function drawFir() {
@@ -705,6 +797,8 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.colorMask(true,true,true,true);
   }
   return (values, detail) => {
+    values.lineLag = mesh.lineLag;  // the pulses' wait in the meter box (surfaces.js, wirePulse)
+    values.homeLag = mesh.homeLag;
     const [w,h] = values.size;
     const end = values.opening ? mesh.flatEnd : mesh.interior;
     const { house, sky, overlay } = programs(detail);
@@ -831,10 +925,11 @@ export function cameraFrame(values, state, size, yaw, pitch, zoom) {
 //   capture { width, height }: a frame drawn now, back as a picture that size (in a worker)
 //   destroy
 // and it answers with post: progress { f }, ready { ready }, failed, captured { bitmap }.
-// init: { state, routes, size, camera, visible, still, origin (the page's time origin), assets (sceneBytes) }.
+// init: { state, routes, size, camera, visible, still, origin (the page's time origin), assets (sceneBytes), smooth }.
 // Null where it cannot draw WebGL 2.
 export function sceneEngine(canvas, post, init) {
-  const gl = canvas.getContext("webgl2",{alpha:false,antialias:true,powerPreference:"low-power"});
+  // init.smooth false: no anti-aliasing (low detail). A context is made with it or without, for good.
+  const gl = canvas.getContext("webgl2",{alpha:false,antialias:init.smooth!==false,powerPreference:"low-power"});
   if (!gl) return null;
   // Frames as the display shows them; a worker with no requestAnimationFrame of its own keeps time by the clock.
   const nextFrame = typeof requestAnimationFrame==="function" ? requestAnimationFrame : f => setTimeout(() => f(performance.now()),16);
@@ -1116,6 +1211,9 @@ const workable = canvas => typeof SCENE_WORKER==="string" && typeof Worker==="fu
 export function createEnergyScene(canvas, options={}) {
   const { pointer: pointerOption, routes, onView, onProgress, onFail, worker: allowWorker, ...initial } = options;
   const state = { ...defaults, ...initial };
+  // Anti-aliased edges at medium and high detail; low goes without (a fifth to a third less to draw on a weak GPU).
+  // The canvas's context is made one way or the other, so this is the detail the scene starts at (smooth, below).
+  const antialias = detailOf(state).level<2;
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   let gone = false, ready = false, sized = false, size = [0,0];
   let intersecting = false, paused = false;
@@ -1156,7 +1254,7 @@ export function createEnergyScene(canvas, options={}) {
   }
   const asked = new Map();  // stats asked for, by id
   const start = () => ({ state, routes, size, camera: camera(), visible: shown(), still: still.matches,
-    origin: performance.timeOrigin, assets: sceneBytes() });
+    origin: performance.timeOrigin, assets: sceneBytes(), smooth: antialias });
   function onPage() {
     engine = sceneEngine(canvas,hear,start());
     if (!engine) throw Error("WebGL 2 unavailable");
@@ -1197,9 +1295,13 @@ export function createEnergyScene(canvas, options={}) {
 
   // The camera eases to its aim on this page, a step a frame while it moves, and the engine draws what it is sent.
   function sendCamera() { send({ type: "camera", camera: camera() }); }
-  let sent = "";
+  let sent = "", stepped = 0;
   function step(now) {
     loop = 0;
+    // While it moves, no more often than the engine draws the move (the detail's orbit rate): each step lays the
+    // card's labels and leaders out again on the page.
+    if (lastMotion && now-stepped<1000/detailOf(state).orbit-FRAME_EARLY) return kick();
+    stepped = now;
     const visible = shown();
     if (!held && (!visible || still.matches)) yaw = pitch = aimX = aimY = lastMotion = 0;
     if (still.matches || !visible) zoom = zoomAim();
@@ -1248,7 +1350,7 @@ export function createEnergyScene(canvas, options={}) {
   const tilt = { rest: null, aim: null, at: 0, angle: 0 };
   function tilted(event) {
     if (event.beta==null || event.gamma==null) return;
-    if (held || still.matches || state.orbit===false) { tilt.rest = tilt.aim = null; return; }
+    if (held || still.matches || state.orbit===false || !detailOf(state).tilt) { tilt.rest = tilt.aim = null; return; }
     const angle = screen.orientation?.angle ?? window.orientation ?? 0;
     const { beta: b, gamma: g } = event;
     // Across and down the screen as it is turned now, in degrees.
@@ -1309,7 +1411,7 @@ export function createEnergyScene(canvas, options={}) {
   listen(pointer,"pointermove",follow);
   listen(pointer,"pointerleave",centre);
   listen(window,"deviceorientation",tilted);
-  if (globalThis.DeviceOrientationEvent?.requestPermission) listen(pointer,"pointerup",e => { if (e.pointerType!=="mouse") askTilt(); });
+  if (globalThis.DeviceOrientationEvent?.requestPermission) listen(pointer,"pointerup",e => { if (e.pointerType!=="mouse" && detailOf(state).tilt) askTilt(); });
   listen(pointer,"pointercancel",centre);
   listen(window,"blur",() => { tilt.rest = tilt.aim = null; centre(); });
   listen(document,"visibilitychange",showing);
@@ -1338,6 +1440,8 @@ export function createEnergyScene(canvas, options={}) {
   }
   return {
     get ready() { return ready; },
+    // Whether it draws anti-aliased: settled when it was made, by the detail it started at.
+    get smooth() { return antialias; },
     // Where the scene draws: "worker", "page", or "" while that is being found out.
     get drawing() { return gone ? "" : handed ? "worker" : engine ? "page" : ""; },
     // How many frames it has drawn, and at what size (for the lab, and for measuring): a promise, null if it is not
@@ -1353,7 +1457,10 @@ export function createEnergyScene(canvas, options={}) {
       const detail = detailOf(state);
       Object.assign(state,patch);
       send({ type: "state", patch });
-      if (detailOf(state)!==detail) resize();  // drawn at the new level's resolution
+      if (detailOf(state)!==detail) {
+        resize();  // drawn at the new level's resolution
+        if (tilt.aim && !detailOf(state).tilt) { tilt.rest = tilt.aim = null; centre(); }
+      }
       if ("zoom" in patch) kick();
       view();
     },

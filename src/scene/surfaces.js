@@ -1,4 +1,4 @@
-import { finishes, trackDepth, bayWallZ, chargerX, chargerY, carZ, rearAxle, frontAxle, wheelRadius, archRadius, GLOW_REACH, meterBox, gridCut } from "./model.js";
+import { finishes, trackDepth, bayWallZ, chargerX, chargerY, carZ, rearAxle, frontAxle, wheelRadius, archRadius, GLOW_REACH, meterBox, gridCut, garageBay } from "./model.js";
 import { common, atmosphere, moveShutter, growFir, strandLit } from "./shaders.js";
 
 export const names = Object.keys(finishes);
@@ -17,15 +17,22 @@ uniform vec3 evColor;
 uniform vec3 packPulse[2]; // each battery's own colour (the card's, or the more colourful of its chosen finishes)
 const vec3 gold = vec3(1.,.782,.24);
 const vec3 white = vec3(.96,.98,1.);
-// U is zero at the box. An incoming head reaches zero exactly as the
-// outgoing head leaves it. Modulo also allows several heads on the grid.
+uniform vec4 lineLag; // an outgoing pulse's wait in the meter box, as U: solar, pack 1, pack 2, grid (model.js, lags)
+uniform float homeLag; // and the house lanes'
+float boxLag() {
+  return mat==M_solar ? lineLag.x : mat==M_pack1 ? lineLag.y : mat==M_pack2 ? lineLag.z : mat==M_grid ? lineLag.w : homeLag;
+}
+// U is zero at the box. An incoming head reaches zero as the beat does; the outgoing head leaves it boxLag later, the
+// time the pulse takes to cross the box. Modulo also allows several heads on the grid.
 float wirePulse(float direction) {
-  float behind = mod(pulseBeat.x-direction*uv.x,pulseBeat.y);
+  float behind = mod(pulseBeat.x-direction*uv.x-max(direction,0.)*boxLag(),pulseBeat.y);
   return smoothstep(0.,2.,behind)*(1.-smoothstep(4.,148.,behind));
 }
-vec4 pulseLight() {
-  float strength = mat==M_solar ? flow.x : mat==M_grid ? flow.w :
-    mat==M_pack1 ? flow.y : mat==M_pack2 ? flow.z : homePulse;
+float pulseStrength() {
+  return mat==M_solar ? flow.x : mat==M_grid ? flow.w : mat==M_pack1 ? flow.y : mat==M_pack2 ? flow.z : homePulse;
+}
+// The colour of the pulse that is at u along this line.
+vec3 pulseColour(float u) {
   vec3 colour = mat==M_solar ? gold : mat==M_pack1 ? packPulse[0] : mat==M_pack2 ? packPulse[1] : white;
   if (mat==M_home) {
     if (uv.y<.5) colour = gold;
@@ -33,15 +40,30 @@ vec4 pulseLight() {
       colour = packPulse[uv.y<1.5 ? 0 : 1];
       // Select by the beat at the box when this pulse left. Its tail keeps
       // the same colour even after the next pulse has started.
-      float launch = pulseBeat.z+floor((pulseBeat.x-uv.x)/pulseBeat.y);
+      float launch = pulseBeat.z+floor((pulseBeat.x-u-homeLag)/pulseBeat.y);
       int beat = int(mod(launch,2.));
       colour = mix(colour,evColor,evMix[(uv.y<1.5 ? 0 : 2)+beat]);
     }
   }
   vec3 vivid = colour/max(.001,max(colour.r,max(colour.g,colour.b)));
   vivid = max(vec3(0.),mix(vec3(dot(vivid,vec3(.2126,.7152,.0722))),vivid,1.33));
-  vivid /= max(.001,max(vivid.r,max(vivid.g,vivid.b)));
-  return vec4(vivid,abs(strength)*wirePulse(sign(strength)));
+  return vivid/max(.001,max(vivid.r,max(vivid.g,vivid.b)));
+}
+vec4 pulseLight() {
+  float strength = pulseStrength();
+  return vec4(pulseColour(uv.x),abs(strength)*wirePulse(sign(strength)));
+}
+// The solar line's top runs up over the eave and on under the array's lowest row (model.js). It is drawn in front of
+// the roof at every turn of the camera, so the roof's edge never cuts it; the panels hide its end, which is worked out
+// here: how much of the line shows at w, 0 where the sight line through it (toEye: the way to the eye) meets the
+// lowest frames (the foot of their lower edge, 3.387 m down the slope from the ridge and .094 m above it; model.js,
+// roof), 1 clear of them, a pixel's width between.
+float solarShown(vec3 w, vec3 toEye) {
+  const vec3 normal = vec3(0.,.859855,.510538), down = vec3(0.,-.510538,.859855);
+  vec3 r = w-vec3(0.,4.24,${garageBay.centre});
+  float t = (dot(r,normal)-.094)/max(dot(toEye,normal),.05);
+  float edge = dot(r-t*toEye,down)-3.387;
+  return clamp(edge/max(fwidth(edge),1e-5)+.5,0.,1.);
 }`;
 
 // The power lines' halos (model.js, houseMesh's glow), placed as their tubes are (the house's lanes, battery 2, the
@@ -102,18 +124,78 @@ in float inner;
 flat in int mat;
 uniform vec4 houseAlpha;
 uniform float lineFade, light;
+uniform vec3 eye;
 out vec4 pixel;
 ${pulseLight}
 void main() {
   vec2 past = vec2(max(abs(spot.x)-inner,0.),abs(spot.y));
+  // Nothing over the tube (adding nothing rather than discarding, which costs a tiled GPU more), but for a pixel inside
+  // its outline, where it fades out: the tube's own depth hides it there, sample by sample, so the two meet as smoothly
+  // as the tube's edge is drawn. Cut off sharply at the outline, pixel by pixel, the halo left dark notches along it.
+  float over = max(clamp((abs(spot.x)-inner)/max(fwidth(spot.x),1e-6)+1.,0.,1.),clamp(abs(spot.y)/max(fwidth(spot.y),1e-6),0.,1.));
   float e = length(past)/${GLOW_REACH};
-  // Nothing over the tube (adding nothing rather than discarding, which costs a tiled GPU more).
-  float halo = .42*exp(-e*4.)*(1.-smoothstep(.45,1.,e))*step(1e-5,past.x+past.y);
+  float halo = .42*exp(-e*4.)*(1.-smoothstep(.45,1.,e))*over;
   vec4 lit = pulseLight();
   float fade = lineFade*(1.-.35*light);
   if (mat==M_grid) fade *= 1.-smoothstep(3.42,5.07,world.z);
   if (mat==M_home) fade *= houseAlpha[int(uv.y+.5)];
+  float shown = solarShown(world,eye);
+  if (mat==M_solar) fade *= shown;
   pixel = vec4(lit.rgb*(lit.a*halo*fade),1.);
+}`;
+
+// The bloom round each pulse's head: a teardrop of the pulse's colour, added over the tube and the wall alike, so it
+// brightens the head too. The halo above keeps to the wall and ends square at the head, which alone left the head's
+// front bare. Each is a shape of its own, laid out where its head is now (scene.js, drawBlooms), not part of the
+// line's ribbon: that folds over itself inside a tight bend, where a glow this wide broke into spikes.
+// place: metres ahead of the head and across it, as seen; how far the bloom reaches across; and the line's U there
+// (below 0 the line is inside the meter box). line: a U just inside the head (its colour's), the lane, the material.
+export const bloomVertex = `#version 300 es
+layout(location=0) in vec3 position;
+layout(location=1) in vec4 place;
+layout(location=2) in vec3 line;
+uniform vec3 right, up, eye, target;
+uniform vec2 size;
+uniform float width, pass;
+out vec3 world;
+out vec4 spot;
+out vec2 uv;
+flat out int mat;
+void main() {
+  mat = int(line.z);
+  uv = line.xy;
+  spot = place;
+  world = position;
+  vec3 p = world*vec3(1.,pass,1.)-target;
+  gl_Position = vec4(dot(p,right)*2./width, dot(p,up)*2./width*size.x/size.y, -dot(p,eye)/22.,1.);
+}`;
+// Round before its middle, which lies 4 cm inside the pulse: there it closes in a little over half its reach, so it
+// hugs the head's front and does not run on down the line. Behind, it is drawn out to a point two and a half times its
+// reach back, fading as it narrows. It stops where the line goes into the meter box, so it does not light the box, and
+// fades with its line as the halo does.
+export const bloomFragment = `#version 300 es
+precision highp float;
+${materialNames}
+in vec3 world;
+in vec4 spot;
+in vec2 uv;
+flat in int mat;
+uniform vec4 houseAlpha;
+uniform float lineFade, light;
+uniform vec3 eye;
+out vec4 pixel;
+${pulseLight}
+void main() {
+  float reach = spot.z, along = -spot.x-.04;
+  float back = clamp(along/(2.5*reach),0.,1.);
+  float r = along>0. ? abs(spot.y)/(reach*max(1.-back,1e-3)) : length(vec2(spot.y,1.8*along))/reach;
+  float glare = .5*exp(-3.5*r*r)*(1.-smoothstep(.6,1.,r))*pow(1.-back,1.5)*clamp(spot.w/max(fwidth(spot.w),1e-6)+.5,0.,1.);
+  float fade = lineFade*(1.-.35*light);
+  if (mat==M_grid) fade *= 1.-smoothstep(3.42,5.07,world.z);
+  if (mat==M_home) fade *= houseAlpha[int(uv.y+.5)];
+  float shown = solarShown(world,eye);
+  if (mat==M_solar) fade *= shown;
+  pixel = vec4(pulseColour(uv.x)*(abs(pulseStrength())*glare*fade),1.);
 }`;
 
 export const vertex = `#version 300 es
@@ -392,6 +474,7 @@ void main() {
     discard;
   vec3 n = normalize(N);
   vec3 view = eye*vec3(1.,pass,1.);
+  float shown = solarShown(world,view);
   float beam = daylightAt(world+.012*n);
   float key = max(0.,dot(n,source))*beam;
   float fill = .83+.246*n.y-.409*n.x-.179*n.z;
@@ -510,6 +593,7 @@ void main() {
     vec4 line = conduit(base*fill*skyTint,fill,n,view);
     col = line.rgb;
     alpha = line.a;
+    if (mat==M_solar) alpha *= shown;
   }
   // Illumination from the strip under the porch, evaluated in metres.
   bool wire = mat>=M_solar;

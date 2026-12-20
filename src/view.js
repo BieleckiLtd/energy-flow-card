@@ -1771,6 +1771,9 @@ export class EnergyFlowView {
   // unseen and still: it keeps the layout, the labels' places and the taps.
   stage3d() {
     const want = this.cfg?.scene === "3d" && !this.sceneFailed && typeof WebGL2RenderingContext === "function";
+    // Low detail draws without anti-aliasing, which a scene is made with or without: one made for the other is made
+    // again (not for a level only being tried in the question, whose picks stay quick).
+    if (want && this.scene && !this.trial && this.scene.smooth !== (this.level !== "low")) this.sceneGone();
     if (want && !this.scene) {
       const canvas = document.createElement("canvas");
       canvas.className = "ef-scene";
@@ -1786,7 +1789,7 @@ export class EnergyFlowView {
         // the picture again then, as when it cannot start here.
         this.scene = createEnergyScene(canvas, { light: !!this.cfg.light, pointer: frame, routes: this.sceneRoutes,
           onView: () => this.placeLeads(true), onProgress: (f) => this.loadProgress(f),
-          onFail: () => { this.sceneFailed = true; this.stage3d(); }, ...this.sceneState });
+          onFail: () => { this.sceneFailed = true; this.stage3d(); }, ...this.sceneState, detail: this.level });
       } catch {
         this.sceneFailed = true;
         this.endLoading(true);
@@ -2680,7 +2683,7 @@ export class EnergyFlowView {
 
   // Animations started while the picture rests (by readings, or by a timer below once a slide is over) pause too.
   restAgain() {
-    if (!this.pulsesRun()) this.syncAnimations(true);
+    if (!this.pulsesRun() || this.scene) this.syncAnimations(true);  // under the 3D scene the picture is unseen
   }
 
   // Home's other loads (pool, A/C...), listed above its label: [{ name, power (W), entity }]. A load drawing less than

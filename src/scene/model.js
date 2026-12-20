@@ -66,6 +66,10 @@ export const packLineY = 1.414, lineGap = .15;
 export const GLOW_STRIDE = 17, GLOW_REACH = .07;
 // The meter box, centred on the power lines: halfway between the battery lines, as between the house's outer lanes.
 export const meterBox = { x: 3.08, y: packLineY-lineGap/2, halfWidth: .162, halfHeight: .329 };
+// How far a pulse has to go inside the meter box, from where it goes in at one side to where it comes out at another
+// (m): a pulse leaving the box waits as long as that takes at its own line's speed (houseMesh's lags), rather than
+// starting out the moment the ones coming in arrive.
+export const BOX_CROSS = meterBox.halfWidth+meterBox.halfHeight;
 // Off grid, the grid's pipe is cut where it runs on the ground, a red cross lying over the cut (houseMesh): the cut's
 // middle (z) and half its length (m).
 export const gridCut = { z: 1.7, half: .2 };
@@ -228,6 +232,7 @@ export function houseMesh(routes = {}) {
   // the halo (2: across, -1 or 1, and past an end, -1, 0 or 1). glowSpans: each line's run of glowIndices, to draw only
   // the lines that carry a pulse.
   const glow = [], glowIndices = [], glowSpans = [];
+  const lags = {};  // each line's wait in the meter box as U (BOX_CROSS), for surfaces.js, wirePulse
   const resting = [-.68,.28,.68];  // towards the camera at rest (scene.js, orient): a line's back faces away from it
   function ribbon(material, path, across, width) {
     const id = materials.indexOf(material), first = glow.length/GLOW_STRIDE, start = glowIndices.length;
@@ -257,36 +262,55 @@ export function houseMesh(routes = {}) {
   function line(material, path, width, inset = 0, sharedScale) {
     const thickness = .06, start = vertices.length, glowStart = glow.length;
     const across = path[0][0] === path[1][0] ? X : Y;
-    let along = 0, previous;
-    path.forEach((p, i) => {
+    let along = 0;
+    const tangents = [], reaches = [0];
+    const sections = path.map((p, i) => {
       const incoming = i && unit(sub(p,path[i-1]));
       const outgoing = i<path.length-1 && unit(sub(path[i+1],p));
-      const tangent = incoming && outgoing ? unit(add(incoming,outgoing)) : incoming || outgoing;
+      const tangent = tangents[i] = incoming && outgoing ? unit(add(incoming,outgoing)) : incoming || outgoing;
+      if (i) reaches[i] = Math.hypot(...sub(p,path[i-1]));
       const side = mul(across, width/2);
       const depth = mul(cross(tangent,across), thickness/(2*dot(tangent,incoming || outgoing)));
-      const section = [add(add(p,side),depth), add(sub(p,side),depth),
-                       sub(sub(p,side),depth), sub(add(p,side),depth)];
-      if (!i) face(material,section,mul(tangent,-1),0);
+      return [add(add(p,side),depth), add(sub(p,side),depth), sub(sub(p,side),depth), sub(add(p,side),depth)];
+    });
+    // A bend is a run of short flat lengths. Each lit by its own face's normal, the bend showed a seam at every joint;
+    // so where two lengths meet, a face takes the normal between theirs, and the light turns evenly round the bend. A
+    // long straight run keeps its own normal to its very end (a length over three times its neighbour's), or it would
+    // shade from one end to the other.
+    const flat = (i,j) => unit(cross(sub(sections[i-1][(j+1)%4],sections[i-1][j]),unit(sub(path[i],path[i-1]))));
+    const turned = (i,j) => {
+      const before = i>0 && flat(i,j), after = i<path.length-1 && flat(i+1,j);
+      if (!before || !after) return before || after;
+      return reaches[i]>3*reaches[i+1] ? before : reaches[i+1]>3*reaches[i] ? after : unit(add(before,after));
+    };
+    path.forEach((p, i) => {
+      const section = sections[i], previous = sections[i-1];
+      if (!i) face(material,section,mul(tangents[i],-1),0);
       else {
-        const end = along+Math.hypot(...sub(p,path[i-1]));
+        const end = along+reaches[i];
         for (let j=0; j<4; j++) {
           const k = (j+1)%4;
-          const n = unit(cross(sub(previous[k],previous[j]),incoming));
-          const a = vertex(previous[j],n,material,along,0);
-          const b = vertex(previous[k],n,material,along,1);
-          const c = vertex(section[k],n,material,end,1);
-          const d = vertex(section[j],n,material,end,0);
+          const from = turned(i-1,j), to = turned(i,j);
+          const a = vertex(previous[j],from,material,along,0);
+          const b = vertex(previous[k],from,material,along,1);
+          const c = vertex(section[k],to,material,end,1);
+          const d = vertex(section[j],to,material,end,0);
           indices.push(a,b,c,a,c,d);
         }
         along = end;
       }
-      if (!outgoing) face(material,section,tangent,along);
-      previous = section;
+      if (i===path.length-1) face(material,section,tangents[i],along);
     });
     const scale = sharedScale ?? (routes[material] ?? 1)/(along-inset);
+    lags[material] = BOX_CROSS*scale;
     for (let i=start+6; i<vertices.length; i+=9) vertices[i] = (vertices[i]-inset)*scale;
     ribbon(material, path, across, width);
     for (let i=glowStart+12; i<glow.length; i+=GLOW_STRIDE) glow[i] = (glow[i]-inset)*scale;
+    // For the bloom round a pulse's head (scene.js, drawBlooms): the line's run, the U at each of its points, its U to
+    // a metre, its wide side and its width.
+    let run = 0;
+    Object.assign(glowSpans.at(-1), { path: path.map(p => [...p]), across, width, scale,
+      us: path.map((p,i) => ((run += i ? Math.hypot(...sub(p,path[i-1])) : 0)-inset)*scale) });
   }
 
   // Tile the outer wall around the openings. All inserts use the same local
@@ -436,8 +460,12 @@ export function houseMesh(routes = {}) {
   const elbow = vertices.length, glowElbow = glow.length;
   // End the taper on the lid. Extending it inside the case let the lifted
   // front of the tube stick out through the face just below the top edge.
+  // It ended in the open in front of the panels; it now runs on in the same line, a little way under the array's
+  // lowest row (the last point). Lifted, it stands in front of the roof and of the panels alike, whichever way the
+  // camera looks, so the panels cannot hide its end by depth: the shaders cut it where it passes behind their edge
+  // (surfaces.js, solarShown).
   line("solar",[point(my+halfHeight,.06),point(2.325,.06),point(2.364,.057),point(2.4,.046),
-    point(2.43,.027),point(2.454,-.003),point(2.556,-.164)],.112);
+    point(2.43,.027),point(2.454,-.003),point(2.556,-.164),point(2.642,-.299)],.112);
   for (const [list,from,stride] of [[vertices,elbow,9],[glow,glowElbow,GLOW_STRIDE]]) {
     for (let i=from; i<list.length; i+=stride) {
       if (list[i+1]<2) continue;
@@ -446,6 +474,7 @@ export function houseMesh(routes = {}) {
       list[i+2] += .218;
     }
   }
+  for (const p of glowSpans.at(-1).path) if (p[1]>=2) { p[0] -= .218; p[1] += .09; p[2] += .218; }  // its run too
   // The second UV coordinate identifies solar, pack 1, pack 2 and grid.
   for (let lane=0; lane<4; lane++) {
     const start = vertices.length, glowStart = glow.length;
@@ -794,5 +823,6 @@ export function houseMesh(routes = {}) {
   const flatEnd = indices.length;
   for (const axle of [rearAxle,frontAxle]) for (const side of [-1,1]) wheel(axle,side,false);
   return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices), interior, wheels, flatEnd,
-    glow: new Float32Array(glow), glowIndices: new Uint16Array(glowIndices), glowSpans };
+    glow: new Float32Array(glow), glowIndices: new Uint16Array(glowIndices), glowSpans,
+    lineLag: ["solar","pack1","pack2","grid"].map(name => lags[name]), homeLag: lags.home };
 }
