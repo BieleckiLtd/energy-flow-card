@@ -66,10 +66,10 @@ export const packLineY = 1.414, lineGap = .15;
 export const GLOW_STRIDE = 17, GLOW_REACH = .07;
 // The meter box, centred on the power lines: halfway between the battery lines, as between the house's outer lanes.
 export const meterBox = { x: 3.08, y: packLineY-lineGap/2, halfWidth: .162, halfHeight: .329 };
-// How far a pulse has to go inside the meter box, from where it goes in at one side to where it comes out at another
-// (m): a pulse leaving the box waits as long as that takes at its own line's speed (houseMesh's lags), rather than
-// starting out the moment the ones coming in arrive.
-export const BOX_CROSS = meterBox.halfWidth+meterBox.halfHeight;
+// How long a pulse stays inside the meter box, as the length it would cover meanwhile at its own line's speed (m): a
+// pulse leaving the box waits that long (houseMesh's lags), rather than starting out the moment the ones coming in
+// arrive. Half the way from the middle of one side round to the middle of the next: the whole way read as a stall.
+export const BOX_CROSS = (meterBox.halfWidth+meterBox.halfHeight)/2;
 // Off grid, the grid's pipe is cut where it runs on the ground, a red cross lying over the cut (houseMesh): the cut's
 // middle (z) and half its length (m).
 export const gridCut = { z: 1.7, half: .2 };
