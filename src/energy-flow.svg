@@ -10,8 +10,8 @@
 /* One ink in each theme, whatever is behind it: light on the dark picture, dark on the light one (below). A shallow
    shadow in the opposite tone, about half a point down and to the right and hardly blurred, adds the contrast where the
    background comes close to the ink; it is not an outline and not a glow. Nothing measures the background.
-   Lengths are in the picture's units: 3 is about 1 pt at the card's usual width. */
-#ef-labels text{filter:drop-shadow(1.5px 1.5px .6px #000)}
+   text-shadow (rather than CSS filter: drop-shadow, which WebKit ignores on SVG <text>) is in CSS pixels. */
+#ef-labels text{text-shadow:.6px .6px .3px #000}
 /* Home's other loads, above its label: a short list that scrolls. The row at an edge with more beyond it fades. Rows
    sit on the home label (the first one's auto margin), and a load that draws nothing folds away.
    Safari draws nothing of HTML in an SVG foreignObject that scrolls natively, has a mask or a filter (issue #5), so
@@ -246,7 +246,7 @@
 .ef-tap{fill:transparent;pointer-events:all;cursor:default;-webkit-tap-highlight-color:transparent}
 /* The bottom row moving between two batteries and one: each text slides to its new place */
 .ef-relabel :is(#ef-b1-label text,#ef-b2-label text,#ef-grid-name,#ef-grid){
-  transition:transform .55s cubic-bezier(.3,.7,.2,1),fill .42s ease-in-out,filter .42s ease-in-out}
+  transition:transform .55s cubic-bezier(.3,.7,.2,1),fill .42s ease-in-out,text-shadow .42s ease-in-out}
 /* with the garage shut there is no shutter to wait for */
 .ef-ev-on:not(.ef-garage-open) #ef-ev-lead{transition-delay:0s,0s}
 .ef-ev-on:not(.ef-garage-open) #ef-ev-label{transition-delay:.22s,.22s,.22s}
@@ -382,7 +382,7 @@
 .ef-light .ef-cap{fill:#45484d}
 .ef-light .ef-val{fill:#1b1c1e}
 .ef-light .ef-idle{fill:#5b5e63}
-.ef-light #ef-labels text{filter:drop-shadow(1.5px 1.5px .6px #fff)}
+.ef-light #ef-labels text{text-shadow:.6px .6px .3px #fff}
 .ef-light .ef-extra-name{color:#55595f}
 .ef-light .ef-extra-val{color:#1b1c1e}
 .ef-light .ef-extra span{text-shadow:1.2px 1.2px .5px #fff}
