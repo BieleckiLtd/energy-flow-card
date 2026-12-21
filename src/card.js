@@ -123,7 +123,7 @@ export class EnergyFlowCard extends HTMLElement {
         .picture { position: relative; contain: layout style paint; touch-action: manipulation; }
         .stage { position: relative; }
         .timeline { position:relative; margin:0 16px 10px; height:clamp(350px,52vh,560px); font-family:system-ui,sans-serif }
-        :host(.efc-fill) .timeline { position:absolute; margin:0; inset:calc(var(--efc-fill-top, 0px) + 40px)
+        :host(.efc-fill) .timeline { position:absolute; margin:0; inset:calc(var(--efc-fill-top, 0px) + 4px)
           calc(var(--efc-fill-room, 0px) + 24px) 18px calc(var(--efc-lead) + var(--efc-box) + 18px); height:auto }
         :host(.efc-fill.efc-stack) .timeline { inset:calc(var(--efc-top) + var(--efc-box-h)) calc(var(--efc-fill-room, 0px) + 16px) 10px 16px }
         .title { margin: 0; padding: 14px 16px 0; font: 500 16px/1.3 var(--paper-font-body1_-_font-family, system-ui, sans-serif); color: #f1f1f1; }
@@ -187,6 +187,10 @@ export class EnergyFlowCard extends HTMLElement {
            the scene's top right, clear of both */
         :host(.efc-room) .efc-cog { top: calc(var(--efc-fill-top, 0px) + 6px); right: calc(var(--efc-fill-room, 0px) + 6px); }
         :host(.efc-room) .efc-menu { top: calc(var(--efc-fill-top, 0px) + 38px); right: calc(var(--efc-fill-room, 0px) + 6px); }
+        /* beside the daily charts, in line with their day */
+        :host(.efc-fill:not(.efc-stack)) .timeline:not([hidden]) { --head: 46px }
+        :host(.efc-fill:not(.efc-stack)) .timeline:not([hidden]) ~ .efc-cog { top: calc(var(--efc-fill-top, 0px) + 13px); right: calc(var(--efc-fill-room, 0px) + 16px); }
+        :host(.efc-fill:not(.efc-stack)) .timeline:not([hidden]) ~ .efc-menu { top: calc(var(--efc-fill-top, 0px) + 48px); right: calc(var(--efc-fill-room, 0px) + 16px); }
         ${POPUP_CSS}
       </style>
       <div class="card" part="card"><h2 class="title" hidden></h2><div class="picture">

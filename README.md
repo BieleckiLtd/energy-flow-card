@@ -158,10 +158,12 @@ Without a Home sensor, the card can work out home consumption from the grid and 
 power sensors. Missing inputs leave a gap in the history.
 
 Tap any row to expand or collapse it. Hold and drag across any chart to inspect the same time
-on every row. Swipe right for yesterday or swipe left on Solar for tomorrow when a solar
-forecast is available. The date arrows also work. A long list scrolls vertically.
+on every row. Swipe right for the day before or swipe left on Solar for tomorrow when a solar
+forecast is available. The arrows also change the day, and tapping the day opens a calendar.
+Home Assistant keeps ten days of this history unless its recorder's `purge_keep_days` is longer.
+A long list scrolls vertically.
 
-Each configured battery has its own power and charge level rows. In YAML, additional packs
+Each configured battery has a power row and a smaller row with its charge. In YAML, additional packs
 such as `battery3` and `battery4` accept the same sensors and colours as `battery1`.
 Only the first two batteries appear in the house model.
 

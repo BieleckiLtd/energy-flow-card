@@ -6,46 +6,69 @@ const DAILY_CSS = `
 :host {
   display:block; position:absolute; z-index:2; container-type:size; transform:translateZ(0);
   --ink:#f6f7fa; --quiet:#c4cad4; --rule:rgba(226,234,248,.18); --soft:rgba(226,234,248,.1);
-  --yellow:#f5c75d; --green:#77db9e; --forecast:#ffb471;
+  --panel:#25282e; --yellow:#f5c75d; --green:#77db9e; --forecast:#ffb471;
   font-family:inherit; font-variant-numeric:tabular-nums; line-height:1.2; letter-spacing:normal;
   text-align:left; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none;
 }
 :host([hidden]) { display:none }
 :host(.light) {
   --ink:#13253a; --quiet:#34485f; --rule:#263b5938; --soft:#263b591b;
-  --yellow:#aa6600; --green:#08784c; --forecast:#b35400;
+  --panel:#fbfcfd; --yellow:#aa6600; --green:#08784c; --forecast:#b35400;
 }
 * { box-sizing:border-box }
 [hidden] { display:none!important }
 .daily {
   height:100%; display:flex; flex-direction:column; color:var(--ink);
-  --cap:clamp(104px,24cqw,164px); --fine:clamp(11px,2.52cqw,15px);
+  --cap:clamp(112px,24cqw,168px); --fine:clamp(11px,2.52cqw,15px);
   font-size:clamp(12px,2.96cqw,18px);
 }
 button { padding:0; margin:0; border:0; background:none; border-radius:0; box-shadow:none; cursor:pointer;
   font:inherit; color:inherit; text-align:inherit; touch-action:manipulation; -webkit-tap-highlight-color:transparent }
 button:focus-visible { outline:2px solid currentColor; outline-offset:-2px; border-radius:5px }
-header { display:flex; align-items:center; gap:.3em; margin:0 0 .65em -.6em; min-height:2.7em }
-header button { width:2.2em; height:2.7em; display:grid; place-items:center; font-size:1em }
-header button::after { content:""; width:.56em; height:.56em; border:solid currentColor; border-width:0 1.65px 1.65px 0; transform:rotate(-45deg) }
-header button:first-child::after { transform:rotate(135deg) }
-header button:disabled { opacity:.28; cursor:default }
-header strong { font-weight:670; font-size:1.5em; letter-spacing:-.035em }
-header time { font-size:.94em; color:var(--quiet); margin-left:.45em }
-@container (width < 395px) { :host([readings]) header time { display:none } }
+header { display:flex; align-items:center; margin:0 0 .5em -.6em; height:var(--head,2.7em); flex:none }
+.step { width:2.2em; height:100%; display:grid; place-items:center; font-size:1em }
+.step::after { content:""; width:.56em; height:.56em; border:solid currentColor; border-width:0 1.65px 1.65px 0; transform:rotate(-45deg) }
+.step:first-child::after { transform:rotate(135deg) }
+.step:disabled { opacity:.28; cursor:default }
+.day { display:flex; align-items:baseline; gap:.5em; padding:.3em .55em; border-radius:.6em; white-space:nowrap; transition:background .16s }
+.day strong { font-weight:670; font-size:1.5em; letter-spacing:-.035em }
+.day time { font-size:.94em; color:var(--quiet) }
+.day[aria-expanded="true"] { background:var(--soft) }
+@media (hover:hover) { .day:hover { background:var(--soft) } }
+/* readings: the page lays a reading of its own over the header's right, "cog" with a settings button after it */
+@container (width < 345px) { :host([readings]) .day time { display:none } }
+@container (width < 390px) { :host([readings="cog"]) .day time { display:none } }
+.calendar {
+  position:absolute; z-index:5; top:calc(var(--head,2.7em) + 2px); left:0; width:min(19em,100%);
+  max-height:calc(100cqh - var(--head,2.7em) - 6px); overflow:auto; overscroll-behavior:contain; padding:.7em; border-radius:14px;
+  font-size:clamp(13px,2.5cqw,15px); touch-action:pan-y; background:var(--panel); border:1px solid var(--rule);
+  box-shadow:0 12px 34px rgba(0,0,0,.34); transform-origin:3em 0;
+}
+.months { display:flex; align-items:center }
+.months b { flex:1; text-align:center; font-weight:640 }
+.months .step { height:2.4em }
+.grid7 { display:grid; grid-template-columns:repeat(7,1fr); gap:2px; text-align:center }
+.grid7 span { color:var(--quiet); font-size:.8em; padding:.35em 0 }
+.grid7 button { height:2.3em; text-align:center; border-radius:.6em }
+.grid7 button:disabled { opacity:.28; cursor:default }
+.grid7 [aria-current] { box-shadow:inset 0 0 0 1px var(--quiet) }
+.grid7 [aria-pressed="true"] { background:var(--ink); color:var(--panel); font-weight:640 }
+.back { display:block; width:100%; height:2.5em; margin-top:.4em; text-align:center; border-radius:.6em; font-weight:600 }
+@media (hover:hover) { .grid7 button:not(:disabled,[aria-pressed="true"]):hover,.back:hover { background:var(--soft) } }
+@media (pointer:coarse) { .grid7 button { height:max(2.3em,38px) } }
 @container (height < 330px) { header { margin-bottom:0 } }
-@media (pointer:coarse) { header button { min-width:44px; min-height:44px } }
+@media (pointer:coarse) { .step { min-width:44px; min-height:44px } .day { min-height:44px; align-items:center } }
 .pages { position:relative; flex:1; min-height:0; overflow:hidden; margin-inline:-6px; touch-action:pan-y; overscroll-behavior-x:contain }
 .page { position:absolute; inset:0 6px; min-width:0; display:flex; flex-direction:column }
 .viewport {
   min-height:0; position:relative; margin-inline:-5px; overflow-x:hidden; overflow-y:auto; overflow-anchor:none;
   scrollbar-width:thin; scrollbar-color:color-mix(in srgb,var(--ink) 27%,transparent) transparent;
-  mask-image:linear-gradient(transparent,black var(--top,0px),black calc(100% - var(--bottom,0px)),transparent);
 }
+.viewport.more { mask-image:linear-gradient(transparent,black var(--top,0px),black calc(100% - var(--bottom,0px)),transparent) }
 .viewport:hover { scrollbar-color:color-mix(in srgb,var(--ink) 46%,transparent) transparent }
 .viewport::-webkit-scrollbar { width:4px }
 .viewport::-webkit-scrollbar-thumb { background:var(--rule); border-radius:8px }
-.stack { position:relative; isolation:isolate; margin-inline:5px }
+.stack { position:relative; isolation:isolate; margin-inline:5px; --shrink:0 }
 .viewport .stack { overflow:clip }
 .guides { position:absolute; inset:5px 0 5px var(--cap); z-index:-1; pointer-events:none }
 .guides i,.cursor { position:absolute; top:0; height:100%; width:1px; transform:translateX(-.5px) }
@@ -57,70 +80,72 @@ header time { font-size:.94em; color:var(--quiet); margin-left:.45em }
 .axis span:first-child { transform:none }
 .axis .end { transform:translateX(-100%) }
 .axis b { color:var(--ink); font-weight:650 }
-.row {
-  position:relative; width:100%; display:grid; grid-template-columns:var(--cap) minmax(0,1fr);
-  touch-action:pan-y; --pad:7px; --lead:-.65em;
-}
+/* Rows are placed by script (pose): --h height, --p plot margin, and two shares from 0 to 1, --o enlarged and
+   --t squeezed beside an enlarged one. Everything that moves is a transform, so text glides between pixels. */
+.row { position:absolute; left:0; top:0; width:100%; display:block; touch-action:pan-y; contain:layout; --tt:var(--t); opacity:calc(1 - .25*var(--tt)) }
 .row>* { pointer-events:none }
-.caption { position:relative; overflow:hidden; white-space:nowrap; line-height:1.16 }
-.name,.summary,.focus,.value { position:absolute; left:0; top:50%; max-width:calc(100% - 5px) }
-.name { font-weight:610; transform:translateY(calc(-50% + var(--lead))); overflow:hidden; text-overflow:ellipsis }
-.soc .name { font-weight:490; color:var(--quiet) }
-.summary,.value { color:var(--quiet); font-size:var(--fine); transform:translateY(.2em) }
-.soc :is(.summary,.value) { color:var(--tone); font-weight:650 }
-.pair { display:inline-flex; gap:.42em; align-items:center; letter-spacing:-.02em }
-.pair small { font-size:.94em }
-.in { color:var(--ink) }
-.out,.grid .low,.grid .detail span:last-child,.grid.exporting :is(.value,.focus b) { color:var(--green) }
-.grid:not(.exporting) .detail span:only-child { color:var(--quiet) }
-.focus,.limits,.extra,.value { opacity:0 }
-.focus { transform:translateY(-.7em) }
+.caption { position:absolute; left:0; top:0; width:var(--cap); white-space:nowrap; line-height:1.16; --half:calc(var(--h)*.5) }
+.name,.summary,.focus,.value { position:absolute; left:0; top:0; max-width:calc(100% - 5px); transform-origin:0 50% }
+.name { font-weight:610; overflow:hidden; text-overflow:ellipsis; --lift:2.12em;
+  transform:translateY(calc(var(--half) - 50% - .65em*(1 - var(--o) - var(--tt)) - var(--lift)*var(--o))) }
+.signed .name { --lift:2.35em }
+.summary,.value { color:var(--quiet); font-size:var(--fine); transform:translateY(calc(var(--half) + .2em)) }
+.summary { opacity:calc(1 - 2.4*var(--o) - 2.4*var(--tt)) }
+.focus,.limits,.extra { opacity:calc(2.2*var(--o) - 1.2) }
+.value { opacity:0 }
+.focus { transform:translateY(calc(var(--half) - 1.1em + .5em*(1 - var(--o)))) }
+.signed .focus { transform:translateY(calc(var(--half) - 1.36em + .5em*(1 - var(--o)))) }
 .focus b { display:block; font-size:1.22em; letter-spacing:-.02em; color:var(--tone); font-weight:640 }
 .focus .detail { display:grid; gap:.15em; margin-top:.42em; font-size:var(--fine); color:var(--quiet) }
-.open { --lead:-2.12em; --pad:22px }
-.open :is(.focus,.limits,.extra) { opacity:1 }
-.open .focus { transform:translateY(-1.1em) }
-.signed.open { --lead:-2.35em }
-.signed.open .focus { transform:translateY(-1.36em) }
-.open .summary,.tight:not(.grid) .summary,.holding .summary { opacity:0 }
-.tight { opacity:.75; --pad:5px }
-.tight:not(.grid) { --lead:0em }
-.tight.grid { font-size:min(1em,14px); --fine:clamp(11px,2.52cqw,12px) }
-.tight:hover,.row:focus-visible,.holding .row { opacity:1 }
+/* A charge level is one line, just the percentage under its battery's power. Only a battery without a power
+   reading has its name here too. */
+.soc .name { font-weight:490; font-size:.86em; color:var(--quiet); max-width:calc(100% - 3.6em);
+  transform:translateY(calc(var(--half) - 50% - 2.3em*var(--o))) }
+.soc :is(.summary,.value) { left:auto; right:12px; color:var(--tone); font-weight:650; transform:translateY(calc(var(--half) - 50%)) }
+.soc.bare :is(.summary,.value) { left:0; right:auto }
+.soc.bare .focus { transform:translateY(calc(var(--half) - 50%)) }
+.soc .summary { opacity:calc(1 - 2.4*var(--o)) }
+/* The grid keeps both its totals while squeezed, a little smaller where the rows are short (--shrink). */
+.grid .name { transform:translateY(calc(var(--half) - 50% - .65em*(1 - var(--o)) - var(--lift)*var(--o) + .06em*var(--tt)*var(--shrink))) scale(calc(1 - .2*var(--tt)*var(--shrink))) }
+.grid .summary { opacity:calc(1 - 2.4*var(--o)); transform:translateY(calc(var(--half) + .2em - .12em*var(--tt)*var(--shrink))) scale(calc(1 - .2*var(--tt)*var(--shrink))) }
+.pair { display:inline-flex; gap:.42em; align-items:center; letter-spacing:-.02em }
+.pair small { font-size:.94em }
+.grid .in { color:var(--ink) }
+.grid .out,.grid .low,.grid .detail span:last-child,.grid.exporting :is(.value,.focus b) { color:var(--green) }
+.grid:not(.exporting) .detail span:only-child { color:var(--quiet) }
+.holding .row,.row:focus-visible { --tt:0 }
+.tight:hover { opacity:1 }
 .holding .row:not(.open) .value { opacity:1 }
-.holding .row:not(.open) .name { transform:translateY(-109%); transition:none }
-.plot { position:relative; min-height:0; margin-block:var(--pad) }
+.holding .row .summary { opacity:0 }
+.plot { position:absolute; left:var(--cap); right:0; top:0; height:100%; min-width:0 }
 svg.trace { position:absolute; inset:0; width:100%; height:100%; overflow:visible; display:block; fill:none }
 .trace path { vector-effect:non-scaling-stroke; stroke-linecap:round; stroke-linejoin:round }
-.zero { position:absolute; left:0; right:0; height:1px; background:var(--soft) }
-.signed .zero { background:var(--rule) }
-.zero i { position:absolute; transform:translate(-50%,-30%); width:2px; height:2px; border-radius:50%; background:var(--rule) }
-.zero .main { background:color-mix(in srgb,var(--ink) 42%,transparent); width:2.5px; height:2.5px }
-.limits { position:absolute; inset-inline:0; display:flex; justify-content:space-between; color:var(--quiet); font-size:var(--fine); font-weight:500 }
-.high { bottom:calc(100% + 4px) }
-.low { top:calc(100% + 4px) }
+.zero { stroke:var(--soft) }
+.signed .zero { stroke:var(--rule) }
+.page:not(.motion) .zero { shape-rendering:crispEdges }
+.hours { stroke:var(--rule); stroke-width:2 }
+.quarters { stroke:color-mix(in srgb,var(--ink) 42%,transparent); stroke-width:2.6 }
+.limits { position:absolute; top:0; inset-inline:0; display:flex; justify-content:space-between; color:var(--quiet); font-size:var(--fine); font-weight:500 }
+.high { transform:translateY(calc(var(--p) - 100% - 4px)) }
+.low { transform:translateY(calc(var(--h) - var(--p) + 4px)) }
 .forecast-key::before { content:""; display:inline-block; width:1.15em; margin-right:.35em; vertical-align:middle; border-top:1.6px dashed var(--forecast) }
-.dot { position:absolute; transform:translate(-50%,-50%); width:6px; height:6px; border-radius:100%; background:white; border:1.5px solid var(--dot); z-index:1 }
+.dot { position:absolute; left:-3px; top:-3px; width:6px; height:6px; border-radius:100%; background:white; border:1.5px solid var(--dot); z-index:1 }
 .dot::before,.dot::after { content:""; position:absolute; inset:-5px; border-radius:50%; background:var(--dot); opacity:.22; pointer-events:none }
 .dot::after { inset:-7px; opacity:0 }
-.holding .dot { width:8px; height:8px }
+.holding .dot { left:-4px; top:-4px; width:8px; height:8px }
+.motion :is(.row,.name,.summary,.focus,.dot) { will-change:transform }
 @keyframes ring { 0% { transform:scale(.36); opacity:.5 } 72%,100% { transform:scale(1.75); opacity:0 } }
 @keyframes halo { 0%,100% { transform:scale(.78); opacity:.15 } 50% { transform:scale(1.12); opacity:.32 } }
+@keyframes drop { from { transform:scale(.96) translateY(-6px); opacity:0 } }
 @media (prefers-reduced-motion:no-preference) {
   .today:not(.holding) .dot::after { animation:ring 2.6s cubic-bezier(.16,1,.3,1) var(--beat) infinite }
   .today:not(.holding) .dot::before { animation:halo 2.6s ease-in-out var(--beat) infinite }
-  .motion { --ease:440ms cubic-bezier(.36,0,.18,1) }
-  .motion .row { transition:height var(--ease),opacity .32s ease }
-  .motion .plot { transition:margin var(--ease) }
-  .motion .name { transition:transform var(--ease) }
-  .motion :is(.focus,.limits,.extra,.summary) { transition:transform var(--ease),opacity .16s ease }
-  .motion .open :is(.focus,.limits,.extra),.motion .row:not(.open,.tight) .summary { transition-delay:0s,.16s }
-  .motion .holding .summary { transition:none }
+  .page:not(.motion) .row { transition:opacity .2s ease }
+  .calendar { animation:drop .19s cubic-bezier(.2,.8,.2,1) }
 }
 .forecast { --cap:0px; justify-content:space-evenly }
-.forecast .stack { height:46%; display:flex; flex-direction:column }
-.forecast .plot { flex:1; --pad:18px }
-.forecast .extra,.forecast .limits { opacity:1 }
+.forecast .stack { height:46% }
+.forecast .plot { left:0 }
 .forecast .axis { margin-left:0 }
 .forecast .guides { bottom:2em }
 .forecast .topline,.weather { display:flex; align-items:center; justify-content:space-between; gap:1em }
@@ -138,9 +163,45 @@ const dailyWatts = (v) => Math.abs(v) < 1000 ? Math.round(Math.abs(v)) + " W" : 
 const dailyKwh = (v) => v.toFixed(1) + " kWh";
 const dailySigned = (kind) => ["ev", "battery", "grid"].includes(kind);
 const dailySides = { grid: ["Import", "Export"], battery: ["Discharge", "Charge"], ev: ["Charge", "Discharge"] };
+const dailyMoved = { grid: ["Imported", "Exported"], battery: ["Discharged", "Charged"], ev: ["Charged", "Discharged"] };
 const dailyDirection = (kind, v) => !Number.isFinite(v) ? "–" : Math.abs(v) < 25 ? "Idle" :
   ({ grid: ["Importing", "Exporting"], battery: ["Discharging", "Charging"], ev: ["Charging", "Discharging"] })[kind][Number(v < 0)];
+// A reading in words rather than signs: "5.0 kW charging", "Idle".
+export const dailyReading = (kind, v) => !Number.isFinite(v) ? "–" : kind === "soc" ? Math.round(v) + "%" :
+  !dailySigned(kind) ? dailyWatts(v) : Math.abs(v) < 25 ? "Idle" : dailyWatts(v) + " " + dailyDirection(kind, v).toLowerCase();
+const DAILY_BACK = 400;  // days the calendar goes back
 const dailyReduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+// Zooming a chart runs on critically damped springs, solved exactly for any frame time. A tap halfway through
+// carries on from the speed the rows already have. All share one stiffness, so the rows' heights always add up.
+const DAILY_SPRING = 15;  // rad/s: all but settled after 0.4 s
+export function dailySpring(s, dt) {
+  const d = s.x - s.to, c = s.v + DAILY_SPRING * d, fade = Math.exp(-DAILY_SPRING * dt);
+  s.x = s.to + (d + c * dt) * fade;
+  s.v = (s.v - c * DAILY_SPRING * dt) * fade;
+}
+const dailyRest = () => ({ x: 0, v: 0, to: 0 });
+
+// The rows' heights in whole pixels, with row `selected` enlarged (-1: none). A charge level gets half the height of
+// a power chart. The total stays the same whichever row is enlarged, so nothing below the rows moves.
+export function dailyHeights(kinds, available, coarse, selected) {
+  const sum = list => list.reduce((a, b) => a + b, 0);
+  const share = kinds.map(k => k === "soc" ? .5 : 1);
+  const least = kinds.map(k => k === "soc" ? (coarse ? 34 : 24) : (coarse ? 44 : 32));
+  const unit = Math.max(coarse ? 52 : 42, Math.min(120, available / Math.max(6, sum(share))));
+  const normal = share.map((s, i) => Math.max(least[i], s * unit));
+  // Spend spare space before introducing a scrollbar. Reserve enough height to enlarge a row even on a short display.
+  const total = Math.round(Math.max(sum(normal), sum(least) - Math.min(...least) + 112));
+  let heights = normal.map(h => h * total / sum(normal));
+  if (selected >= 0 && kinds.length > 1) {
+    const others = sum(least) - least[selected], spare = sum(share) - share[selected];
+    const want = Math.min(220, Math.max(122, available * .43)) * (kinds[selected] === "soc" ? .8 : 1);
+    const big = Math.min(total - others, Math.max(normal[selected], 112, want));
+    heights = least.map((h, i) => i === selected ? big : h + (total - big - others) * share[i] / spare);
+  }
+  let at = 0;
+  return heights.map(h => { const from = Math.round(at); at += h; return Math.round(at) - from; });
+}
 
 export function dailyTotals(points, end) {
   let pos = 0, neg = 0, peak = 0;
@@ -208,19 +269,19 @@ function dailySummary(row, forecast, end) {
   }
   if (!points.length) return ["–", Number.isFinite(live) ? dailyWatts(live) : "–", ["No history"]];
   if (dailySigned(kind)) {
-    const direction = dailyDirection(kind, value);
-    const summary = kind === "grid"
-      ? `<span class="pair" aria-label="Imported ${dailyKwh(pos)}, exported ${dailyKwh(neg)}"><span class="in">↓${pos.toFixed(1)}</span><span class="out">↑${neg.toFixed(1)}</span><small>kWh</small></span>`
-      : direction;
-    const [incoming, outgoing] = kind === "battery" ? [neg, pos] : [pos, neg];
-    return [summary, dailyWatts(value), [direction, "↓ " + dailyKwh(incoming), "↑ " + dailyKwh(outgoing)]];
+    const [up, down] = dailyMoved[kind], [incoming, outgoing] = kind === "battery" ? [neg, pos] : [pos, neg];
+    const totals = `<span class="pair" aria-label="${up} ${dailyKwh(pos)}, ${down.toLowerCase()} ${dailyKwh(neg)}"><span class="in">↓${incoming.toFixed(1)}</span><span class="out">↑${outgoing.toFixed(1)}</span><small>kWh</small></span>`;
+    // A day gone by has only its totals: what flowed at its last minute says nothing.
+    if (!Number.isFinite(live)) return [totals, dailyKwh(pos), [up, dailyKwh(neg) + " " + down.toLowerCase()]];
+    return [kind === "grid" ? totals : dailyReading(kind, value), dailyWatts(value),
+      [dailyDirection(kind, value), "↓ " + dailyKwh(incoming), "↑ " + dailyKwh(outgoing)]];
   }
   return [dailyKwh(pos), dailyKwh(pos), kind === "solar" && Number.isFinite(forecast.kwh)
     ? ["Forecast", dailyKwh(forecast.kwh)] : ["Peak", dailyWatts(peak)]];
 }
 
-// Geometry lives in a fixed coordinate space. Resizing rows only changes the viewport,
-// never the paths, the cursor, the pulse phase, or the DOM under a captured pointer.
+// Geometry lives in a fixed coordinate space. Resizing rows only changes the matrix it is drawn with
+// (pose), never the paths, the cursor, the pulse phase, or the DOM under a captured pointer.
 function dailyPlot(row, page, index) {
   const { spec, points, live, plot } = row;
   const { kind } = spec, { start, end, forecast, future } = page;
@@ -256,26 +317,27 @@ function dailyPlot(row, page, index) {
   const sides = dailySides[kind];
   const upper = sides?.[0] ?? (curve ? '<span class="forecast-key">Forecast</span>' : "");
   const lower = sides?.[1] ?? (clouds ? "Cloud cover" : "");
-  const ticks = [];
+  let hours = "", quarters = "";
   for (let t = start + 3600; t < end; t += 3600) {
-    ticks.push(`<i class="${new Date(t * 1000).getHours() % 6 ? "" : "main"}" style="left:${x(t)/10}%"></i>`);
+    const tick = "M" + x(t) + " " + zero + "h.01";  // a dot: the round ends of next to nothing
+    if (new Date(t * 1000).getHours() % 6) hours += tick; else quarters += tick;
   }
   // Keep the marker attached so frequent live updates never restart its animation.
   if (!row.graph) {
     row.graph = document.createElement("span");
     plot.append(row.graph, row.dot);
   }
-  row.graph.innerHTML = `<span class="zero" style="top:${zero}%">${ticks.join("")}</span>
-    <svg class="trace" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
-      <defs>${defs}</defs>
+  row.graph.innerHTML = `<svg class="trace" aria-hidden="true"><defs>${defs}</defs><g class="space">
+      <path class="zero" d="M0 ${zero}H1000"/><path class="hours" d="${hours}"/><path class="quarters" d="${quarters}"/>
       <g class="extra"><path d="M0 0H1000${signed ? "M0 100H1000" : "M0 50H1000"}" stroke="var(--soft)"/>
         ${clouds ? `<path d="${clouds}" stroke="currentColor" opacity=".32"/>` : ""}</g>
       ${area ? `<path d="${area}" fill="url(#${id}fill)"/>` : ""}
       ${curve ? `<path d="${curve}" stroke="var(--forecast)" stroke-width="1.6" stroke-dasharray="4 3" opacity=".86"/>` : ""}
       ${trace ? `<path d="${trace}" stroke="url(#${id}line)" stroke-width="1.45"/>` : ""}
-    </svg>
+    </g></svg>
     <span class="limits high"><span>${upper}</span><span>${soc ? "100%" : dailyWatts(hi)}</span></span>
-    <span class="limits low"><span>${lower}</span><span>${soc ? "0%" : lo ? "−" + dailyWatts(lo) : "0"}</span></span>`;
+    <span class="limits low"><span>${lower}</span><span>${soc ? "0%" : lo ? dailyWatts(lo) : "0"}</span></span>`;
+  row.space = row.graph.querySelector(".space");
 }
 
 export class DailyTimeline {
@@ -284,16 +346,22 @@ export class DailyTimeline {
     this.load = load;
     this.root = host.shadowRoot || host.attachShadow({ mode: "open" });
     this.root.innerHTML = `<style>${DAILY_CSS}</style><section class="daily" aria-label="Daily energy history">
-      <header><button type="button" aria-label="Previous day"></button><strong aria-live="polite"></strong>
-        <button type="button" aria-label="Next day"></button><time></time></header>
+      <header><button type="button" class="step" aria-label="Previous day"></button>
+        <button type="button" class="day" aria-haspopup="dialog" aria-expanded="false"><strong aria-live="polite"></strong><time></time></button>
+        <button type="button" class="step" aria-label="Next day"></button></header>
+      <div class="calendar" role="dialog" aria-label="Choose a day" hidden></div>
       <div class="pages"></div></section>`;
     this.pages = this.root.querySelector(".pages");
     this.head = this.root.querySelector("header");
     this.cache = new Map();
     this.offset = 0;
     this.today = popToday();
-    this.head.firstElementChild.onclick = () => this.change(-1);
-    this.head.querySelector("button:last-of-type").onclick = () => this.change(1);
+    [this.prev, this.day, this.next] = this.head.children;
+    this.prev.onclick = () => this.change(-1);
+    this.next.onclick = () => this.change(1);
+    this.calendar = this.root.querySelector(".calendar");
+    this.day.onclick = () => this.pick(this.calendar.hidden);
+    this.bindCalendar();
     this.bind();
     this.observer = new ResizeObserver(() => this.layout(this.page));
     this.observer.observe(this.pages);
@@ -307,6 +375,7 @@ export class DailyTimeline {
   destroy() {
     this.destroyed = true;
     this.cancel();
+    this.pick(false);
     this.visibility.disconnect();
     this.observer.disconnect();
     this.cache.clear();
@@ -323,7 +392,7 @@ export class DailyTimeline {
       }
       if (soc) {
         const key = id + "-soc";
-        rows.push({ id: key, kind: "soc", name: entity || plus || minus ? "Charge level" : name + " %", title: name + " charge level", color, entity: soc });
+        rows.push({ id: key, kind: "soc", name: entity || plus || minus ? "" : name, title: name + " charge level", color, entity: soc });
         live[key] = level;
       }
     }
@@ -348,7 +417,7 @@ export class DailyTimeline {
   }
 
   refresh() {
-    if (!this.visible || !this.rows || this.destroyed || document.hidden || this.drag || this.moving) return;
+    if (!this.visible || !this.rows || this.destroyed || document.hidden || this.drag || this.moving || this.page?.frame) return;
     const now = Date.now();
     if (this.solar && now - (this.forecastAt || 0) > 1800000) {
       this.forecastAt = now;
@@ -364,6 +433,11 @@ export class DailyTimeline {
     this.heading();
     this.request(this.page);
     this.paint(this.page);
+    if (this.offset < 0 && this.can(this.offset - 1)) this.request(this.span(this.offset - 1));  // ready for the next step back
+  }
+
+  span(offset) {
+    return { offset, future: offset === 1, start: popAddDays(this.today, offset) / 1000, end: popAddDays(this.today, offset + 1) / 1000 };
   }
 
   request(page) {
@@ -388,29 +462,31 @@ export class DailyTimeline {
     }).catch(() => { entry.error = true; }).finally(() => {
       entry.pending = false;
       entry.at = Date.now();
-      if (this.cache.get(start) !== entry || this.drag || this.moving) return;
+      if (this.cache.get(start) !== entry || this.drag || this.moving || this.page?.frame) return;
       if (this.page?.start === start) this.paint(this.page);
     });
   }
 
-  heading() {
-    const offset = this.offset;
-    if (this.headingPage === this.page && this.headingAhead === this.ahead) return;
-    this.headingPage = this.page;
+  heading(page = this.page) {
+    if (this.headingPage === page && this.headingAhead === this.ahead) return;
+    this.headingPage = page;
     this.headingAhead = this.ahead;
-    const d = new Date(this.page.start * 1000);
-    const title = ["Yesterday", "Today", "Tomorrow"][offset + 1];
-    if (this.head.querySelector("strong").textContent !== title) this.head.querySelector("strong").textContent = title;
-    this.head.querySelector("time").textContent = d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
-    const [prev, next] = this.head.querySelectorAll("button");
-    prev.disabled = offset < 0;
-    next.disabled = offset > 0 || (offset === 0 && !this.ahead);
-    next.setAttribute("aria-label", offset < 0 ? "Today" : "Tomorrow’s solar forecast");
+    const { offset } = page, d = new Date(page.start * 1000);
+    const date = d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short",
+      year: d.getFullYear() === new Date(this.today).getFullYear() ? undefined : "numeric" });
+    const near = ["Yesterday", "Today", "Tomorrow"][offset + 1], title = near || date;
+    const [strong, time] = this.day.children;
+    if (strong.textContent !== title) strong.textContent = title;
+    time.textContent = near ? date : "";
+    time.hidden = !near;
+    this.day.setAttribute("aria-label", (near ? near + ", " : "") + date + ". Choose a day");
+    this.prev.disabled = !this.can(offset - 1);
+    this.next.disabled = !this.can(offset + 1);
+    this.next.setAttribute("aria-label", offset < -1 ? "Next day" : offset < 0 ? "Today" : "Tomorrow’s solar forecast");
   }
 
   build(offset) {
-    const start = popAddDays(this.today, offset) / 1000, end = popAddDays(this.today, offset + 1) / 1000;
-    const el = document.createElement("div"), future = offset === 1;
+    const { start, end, future } = this.span(offset), el = document.createElement("div");
     el.className = "page" + (future ? " forecast" : offset === 0 ? " today" : "");
     el.style.setProperty("--beat", -(performance.now() % 2600) + "ms");
     const page = { el, offset, future, start, end, now: Date.now()/1000 };
@@ -432,18 +508,19 @@ export class DailyTimeline {
     if (page.viewport) page.viewport.onscroll = () => this.fade(page);
     page.rows = (future ? this.rows.filter(r => r.kind === "solar") : this.rows).map(spec => {
       const btn = document.createElement(future ? "div" : "button");
-      btn.className = future ? "plot" : "row " + spec.kind + (dailySigned(spec.kind) ? " signed" : "");
+      btn.className = future ? "plot" : "row " + spec.kind + (dailySigned(spec.kind) ? " signed" : "") + (spec.name ? "" : " bare");
       btn.dataset.id = spec.id;
       btn.style.setProperty("--tone", spec.color);
       page.stack.append(btn);
       const dot = document.createElement("i");
       dot.className = "dot";
-      if (future) return { btn, spec, plot: btn, dot };
+      const motion = { h: dailyRest(), o: dailyRest(), t: dailyRest() };
+      if (future) return { btn, spec, plot: btn, dot, motion };
       btn.type = "button";
       btn.innerHTML = `<span class="caption"><span class="name">${popEsc(spec.name)}</span><span class="summary"></span>
         <span class="value"></span><span class="focus"><b></b><span class="detail"></span></span></span><span class="plot"></span>`;
       btn.onclick = e => { if (e.detail === 0) this.focus(spec.id); };
-      return { btn, spec, dot, plot: btn.lastElementChild, summary: btn.querySelector(".summary"),
+      return { btn, spec, dot, motion, plot: btn.lastElementChild, summary: btn.querySelector(".summary"),
         value: btn.querySelector(".value"), big: btn.querySelector("b"), detail: btn.querySelector(".detail") };
     });
     if (!page.rows.length) page.stack.innerHTML = '<div class="empty">No energy sensors configured</div>';
@@ -456,41 +533,113 @@ export class DailyTimeline {
   }
 
   layout(page, animate = false) {
-    if (!page?.viewport || !page.rows.length || !page.el.clientWidth) return;
+    if (!page?.rows.length || !page.el.clientWidth) return;
     const { rows, viewport, stack, axis } = page;
-    const available = page.el.clientHeight - axis.offsetHeight;
-    const coarse = matchMedia("(pointer:coarse)").matches;
-    const n = rows.length, min = coarse ? 44 : 32;
-    // Spend spare space before introducing a scrollbar. Reserve enough height to
-    // enlarge a row without having to grow the document, even on a short display.
-    const normal = Math.max(coarse ? 52 : 42, Math.min(82, available / Math.max(7.7, n)));
-    const total = Math.round(Math.max(n * normal, (n - 1) * min + 112));
-    const big = Math.min(total - (n - 1) * min, Math.max(total / n, Math.min(220, Math.max(122, available * .43))));
-    const small = (total - big) / Math.max(1, n - 1);
-    const selected = rows.findIndex(r => r.spec.id === this.active);
-    page.el.classList.toggle("motion", animate);
-    viewport.style.height = Math.min(total, available) + "px";
-    stack.style.height = total + "px";
-    for (const [i, { btn }] of rows.entries()) {
-      const open = i === selected;
-      btn.style.height = (selected < 0 ? total / n : open ? big : small) + "px";
-      btn.classList.toggle("open", open);
-      btn.classList.toggle("tight", !open && selected >= 0);
-      btn.setAttribute("aria-expanded", String(open));
+    page.scroll = null;
+    if (page.future) {
+      rows[0].motion.h.to = stack.clientHeight;
+      rows[0].motion.o.to = 1;
+    } else {
+      const sum = list => list.reduce((a, b) => a + b, 0);
+      const available = page.el.clientHeight - axis.offsetHeight;
+      const selected = rows.findIndex(r => r.spec.id === this.active);
+      const heights = dailyHeights(rows.map(r => r.spec.kind), available, matchMedia("(pointer:coarse)").matches, selected);
+      const total = sum(heights);
+      viewport.style.height = Math.min(total, available) + "px";
+      stack.style.height = total + "px";
+      if (selected >= 0) stack.style.setProperty("--shrink", Number(rows.some((r, i) => r.spec.kind === "grid" && heights[i] < 48)));
+      for (const [i, { btn, motion }] of rows.entries()) {
+        const open = i === selected, tight = !open && selected >= 0;
+        motion.h.to = heights[i];
+        motion.o.to = Number(open);
+        motion.t.to = Number(tight);
+        btn.classList.toggle("open", open);
+        btn.classList.toggle("tight", tight);
+        btn.setAttribute("aria-expanded", String(open));
+      }
+      axis.style.marginRight = viewport.offsetWidth - viewport.clientWidth + "px";
+      if (selected >= 0 && available < total) {
+        const top = sum(heights.slice(0, selected)), high = top - 17, low = top + heights[selected] + 17 - available;
+        const x = viewport.scrollTop;
+        page.scroll = { x, v: 0, to: dailyClamp(dailyClamp(x, Math.min(low, high), high), 0, total - available) };
+      }
     }
-    const gap = viewport.offsetWidth - viewport.clientWidth;
-    axis.style.marginRight = gap + "px";
-    if (selected >= 0 && available < total) {
-      const top = selected * small, y = viewport.scrollTop;
-      const low = top + big + 17 - available, high = top - 17;
-      viewport.scrollTo({ top: dailyClamp(y, Math.min(low, high), high), behavior: !animate || dailyReduced() ? "instant" : "smooth" });
-    }
-    this.fade(page);
+    page.width = rows[0].plot.clientWidth;
     if (page.painted) this.indicate(page, this.inspect);
+    if (animate && !dailyReduced()) return this.animate(page);
+    cancelAnimationFrame(page.frame);
+    page.frame = 0;
+    this.rest(page);
+  }
+
+  springs(page) {
+    return page.rows.flatMap(({ motion }) => [motion.h, motion.o, motion.t]).concat(page.scroll || []);
+  }
+
+  rest(page) {
+    for (const s of this.springs(page)) { s.x = s.to; s.v = 0; }
+    page.el.classList.remove("motion");
+    this.pose(page);
+    page.scroll = null;
+    if (page.viewport) this.fade(page);
+  }
+
+  // One frame loop moves the rows, their text, the traces and the scroll together.
+  animate(page) {
+    page.el.classList.add("motion");
+    if (page.frame) return;
+    let last = 0;
+    const step = now => {
+      page.frame = 0;
+      if (this.destroyed || !page.el.isConnected) return;
+      const dt = last ? Math.min(.064, Math.max(0, now - last) / 1000) : 1 / 60;
+      last = now;
+      let busy = false;
+      for (const s of this.springs(page)) {
+        dailySpring(s, dt);
+        const fine = Math.max(s.to, s.x) > 1.01 ? .15 : .003;
+        if (Math.abs(s.x - s.to) > fine || Math.abs(s.v) > fine * 20) busy = true;
+      }
+      if (busy) {
+        this.pose(page);
+        page.frame = requestAnimationFrame(step);
+      } else {
+        this.rest(page);
+        this.refresh();  // history may have arrived meanwhile
+      }
+    };
+    page.frame = requestAnimationFrame(step);
+  }
+
+  pose(page) {
+    let top = 0;
+    for (const row of page.rows) {
+      const { btn: { style }, motion } = row, h = motion.h.x, o = motion.o.x, t = motion.t.x;
+      row.pad = page.future ? 18 : (row.spec.kind === "soc" ? 6 : 7) - 2 * t + 15 * o;
+      if (!page.future) {
+        style.height = h.toFixed(2) + "px";
+        style.transform = `translate3d(0,${top.toFixed(2)}px,0)`;
+      }
+      style.setProperty("--h", h.toFixed(2) + "px");
+      style.setProperty("--p", row.pad.toFixed(2) + "px");
+      style.setProperty("--o", o.toFixed(4));
+      style.setProperty("--t", t.toFixed(4));
+      this.scale(page, row);
+      top += h;
+    }
+    if (page.scroll) page.viewport.scrollTop = page.scroll.x;
+  }
+
+  scale({ width }, row) {
+    if (!width) return;
+    const high = Math.max(1, row.motion.h.x - 2 * row.pad) / 100;
+    row.space?.setAttribute("transform", `matrix(${width / 1000} 0 0 ${high} 0 ${row.pad})`);
+    if (row.mark) row.dot.style.transform = `translate3d(${(row.mark[0] * width).toFixed(2)}px,${(row.pad + row.mark[1] * high).toFixed(2)}px,0)`;
   }
 
   fade({ viewport }) {
     const { scrollTop, scrollHeight, clientHeight } = viewport;
+    viewport.classList.toggle("more", scrollHeight > clientHeight + 1);
     viewport.style.setProperty("--top", dailyClamp(scrollTop, 0, 21) + "px");
     viewport.style.setProperty("--bottom", dailyClamp(scrollHeight - clientHeight - scrollTop, 0, 21) + "px");
   }
@@ -531,12 +680,14 @@ export class DailyTimeline {
       row.minute = minute;
       row.points = points;
       dailyPlot(row, page, index);
+      this.scale(page, row);
       if (future) continue;
       const [summary, value, details] = dailySummary(row, forecast, Math.min(end, page.now));
       row.summary.innerHTML = summary;
       row.reading = value;
       row.details = details;
       if (!row.points.length && entry?.error) row.details = ["Unavailable"];
+      else if (!row.points.length && !entry?.until) row.details = ["Loading…"];
       const name = spec.title || spec.name;
       row.btn.setAttribute("aria-label", name + ", " + (row.summary.firstElementChild?.getAttribute("aria-label") || row.summary.textContent));
     }
@@ -572,8 +723,8 @@ export class DailyTimeline {
       const known = Number.isFinite(value);
       dot.hidden = !known || !show;
       if (!dot.hidden) {
-        dot.style.left = pos * 100 + "%";
-        dot.style.top = row.y(value) + "%";
+        row.mark = [pos, row.y(value)];
+        this.scale(page, row);
         dot.style.setProperty("--dot", value < 0 ? row.negative : "var(--tone)");
       }
       if (future) {
@@ -581,12 +732,10 @@ export class DailyTimeline {
           Number.isFinite(forecast.kwh) ? dailyKwh(forecast.kwh) : forecast.text || "–";
         continue;
       }
-      const sign = !dailySigned(spec.kind) || Math.abs(value) < 25 ? "" :
-        spec.kind === "grid" ? (value > 0 ? "↓ " : "↑ ") : (value > 0 ? "+" : "−");
-      const text = !known ? "–" : spec.kind === "soc" ? Math.round(value) + "%" : sign + dailyWatts(value);
+      const text = dailyReading(spec.kind, value);
       if (spec.kind === "grid") row.btn.classList.toggle("exporting", (held ? value : row.live ?? points.at(-1)?.[1]) < 0);
       if (row.value.textContent !== text) row.value.textContent = text;
-      const current = held ? text : row.reading;
+      const current = !held ? row.reading : known && dailySigned(spec.kind) ? dailyWatts(value) : text;
       if (row.big.textContent !== current) row.big.textContent = current;
       const details = held ? (dailySigned(spec.kind) ? [dailyDirection(spec.kind, value)] : []) : row.details;
       const markup = details.map(s => `<span>${popEsc(s)}</span>`).join("");
@@ -595,36 +744,52 @@ export class DailyTimeline {
   }
 
   // Keep page navigation, vertical scroll and history inspection mutually exclusive.
-  can(dir, solar) {
-    return this.offset + dir >= -1 && (this.offset + dir <= 0 || (this.offset === 0 && solar && this.ahead));
+  can(offset, solar = true) {
+    return offset >= -DAILY_BACK && (offset <= 0 || (offset === 1 && solar && !!this.ahead));
   }
 
-  preview(dir, solar) {
-    if (this.adj?.offset === this.offset + dir) return;
+  preview(offset, solar) {
+    if (this.adj?.offset === offset) return;
     this.adj?.el.remove();
-    this.adj = this.can(dir, solar) ? this.build(this.offset + dir) : null;
+    this.adj = this.can(offset, solar) ? this.build(offset) : null;
     if (this.adj) this.adj.el.inert = true;
   }
 
   shift(dx) {
+    this.dx = dx;
     this.page.el.style.transform = `translate3d(${dx}px,0,0)`;
-    if (this.adj) this.adj.el.style.transform = `translate3d(${dx + (this.adj.offset - this.offset) * this.pages.clientWidth}px,0,0)`;
+    if (this.adj) this.adj.el.style.transform = `translate3d(${dx + Math.sign(this.adj.offset - this.offset) * this.pages.clientWidth}px,0,0)`;
   }
 
   change(dir) {
-    if (this.moving || this.drag || !this.can(dir, true)) return;
+    this.done?.();  // tapping on through the days: finish the last slide at once
+    this.go(this.offset + dir);
+  }
+
+  // Any day slides in from its own side, however far away it is.
+  go(offset) {
+    this.done?.();
+    if (this.drag || !this.page || offset === this.offset || !this.can(offset)) return;
     this.inspect = null;
-    this.preview(dir, true);
+    this.preview(offset);
     this.shift(0);
     this.settle(true);
   }
 
-  settle(commit) {
-    const target = commit ? (this.offset - this.adj.offset) * this.pages.clientWidth : 0;
+  // `speed`: the finger's, in px/ms, when it threw the day.
+  settle(commit, speed = 0) {
+    const target = commit ? Math.sign(this.offset - this.adj.offset) * this.pages.clientWidth : 0;
+    // A thrown day keeps the finger's speed: the easing below starts at some 3.6 times its average.
+    const duration = speed ? dailyClamp(3.6 * Math.abs(target - this.dx) / Math.abs(speed), 180, 340) : 300;
     const nodes = [this.page.el, this.adj?.el].filter(Boolean);
     const from = nodes.map(el => el.style.transform || "none");
     this.shift(target);
-    const finish = () => {
+    if (commit) this.heading(this.adj);
+    const finish = this.done = () => {
+      if (this.done !== finish) return;
+      this.done = null;
+      const moving = this.moving || [];
+      this.moving = null;
       if (commit) {
         this.page.el.remove();
         this.page = this.adj;
@@ -632,17 +797,18 @@ export class DailyTimeline {
         this.offset = this.page.offset;
       } else this.adj?.el.remove();
       this.adj = null;
-      this.moving = null;
       this.page.el.style.transform = "";
+      for (const a of moving) a.cancel();
       this.refresh();
     };
     if (dailyReduced()) return finish();
     this.moving = nodes.map((el, i) => el.animate([{ transform: from[i] }, { transform: el.style.transform }],
-      { duration: 245, easing: "cubic-bezier(.2,.78,.22,1)" }));
+      { duration, easing: "cubic-bezier(.22,.8,.24,1)" }));
     this.moving[0].finished.then(finish, () => {});
   }
 
   cancel() {
+    this.done = null;
     for (const a of this.moving || []) a.cancel();
     this.moving = null;
     clearTimeout(this.drag?.timer);
@@ -651,6 +817,72 @@ export class DailyTimeline {
     this.adj?.el.remove();
     this.adj = null;
     if (this.page) this.page.el.style.transform = "";
+  }
+
+  // The day button's calendar.
+  pick(open) {
+    if (this.calendar.hidden === !open) return;
+    this.day.setAttribute("aria-expanded", String(open));
+    if (open) {
+      this.calendar.hidden = false;
+      addEventListener("pointerdown", this.outside, true);
+      this.month(new Date(this.page ? this.page.start * 1000 : this.today), this.offset);
+      return;
+    }
+    removeEventListener("pointerdown", this.outside, true);
+    if (this.calendar.contains(this.root.activeElement)) this.day.focus({ preventScroll: true });
+    this.calendar.hidden = true;
+    this.calendar.replaceChildren();
+  }
+
+  month(date, focus = null) {
+    const y = date.getFullYear(), m = date.getMonth(), first = new Date(y, m, 1), lead = (first.getDay() + 6) % 7;
+    const offsetOf = ms => Math.round((ms - this.today) / 86400000);
+    const text = (d, options) => popEsc(d.toLocaleDateString([], options));
+    let cells = "";
+    for (let i = 0; i < 7; i++) cells += `<span aria-hidden="true">${text(new Date(2024, 0, 1 + i), { weekday: "narrow" })}</span>`;
+    for (let i = 1, count = new Date(y, m + 1, 0).getDate(); i <= count; i++) {
+      const day = new Date(y, m, i), offset = offsetOf(day);
+      cells += `<button type="button" data-offset="${offset}"${i === 1 ? ` style="grid-column:${lead + 1}"` : ""}
+        aria-label="${text(day, { weekday: "long", day: "numeric", month: "long", year: "numeric" })}"
+        aria-pressed="${offset === this.offset}"${offset ? "" : ' aria-current="date"'}${this.can(offset) ? "" : " disabled"}>${i}</button>`;
+    }
+    const turn = (dir, name, edge) => `<button type="button" class="step" data-month="${dir}" aria-label="${name}"${this.can(offsetOf(edge)) ? "" : " disabled"}></button>`;
+    this.shown = first;
+    this.calendar.innerHTML = `<div class="months">${turn(-1, "Previous month", new Date(y, m, 0))}
+      <b aria-live="polite">${text(first, { month: "long", year: "numeric" })}</b>${turn(1, "Next month", new Date(y, m + 1, 1))}</div>
+      <div class="grid7">${cells}</div>` + (this.offset ? '<button type="button" class="back" data-offset="0">Back to today</button>' : "");
+    if (focus !== null) this.calendar.querySelector(`.grid7 [data-offset="${focus}"]`)?.focus({ preventScroll: true });
+  }
+
+  bindCalendar() {
+    this.outside = e => {
+      const path = e.composedPath();
+      if (path.includes(this.calendar) || path.includes(this.day)) return;
+      this.pick(false);
+      if (path.includes(this.pages)) e.stopPropagation();  // that tap only closes the calendar
+    };
+    this.calendar.onclick = e => {
+      const { month, offset } = e.target.closest("button")?.dataset || {};
+      if (month) {
+        this.month(new Date(this.shown.getFullYear(), this.shown.getMonth() + Number(month), 1));
+        const same = this.calendar.querySelector(`[data-month="${month}"]`);
+        (same.disabled ? this.calendar.querySelector("[data-month]:not(:disabled)") : same)?.focus({ preventScroll: true });
+      } else if (offset) {
+        this.pick(false);
+        this.go(Number(offset));
+      }
+    };
+    this.calendar.onkeydown = e => {
+      const at = this.root.activeElement, step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+      if (e.key === "Escape") this.pick(false);
+      else if (step && at?.closest(".grid7")) {
+        const next = Number(at.dataset.offset) + step;
+        if (this.can(next)) this.month(new Date(popAddDays(this.today, next)), next);
+      } else return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
   }
 
   bind() {
@@ -670,7 +902,9 @@ export class DailyTimeline {
       this.indicate(this.page, next);
     };
     pages.onpointerdown = e => {
-      if (!this.page || this.moving || this.drag || e.button !== 0 || !e.isPrimary) return;
+      this.done?.();  // a touch while a day slides in: finish it at once
+      if (this.page) this.page.scroll = null;
+      if (!this.page || this.drag || e.button !== 0 || !e.isPrimary) return;
       const row = e.target.closest(".row");
       if (e.target.closest(".viewport") && !row) return; // browser scrollbar
       const p = this.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, key: row?.dataset.id,
@@ -692,7 +926,7 @@ export class DailyTimeline {
         if (Math.abs(dx) < 1.2 * Math.abs(dy)) { this.drag = null; this.refresh(); return; }
         p.swipe = true;
       }
-      this.preview(dx < 0 ? 1 : -1, p.solar);
+      this.preview(this.offset + (dx < 0 ? 1 : -1), p.solar);
       const w = pages.clientWidth;
       p.dx = this.adj ? dailyClamp(dx, -w, w) : Math.sign(dx) * w * .25 * (1 - 1 / (1 + Math.abs(dx) / w));
       p.samples.push([e.clientX, e.timeStamp]);
@@ -712,13 +946,14 @@ export class DailyTimeline {
         const [x, t] = p.samples[0], speed = (e.clientX - x) / Math.max(1, e.timeStamp - t);
         const w = pages.clientWidth, far = Math.abs(p.dx);
         const flick = far > Math.max(60, w * .16) && Math.abs(speed) > .75 && Math.sign(speed) === Math.sign(p.dx);
-        this.settle(up && this.adj && (far > w / 2 || flick));
+        this.settle(up && this.adj && (far > w * .4 || flick), flick ? speed : 0);
       } else {
         if (up && p.key) this.focus(p.key);
         this.refresh(); // history may have arrived between pointerdown and release
       }
     };
     pages.onpointerup = pages.onpointercancel = pages.onlostpointercapture = release;
+    pages.addEventListener("wheel", () => { if (this.page) this.page.scroll = null; }, { passive: true });
     pages.oncontextmenu = e => e.preventDefault();
     pages.onkeydown = e => {
       if (e.key === "Escape" && this.active) this.focus(this.active);

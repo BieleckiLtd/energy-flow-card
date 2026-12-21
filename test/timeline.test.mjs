@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dailyTotals, dailyHaHistory } from "../src/timeline.js";
+import { dailyTotals, dailyHaHistory, dailyHeights, dailyReading, dailySpring } from "../src/timeline.js";
 
 test("energy keeps import and export separate and counts only the elapsed part of the last bucket", () => {
   const points = [[0, 1200], [300, -2400], [900, 2400]];
@@ -50,4 +50,43 @@ test("derived home subtracts EV charging, adds EV discharge and skips missing in
   ];
   const series = await dailyHaHistory(hass, rows, 0, 900);
   assert.deepEqual(series.home, [[0, 900], [300, 1400]]);
+});
+
+test("charge levels take half a power row, and enlarging any row keeps the total height", () => {
+  const kinds = ["solar", "home", "battery", "soc", "battery", "soc", "grid"], sum = list => list.reduce((a, b) => a + b, 0);
+  for (const [available, coarse] of [[650, false], [400, false], [300, true], [900, true]]) {
+    const closed = dailyHeights(kinds, available, coarse, -1);
+    assert.ok(closed[3] <= closed[2] * .67, `${closed}`);
+    for (const i of kinds.keys()) {
+      const open = dailyHeights(kinds, available, coarse, i);
+      assert.equal(sum(open), sum(closed));
+      assert.ok(open[i] >= 111 && open[i] > closed[i]);
+      assert.ok(open.every((h, j) => h >= (kinds[j] === "soc" ? 23 : 31)));
+    }
+  }
+  assert.equal(sum(dailyHeights(kinds, 650, false, -1)), 650);  // fills the room it has
+  assert.deepEqual(dailyHeights(["grid"], 400, false, 0), dailyHeights(["grid"], 400, false, -1));
+});
+
+test("a spring settles without overshoot, the same at any frame rate, and turns round without a jump in speed", () => {
+  const at = (hz) => { const s = { x: 0, v: 0, to: 100 }; for (let i = 0; i < hz * .2; i++) dailySpring(s, 1 / hz); return s; };
+  assert.ok(Math.abs(at(30).x - at(120).x) < 1e-6);
+  const s = at(60), { v } = s;
+  s.to = 0;
+  dailySpring(s, 1e-6);
+  assert.ok(Math.abs(s.v - v) < .1);
+  s.to = 100;
+  for (let i = 0; i < 60; i++) { dailySpring(s, 1 / 60); assert.ok(s.x <= 100.001); }
+  assert.ok(Math.abs(s.x - 100) < .1);
+});
+
+test("directions are words, never signs", () => {
+  assert.equal(dailyReading("battery", -5000), "5.0 kW charging");
+  assert.equal(dailyReading("battery", 533), "533 W discharging");
+  assert.equal(dailyReading("ev", 7200), "7.2 kW charging");
+  assert.equal(dailyReading("grid", -900), "900 W exporting");
+  assert.equal(dailyReading("grid", 10), "Idle");
+  assert.equal(dailyReading("home", 536), "536 W");
+  assert.equal(dailyReading("soc", 46.2), "46%");
+  assert.equal(dailyReading("battery", null), "–");
 });
