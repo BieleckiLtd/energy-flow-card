@@ -7,7 +7,7 @@ import {
   solarWattsAt, buildWeatherForecast,
 } from "../src/solar.js";
 import {
-  resolveHour12, fmtPopupClock, fmtPopupHourTick, fmtPopupHm,
+  resolveHour12, localeHour12, fmtPopupClock, fmtPopupHourTick, fmtPopupHm,
   resampleHaDay, mergeAheadPoints, fmtPopupPower, nicePowerScale,
 } from "../src/popup.js";
 
@@ -119,6 +119,9 @@ test("12-hour and 24-hour time formatting respects config and HA locale", () => 
   assert.equal(resolveHour12("24", {}), false);
   assert.equal(resolveHour12("auto", { locale: { time_format: "12" } }), true);
   assert.equal(resolveHour12("auto", { locale: { time_format: "24" } }), false);
+  for (const [locale, twelve] of [["en-US", true], ["en-GB", true], ["pl-PL", false], ["de-DE", false], ["fr-FR", false]]) {
+    assert.equal(localeHour12(locale), twelve, locale);
+  }
 
   const sample = new Date(2026, 11, 1, 14, 5, 0);
   assert.equal(fmtPopupClock(sample.getTime() / 1000, false), "14:05");

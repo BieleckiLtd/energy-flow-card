@@ -45,8 +45,14 @@ export function resolveHour12(timeFormat, hass) {
   const haFmt = hass?.locale?.time_format;
   if (haFmt === "12") return true;
   if (haFmt === "24") return false;
+  return localeHour12();
+}
+
+// The device's own clock. The UK's locale data says 24 hours, but AM and PM is how people there read a chart's hours.
+export function localeHour12(locale) {
   try {
-    return !!new Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions().hour12;
+    const own = new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions();
+    return !!own.hour12 || new Intl.Locale(own.locale).region === "GB";
   } catch {
     return false;
   }

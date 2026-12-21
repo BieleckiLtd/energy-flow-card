@@ -1,6 +1,6 @@
 // One daily history surface for the Home Assistant card and dashboards using createView().
 // Adapters supply signed watts and percentages, sampled every five minutes (epoch seconds).
-import { resampleHaDay, entityScale, combineDayPairs, popAddDays, popToday, popEsc, fmtPopupClock, fmtPopupHourTick, nicePowerScale, smoothPath, wxIconSvg, POPUP_BUCKET_S } from "./popup.js";
+import { localeHour12, resampleHaDay, entityScale, combineDayPairs, popAddDays, popToday, popEsc, fmtPopupClock, fmtPopupHourTick, smoothPath, wxIconSvg, POPUP_BUCKET_S } from "./popup.js";
 
 const DAILY_CSS = `
 :host {
@@ -91,7 +91,7 @@ header { display:flex; align-items:center; margin:0 0 .5em -.6em; height:var(--h
 .signed .name { --lift:2.35em }
 .summary,.value { color:var(--quiet); font-size:var(--fine); transform:translateY(calc(var(--half) + .2em)) }
 .summary { opacity:calc(1 - 2.4*var(--o) - 2.4*var(--tt)) }
-.focus,.limits,.extra { opacity:calc(2.2*var(--o) - 1.2) }
+.focus,.limit,.extra { opacity:calc(2.2*var(--o) - 1.2) }
 .value { opacity:0 }
 .focus { transform:translateY(calc(var(--half) - 1.1em + .5em*(1 - var(--o)))) }
 .signed .focus { transform:translateY(calc(var(--half) - 1.36em + .5em*(1 - var(--o)))) }
@@ -112,12 +112,20 @@ header { display:flex; align-items:center; margin:0 0 .5em -.6em; height:var(--h
 .pair small { font-size:.94em }
 .grid .in { color:var(--ink) }
 .grid .out,.grid .low,.grid .detail span:last-child,.grid.exporting :is(.value,.focus b) { color:var(--green) }
-.grid:not(.exporting) .detail span:only-child { color:var(--quiet) }
+/* "757 W" and "Discharging" are one reading. */
+.signed .detail span:first-child { color:var(--tone) }
+.grid.exporting .detail span:first-child { color:var(--green) }
 .holding .row,.row:focus-visible { --tt:0 }
 .tight:hover { opacity:1 }
 .holding .row:not(.open) .value { opacity:1 }
 .holding .row .summary { opacity:0 }
 .plot { position:absolute; left:var(--cap); right:0; top:0; height:100%; min-width:0 }
+/* Changing day slides only what is drawn (.slip), cut off where the names begin. The names stay, and the readings
+   under them fade over from one day to the other. */
+.slip { position:absolute; inset:0 }
+.sliding :is(.plot,.guides,.axis) { clip-path:inset(-30px -6px -30px 0) }
+.sliding .slip { will-change:transform }
+.under .caption,.coming .name { visibility:hidden }
 svg.trace { position:absolute; inset:0; width:100%; height:100%; overflow:visible; display:block; fill:none }
 .trace path { vector-effect:non-scaling-stroke; stroke-linecap:round; stroke-linejoin:round }
 .zero { stroke:var(--soft) }
@@ -125,10 +133,16 @@ svg.trace { position:absolute; inset:0; width:100%; height:100%; overflow:visibl
 .page:not(.motion) .zero { shape-rendering:crispEdges }
 .hours { stroke:var(--rule); stroke-width:2 }
 .quarters { stroke:color-mix(in srgb,var(--ink) 42%,transparent); stroke-width:2.6 }
-.limits { position:absolute; top:0; inset-inline:0; display:flex; justify-content:space-between; color:var(--quiet); font-size:var(--fine); font-weight:500 }
-.high { transform:translateY(calc(var(--p) - 100% - 4px)) }
-.low { transform:translateY(calc(var(--h) - var(--p) + 4px)) }
-.key { margin-right:.9em; white-space:nowrap }
+/* An enlarged chart's scale, inside its top and bottom lines. */
+.limit { position:absolute; top:0; left:.5em; display:flex; gap:.6em; white-space:nowrap; line-height:1; color:var(--quiet); font-size:calc(var(--fine)*.78); font-weight:600; letter-spacing:.05em;
+  text-shadow:0 0 2px var(--panel),0 0 3px var(--panel),0 0 5px var(--panel) }  /* readable where the trace runs through */
+.limit i { font-style:normal; text-transform:uppercase }
+.limit b { font-weight:600; letter-spacing:.01em }
+/* Halfway to the zero line where a side is too low for more (--up and --down: the sides' shares). */
+.limit { --box:calc(var(--h) - 2*var(--p)) }
+.high { transform:translateY(calc(var(--p) + min(.55em,(var(--box)*var(--up) - 1em)/2))) }
+.low { transform:translateY(calc(var(--h) - var(--p) - 1em - min(.55em,(var(--box)*var(--down) - 1em)/2))) }
+.key { margin-left:.6em }
 .key::before { content:""; display:inline-block; width:1.15em; margin-right:.35em; vertical-align:middle; border-top:1.6px dashed var(--forecast) }
 .key.clouds::before { border-top:1.5px solid currentColor; opacity:.6 }
 .dot { position:absolute; left:-3px; top:-3px; width:6px; height:6px; border-radius:100%; background:white; border:1.5px solid var(--dot); z-index:1 }
@@ -172,6 +186,19 @@ const dailyDirection = (kind, v) => !Number.isFinite(v) ? "–" : Math.abs(v) < 
 export const dailyReading = (kind, v) => !Number.isFinite(v) ? "–" : kind === "soc" ? Math.round(v) + "%" :
   !dailySigned(kind) ? dailyWatts(v) : Math.abs(v) < 25 ? "Idle" : dailyWatts(v) + " " + dailyDirection(kind, v).toLowerCase();
 const DAILY_BACK = 400;  // days the calendar goes back
+// A chart's top and bottom in watts: each side a round number just over its own peak, so a small export gets a small
+// share. A side with next to nothing is left out, and one in use keeps at least a sliver of the height.
+export function dailyScale(values, signed) {
+  const round = v => {
+    const unit = 10 ** Math.floor(Math.log10(v));
+    return [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 7.5, 10].find(m => m * unit >= v - 1e-6) * unit;
+  };
+  const up = values.reduce((m, v) => Math.max(m, v), 0), down = signed ? values.reduce((m, v) => Math.max(m, -v), 0) : 0;
+  const side = (peak, other) => peak < 25 ? 0 : round(Math.max(100, peak * 1.05, other / 16));
+  const hi = side(up, down), lo = side(down, up);
+  return hi || lo ? { hi, lo: lo && -lo } : { hi: 100, lo: signed ? -100 : 0 };
+}
+
 // The reading under a finger at `ts`: the nearest point, if there is one within `reach` seconds.
 export function dailyAt(points, ts, reach) {
   const near = points.reduce((best, p) => !best || Math.abs(p[0] - ts) < Math.abs(best[0] - ts) ? p : best, null);
@@ -297,7 +324,7 @@ function dailyPlot(row, page, index) {
   const samples = points.slice();
   if (Number.isFinite(live)) samples.push([page.now, live]);
   const values = [...samples, ...expected].map(p => p[1]);
-  const { lo, hi } = soc ? { lo: 0, hi: 100 } : nicePowerScale(values, signed);
+  const { lo, hi } = soc ? { lo: 0, hi: 100 } : dailyScale(values, signed);
   const x = t => Math.round((t - start) / (end - start) * 10000) / 10;
   const y = v => Math.round(1000 * dailyClamp((hi - v) / (hi - lo), 0, 1)) / 10;
   const zero = y(0), id = "day-" + start + "-" + index;
@@ -321,9 +348,8 @@ function dailyPlot(row, page, index) {
   if (last != null) area += "L" + x(last) + " " + zero + "Z";
   const curve = smoothPath(expected.map(([t, v]) => [x(t), y(v)]));
   const clouds = solar ? smoothPath(forecast.sky.filter(([, c]) => Number.isFinite(c)).map(([t, c]) => [x(t), 100 - c])) : "";
-  const sides = dailySides[kind];
-  const upper = sides?.[0] ?? (curve ? '<span class="key">Forecast</span>' : "") + (clouds ? '<span class="key clouds">Cloud cover</span>' : "");
-  const lower = sides?.[1] ?? "";
+  const sides = dailySides[kind], [upper, lower] = sides?.map(s => `<i>${s}</i>`) || [(curve ? '<i class="key">Forecast</i>' : "") +
+    (clouds ? '<i class="key clouds">Cloud cover</i>' : ""), ""];
   let hours = "", quarters = "";
   for (let t = start + 3600; t < end; t += 3600) {
     const tick = "M" + x(t) + " " + zero + "h.01";  // a dot: the round ends of next to nothing
@@ -342,8 +368,8 @@ function dailyPlot(row, page, index) {
       ${curve ? `<path d="${curve}" stroke="var(--forecast)" stroke-width="1.6" stroke-dasharray="4 3" opacity=".86"/>` : ""}
       ${trace ? `<path d="${trace}" stroke="url(#${id}line)" stroke-width="1.45"/>` : ""}
     </g></svg>
-    <span class="limits high"><span>${upper}</span><span>${soc ? "100%" : dailyWatts(hi)}</span></span>
-    <span class="limits low"><span>${lower}</span><span>${soc ? "0%" : lo ? dailyWatts(lo) : "0"}</span></span>`;
+    <span class="limit high" style="--up:${zero / 100 || 1}">${sides && hi ? upper : ""}<b>${soc ? "100%" : hi ? dailyWatts(hi) : "0"}</b>${sides ? "" : upper}</span>
+    <span class="limit low" style="--down:${1 - zero / 100 || 1}">${lo ? lower : ""}<b>${soc ? "0%" : lo ? dailyWatts(lo) : "0"}</b></span>`;
   row.space = row.graph.querySelector(".space");
 }
 
@@ -390,7 +416,7 @@ export class DailyTimeline {
   }
 
   // Parts arrive in display order. A charge level follows its own power trace.
-  update(parts, weather, { light = false, hour12 = false } = {}) {
+  update(parts, weather, { light = false, hour12 = localeHour12() } = {}) {
     const rows = [], live = {};
     for (const { id, kind, name, color, entity, plus, minus, invert, power, soc, level, derived, forecast } of parts) {
       if (entity || plus || minus || derived || forecast) {
@@ -505,11 +531,12 @@ export class DailyTimeline {
       const text = hour === 24 && !this.hour12 ? "24" : fmtPopupHourTick(ms, this.hour12);
       labels += `<span class="${hour === 24 ? "end" : ""}" style="left:${left}%">${text}</span>`;
     }
-    const inner = `<div class="stack"><div class="guides">${guides}<b class="cursor"></b></div></div>`;
+    const inner = `<div class="stack"><div class="guides"><div class="slip">${guides}<b class="cursor"></b></div></div></div>`;
     el.innerHTML = (future ? '<div class="topline"></div>' + inner : '<div class="viewport">' + inner + '</div>') +
-      `<div class="axis">${labels}<b></b></div>` + (future ? '<div class="weather"></div>' : "");
+      `<div class="axis"><div class="slip">${labels}<b></b></div></div>` + (future ? '<div class="weather"></div>' : "");
     page.stack = el.querySelector(".stack");
     page.axis = el.querySelector(".axis");
+    page.em = 12;
     page.cursor = el.querySelector(".cursor");
     page.viewport = el.querySelector(".viewport");
     if (page.viewport) page.viewport.onscroll = () => this.fade(page);
@@ -525,11 +552,12 @@ export class DailyTimeline {
       if (future) return { btn, spec, plot: btn, dot, motion };
       btn.type = "button";
       btn.innerHTML = `<span class="caption"><span class="name">${popEsc(spec.name)}</span><span class="summary"></span>
-        <span class="value"></span><span class="focus"><b></b><span class="detail"></span></span></span><span class="plot"></span>`;
+        <span class="value"></span><span class="focus"><b></b><span class="detail"></span></span></span><span class="plot"><span class="slip"></span></span>`;
       btn.onclick = e => { if (e.detail === 0) this.focus(spec.id); };
-      return { btn, spec, dot, motion, plot: btn.lastElementChild, summary: btn.querySelector(".summary"),
+      return { btn, spec, dot, motion, plot: btn.lastElementChild.firstElementChild, summary: btn.querySelector(".summary"),
         value: btn.querySelector(".value"), big: btn.querySelector("b"), detail: btn.querySelector(".detail") };
     });
+    page.slips = [...el.querySelectorAll(".slip")];
     if (!page.rows.length) page.stack.innerHTML = '<div class="empty">No energy sensors configured</div>';
     this.pages.append(el);
     this.layout(page);
@@ -549,6 +577,7 @@ export class DailyTimeline {
     if (!page?.rows.length || !page.el.clientWidth) return;
     const { rows, viewport, stack, axis } = page;
     page.scroll = null;
+    page.em = parseFloat(getComputedStyle(axis).fontSize) || 12;
     if (page.future) {
       rows[0].motion.h.to = stack.clientHeight;
       rows[0].motion.o.to = 1;
@@ -628,13 +657,11 @@ export class DailyTimeline {
     let top = 0;
     for (const row of page.rows) {
       const { btn: { style }, motion } = row, h = motion.h.x, o = motion.o.x, t = motion.t.x;
-      row.pad = page.future ? 18 : (row.spec.kind === "soc" ? 6 : 7) - 2 * t + 15 * o;
       if (!page.future) {
         style.height = h.toFixed(2) + "px";
         style.transform = `translate3d(0,${top.toFixed(2)}px,0)`;
       }
       style.setProperty("--h", h.toFixed(2) + "px");
-      style.setProperty("--p", row.pad.toFixed(2) + "px");
       style.setProperty("--o", o.toFixed(4));
       style.setProperty("--t", t.toFixed(4));
       this.scale(page, row);
@@ -643,11 +670,13 @@ export class DailyTimeline {
     if (page.scroll) page.viewport.scrollTop = page.scroll.x;
   }
 
-  scale({ width }, row) {
+  scale({ width, future }, row) {
     if (!width) return;
-    const high = Math.max(1, row.motion.h.x - 2 * row.pad) / 100;
-    row.space?.setAttribute("transform", `matrix(${width / 1000} 0 0 ${high} 0 ${row.pad})`);
-    if (row.mark) row.dot.style.transform = `translate3d(${(row.mark[0] * width).toFixed(2)}px,${(row.pad + row.mark[1] * high).toFixed(2)}px,0)`;
+    const { h, o, t } = row.motion;  // room above and below the trace
+    const pad = future ? 18 : (row.spec.kind === "soc" ? 6 : 7) - 2 * t.x + 3 * o.x, high = Math.max(1, h.x - 2 * pad) / 100;
+    row.btn.style.setProperty("--p", pad.toFixed(2) + "px");
+    row.space?.setAttribute("transform", `matrix(${width / 1000} 0 0 ${high} 0 ${pad})`);
+    if (row.mark) row.dot.style.transform = `translate3d(${(row.mark[0] * width).toFixed(2)}px,${(pad + row.mark[1] * high).toFixed(2)}px,0)`;
   }
 
   fade({ viewport }) {
@@ -717,13 +746,14 @@ export class DailyTimeline {
     page.el.classList.toggle("holding", held);
     stamp.hidden = cursor.hidden = !show;
     cursor.style.left = pos * 100 + "%";
-    const width = this.hour12 ? 35 : 21;
+    const half = text => (text.length * .56 + .2) * page.em / 2;  // half a label's width
+    const text = held || w > 230 ? fmtPopupClock(ts, this.hour12) : "Now", width = half(text);
     const left = dailyClamp(pos * w, width, w - width);
     stamp.style.left = left + "px";
-    stamp.textContent = held || w > 230 ? fmtPopupClock(ts, this.hour12) : "Now";
+    stamp.textContent = text;
     for (const tick of axis.querySelectorAll("span")) {
-      const x = parseFloat(tick.style.left) / 100 * w;
-      tick.hidden = show && Math.abs(x - left) < width + (x === 0 || x === w ? 20 : 9);
+      const own = half(tick.textContent), x = dailyClamp(parseFloat(tick.style.left) / 100 * w, own, w - own);
+      tick.hidden = show && Math.abs(x - left) < width + own + page.em * .45;
     }
     for (const row of page.rows) {
       const { spec, dot, points } = row;
@@ -767,13 +797,28 @@ export class DailyTimeline {
     if (this.adj?.offset === offset) return;
     this.adj?.el.remove();
     this.adj = this.can(offset, solar) ? this.build(offset) : null;
-    if (this.adj) this.adj.el.inert = true;
+    if (!this.adj) return;
+    this.adj.el.inert = true;
+    this.adj.el.classList.toggle("under", !this.whole);
   }
+
+  // The forecast page has no names beside its chart, so it slides as a whole, and so does the day it takes over from.
+  get whole() { return !!(this.page.future || this.adj?.future); }
+
+  // From one day to the next. The charts are a strip of days, with a little space between them.
+  get pitch() { return this.whole ? this.pages.clientWidth : this.page.width + 28; }
 
   shift(dx) {
     this.dx = dx;
-    this.page.el.style.transform = `translate3d(${dx}px,0,0)`;
-    if (this.adj) this.adj.el.style.transform = `translate3d(${dx + Math.sign(this.adj.offset - this.offset) * this.pages.clientWidth}px,0,0)`;
+    this.place(this.page, dx);
+    if (this.adj) this.place(this.adj, dx + Math.sign(this.adj.offset - this.offset) * this.pitch);
+  }
+
+  place(page, x) {
+    const { whole } = this, at = x === null ? "" : `translate3d(${x}px,0,0)`;
+    page.el.classList.toggle("sliding", !!at && !whole);
+    page.el.style.transform = whole ? at : "";
+    for (const slip of page.slips) slip.style.transform = whole ? "" : at;
   }
 
   change(dir) {
@@ -793,10 +838,10 @@ export class DailyTimeline {
 
   // `speed`: the finger's, in px/ms, when it threw the day.
   settle(commit, speed = 0) {
-    const target = commit ? Math.sign(this.offset - this.adj.offset) * this.pages.clientWidth : 0;
+    const target = commit ? Math.sign(this.offset - this.adj.offset) * this.pitch : 0;
     // A thrown day keeps the finger's speed: the easing below starts at some 3.6 times its average.
     const duration = speed ? dailyClamp(3.6 * Math.abs(target - this.dx) / Math.abs(speed), 180, 340) : 300;
-    const nodes = [this.page.el, this.adj?.el].filter(Boolean);
+    const nodes = [this.page, this.adj].filter(Boolean).flatMap(p => this.whole ? p.el : p.slips);
     const from = nodes.map(el => el.style.transform || "none");
     this.shift(target);
     if (commit) this.heading(this.adj);
@@ -812,13 +857,20 @@ export class DailyTimeline {
         this.offset = this.page.offset;
       } else this.adj?.el.remove();
       this.adj = null;
-      this.page.el.style.transform = "";
+      this.page.el.classList.remove("under", "coming");
+      this.place(this.page, null);
       for (const a of moving) a.cancel();
       this.refresh();
     };
     if (dailyReduced()) return finish();
-    this.moving = nodes.map((el, i) => el.animate([{ transform: from[i] }, { transform: el.style.transform }],
-      { duration, easing: "cubic-bezier(.22,.8,.24,1)" }));
+    const timing = { duration, easing: "cubic-bezier(.22,.8,.24,1)" };
+    this.moving = nodes.map((el, i) => el.animate([{ transform: from[i] }, { transform: el.style.transform }], timing));
+    if (commit) {
+      const readings = page => page.rows.filter(r => r.summary).flatMap(r => [r.summary, r.big.parentNode]);
+      this.adj.el.classList.replace("under", "coming");
+      if (!this.whole) this.moving.push(...readings(this.page).map(el => el.animate([{}, { opacity: 0 }], timing)),
+        ...readings(this.adj).map(el => el.animate([{ opacity: 0 }, {}], timing)));
+    }
     this.moving[0].finished.then(finish, () => {});
   }
 
@@ -831,7 +883,7 @@ export class DailyTimeline {
     this.inspect = null;
     this.adj?.el.remove();
     this.adj = null;
-    if (this.page) this.page.el.style.transform = "";
+    if (this.page) this.place(this.page, null);
   }
 
   // The day button's calendar.
@@ -942,7 +994,7 @@ export class DailyTimeline {
         p.swipe = true;
       }
       this.preview(this.offset + (dx < 0 ? 1 : -1), p.solar);
-      const w = pages.clientWidth;
+      const w = this.pitch;
       p.dx = this.adj ? dailyClamp(dx, -w, w) : Math.sign(dx) * w * .25 * (1 - 1 / (1 + Math.abs(dx) / w));
       p.samples.push([e.clientX, e.timeStamp]);
       while (p.samples.length > 2 && e.timeStamp - p.samples[0][1] > 100) p.samples.shift();
@@ -959,7 +1011,7 @@ export class DailyTimeline {
         this.refresh();
       } else if (p.swipe) {
         const [x, t] = p.samples[0], speed = (e.clientX - x) / Math.max(1, e.timeStamp - t);
-        const w = pages.clientWidth, far = Math.abs(p.dx);
+        const w = this.pitch, far = Math.abs(p.dx);
         const flick = far > Math.max(60, w * .16) && Math.abs(speed) > .75 && Math.sign(speed) === Math.sign(p.dx);
         this.settle(up && this.adj && (far > w * .4 || flick), flick ? speed : 0);
       } else {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dailyAt, dailyTotals, dailyHaHistory, dailyHeights, dailyReading, dailySpring } from "../src/timeline.js";
+import { dailyAt, dailyScale, dailyTotals, dailyHaHistory, dailyHeights, dailyReading, dailySpring } from "../src/timeline.js";
 
 test("energy keeps import and export separate and counts only the elapsed part of the last bucket", () => {
   const points = [[0, 1200], [300, -2400], [900, 2400]];
@@ -60,6 +60,17 @@ test("a drag to now reads the live value that ends the trace, not a gap after th
   assert.equal(dailyAt(drawn, 900, 300), 450);
   assert.equal(dailyAt(drawn, 600, 300), 200);
   assert.equal(dailyAt([[0, 100], [3000, 5]], 1500, 300), null);
+});
+
+test("each side of a chart is sized by its own peak", () => {
+  assert.deepEqual(dailyScale([7000, 0, -433], true), { hi: 7500, lo: -500 });
+  assert.deepEqual(dailyScale([2300, -5000], true), { hi: 2500, lo: -6000 });
+  assert.deepEqual(dailyScale([7000, -60], true), { hi: 7500, lo: -500 });  // still room to see it
+  assert.deepEqual(dailyScale([800, -10], true), { hi: 1000, lo: 0 });
+  assert.deepEqual(dailyScale([-1500], true), { hi: 0, lo: -2000 });
+  assert.deepEqual(dailyScale([560, 300], false), { hi: 600, lo: 0 });
+  assert.deepEqual(dailyScale([], false), { hi: 100, lo: 0 });
+  assert.deepEqual(dailyScale([3, -8], true), { hi: 100, lo: -100 });
 });
 
 test("charge levels take half a power row, and enlarging any row keeps the total height", () => {
