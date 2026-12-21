@@ -5,6 +5,7 @@ import { EnergyFlowView, DEFAULTS, WEATHERS, effectsLevel, validColor, christmas
 import { energySky } from "./sky.js";
 import { normalizeSolarArrays } from "./solar.js";
 import { EnergyFlowPopup, POPUP_CSS } from "./popup.js";
+import { DailyTimeline, dailyHaHistory } from "./timeline.js";
 import { SVG, VERSION, PULSE_PROFILE, PULSE_WORKER } from "./svg.js";
 import { createEnergyScene } from "./scene/scene.js";
 
@@ -30,6 +31,7 @@ export function normalizeConfig(config = {}) {
     festive: (config.festive ?? config.christmas) !== false, effects: effectsLevel(config.effects),
     // Custom details popup on tap (default on); set popup: false to open Home Assistant's native more-info dialog.
     popup: config.popup !== false,
+    daily_charts: config.daily_charts === true,
     // 12-hour or 24-hour clock in popups and charts, or auto (follows Home Assistant / device locale).
     time_format: tf === "12" || tf === "24" ? tf : "auto",
     // The picture as a 3D scene (beta): a WebGL 2 model of the house under the same sky and weather. 2d by default.
@@ -79,6 +81,13 @@ export function normalizeConfig(config = {}) {
   }
   // Home's other loads, listed above its label: each a sensor (a plain entity id is fine), with an optional name.
   if (!out.battery1.show) out.battery2.show = false;  // battery 2 only alongside battery 1
+  // Additional numbered batteries have history but no model in the scene.
+  for (const key of Object.keys(config).filter(k => /^battery[1-9]\d*$/.test(k) && !PARTS.includes(k))) {
+    const battery = config[key];
+    if (!battery || typeof battery !== "object" || battery.show === false) continue;
+    out[key] = { ...battery, name: battery.name || "Battery " + key.slice(7),
+      color: validColor(battery.color) ? battery.color : "#91bbbf" };
+  }
   out.home.extras = (Array.isArray(out.home.extras) ? out.home.extras : [])
     .map((e) => (typeof e === "string" ? { entity: e } : { ...(e || {}) }))
     .filter((e) => e.entity || e.name);
@@ -99,6 +108,10 @@ export class EnergyFlowCard extends HTMLElement {
     return new EnergyFlowView(container, SVG, PULSE_PROFILE, PULSE_WORKER);
   }
 
+  static createTimeline(host, load) {
+    return new DailyTimeline(host, load);
+  }
+
   constructor() {
     super();
     this.attachShadow({ mode: "open" });
@@ -109,6 +122,10 @@ export class EnergyFlowCard extends HTMLElement {
         .card { display: block; }
         .picture { position: relative; contain: layout style paint; touch-action: manipulation; }
         .stage { position: relative; }
+        .timeline { position:relative; margin:0 16px 10px; height:clamp(350px,52vh,560px); font-family:system-ui,sans-serif }
+        :host(.efc-fill) .timeline { position:absolute; margin:0; inset:calc(var(--efc-fill-top, 0px) + 40px)
+          calc(var(--efc-fill-room, 0px) + 24px) 18px calc(var(--efc-lead) + var(--efc-box) + 18px); height:auto }
+        :host(.efc-fill.efc-stack) .timeline { inset:calc(var(--efc-top) + var(--efc-box-h)) calc(var(--efc-fill-room, 0px) + 16px) 10px 16px }
         .title { margin: 0; padding: 14px 16px 0; font: 500 16px/1.3 var(--paper-font-body1_-_font-family, system-ui, sans-serif); color: #f1f1f1; }
         .light .title { color: #1d1e20; }
         /* Not an icon: back to SVG's own defaults, whatever the page around it inherits. */
@@ -174,6 +191,7 @@ export class EnergyFlowCard extends HTMLElement {
       </style>
       <div class="card" part="card"><h2 class="title" hidden></h2><div class="picture">
         <div class="stage"></div>
+        <div class="timeline" hidden></div>
         <button type="button" class="efc-cog" aria-haspopup="menu" aria-expanded="false" aria-label="Card display settings" title="Display settings">${CARD_COG_ICON}</button>
         <div class="efc-menu" role="menu" aria-label="Display settings" hidden>
           <div class="efc-group">
@@ -201,6 +219,10 @@ export class EnergyFlowCard extends HTMLElement {
             <span>3D scene <span class="efc-beta">Beta</span></span>
             <button type="button" class="efc-sw" role="switch" aria-label="3D scene (beta)" aria-checked="false" data-efc-toggle="scene"></button>
           </div>
+          <div class="efc-row" data-efc-row="daily_charts" hidden>
+            <span>Daily charts</span>
+            <button type="button" class="efc-sw" role="switch" aria-label="Daily charts" aria-checked="false" data-efc-toggle="daily_charts"></button>
+          </div>
           <div class="efc-row" data-efc-row="festive" hidden>
             <span>Seasonal decorations</span>
             <button type="button" class="efc-sw" role="switch" aria-label="Seasonal decorations" aria-checked="true" data-efc-toggle="festive"></button>
@@ -209,6 +231,7 @@ export class EnergyFlowCard extends HTMLElement {
       </div></div>`;
     this.picture = this.shadowRoot.querySelector(".picture");
     this.stage = this.shadowRoot.querySelector(".stage");
+    this.timelineHost = this.shadowRoot.querySelector(".timeline");
     this.cogBtn = this.shadowRoot.querySelector(".efc-cog");
     this.menuEl = this.shadowRoot.querySelector(".efc-menu");
     this.titleEl = this.shadowRoot.querySelector(".title");
@@ -280,6 +303,7 @@ export class EnergyFlowCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this.clearTimeline();
     cancelAnimationFrame(this.readingsFrame);
     this.readingsFrame = 0;
     clearInterval(this.clock);
@@ -303,6 +327,7 @@ export class EnergyFlowCard extends HTMLElement {
 
   setConfig(config) {
     if (!config || typeof config !== "object") throw new Error("Invalid configuration");
+    this.clearTimeline();
     this.rawConfig = config;
     this.watchedFor = null;  // the same object may come back changed: its entities are read again
     this.config = normalizeConfig(config);
@@ -374,6 +399,10 @@ export class EnergyFlowCard extends HTMLElement {
     return this.devicePrefs?.scene ?? this.config.scene;
   }
 
+  dailyEnabled() {
+    return this.effectiveScene() === "3d" && (this.devicePrefs?.daily_charts ?? this.config.daily_charts);
+  }
+
   effectiveThemeMode() {
     if (this.devicePrefs?.theme) return this.devicePrefs.theme;
     const chosen = this.config.themeEntity && this._hass?.states[this.config.themeEntity]?.state;
@@ -429,6 +458,8 @@ export class EnergyFlowCard extends HTMLElement {
     const sceneRow = this.menuEl.querySelector('[data-efc-row="scene"]');
     if (sceneRow) sceneRow.hidden = typeof WebGL2RenderingContext !== "function";
     this.menuEl.querySelector('[data-efc-toggle="scene"]')?.setAttribute("aria-checked", String(this.effectiveScene() === "3d"));
+    this.menuEl.querySelector('[data-efc-row="daily_charts"]').hidden = this.effectiveScene() !== "3d";
+    this.menuEl.querySelector('[data-efc-toggle="daily_charts"]').setAttribute("aria-checked", String(this.dailyEnabled()));
     const festiveRow = this.menuEl.querySelector('[data-efc-row="festive"]');
     const festiveSw = this.menuEl.querySelector('[data-efc-toggle="festive"]');
     const time = this.previewState?.time ?? this.now();
@@ -454,6 +485,7 @@ export class EnergyFlowCard extends HTMLElement {
     if (toggle) {
       const key = toggle.dataset.efcToggle || toggle.dataset.efcRow;
       if (key === "weather") this.devicePrefs = writeDevicePrefs({ weather: !this.effectiveWeatherEnabled() });
+      else if (key === "daily_charts") this.devicePrefs = writeDevicePrefs({ daily_charts: !this.dailyEnabled() });
       else if (key === "scene") this.devicePrefs = writeDevicePrefs({ scene: this.effectiveScene() === "3d" ? "2d" : "3d" });
       else if (key === "festive") {
         const next = !this.effectiveFestive();
@@ -731,7 +763,7 @@ export class EnergyFlowCard extends HTMLElement {
   // stands just below it, the sky going on under the bar, and the ⚙ below it too.
   syncFill() {
     const want = this.effectiveScene() === "3d" && (this.config.fill === "auto" ? this.inPanel() : this.config.fill);
-    let fill = false, placed = null, kept = false;
+    let fill = false, placed = null, kept = false, stack = false;
     if (want && this.isConnected) {
       // from where the card stands on the page, not where it has been scrolled to (the lab's page scrolls on a phone)
       const rect = this.getBoundingClientRect(), height = Math.round(window.innerHeight - Math.max(0, rect.top + (window.scrollY || 0)));
@@ -740,10 +772,14 @@ export class EnergyFlowCard extends HTMLElement {
       const room = keep("--efc-fill-room"), bar = keep("--efc-fill-top");
       kept = room > 0 || bar > 0;  // the page's own room or bar: the ⚙ keeps clear of them
       const { lead: leadShare, aspect } = createEnergyScene.fillShape;
-      const tall = Math.min(picture - bar, Math.round((rect.width - room) / aspect));
+      const available = rect.width - room;
+      const daily = this.dailyEnabled();
+      stack = daily && available < 620;
+      const reserve = daily && !stack ? Math.max(330, available * .46) : 0;
+      const tall = Math.min(picture - bar - (stack ? Math.max(275, picture * .44) : 0), Math.round((available - reserve) / aspect));
       fill = rect.width > 0 && picture > 200 && tall > 200;
       if (fill) {
-        const lead = Math.round(tall * leadShare), box = tall * 1170 / 1408, top = bar || Math.round((picture - tall) / 2);
+        const lead = Math.round(tall * leadShare), box = tall * 1170 / 1408, top = stack ? bar : bar || Math.round((picture - tall) / 2);
         this.style.setProperty("--efc-fill-height", `${height}px`);
         this.style.setProperty("--efc-lead", `${lead}px`);
         this.style.setProperty("--efc-box", `${box}px`);
@@ -760,6 +796,7 @@ export class EnergyFlowCard extends HTMLElement {
     const key = fill ? `${this.style.getPropertyValue("--efc-width")}x${this.style.getPropertyValue("--efc-fill-height")}:${box}` : "";
     const scene = this.view.scene, synced = !!scene?.filled === fill && (scene?.placed ?? "") === box;
     this.classList.toggle("efc-room", fill && (kept || !!placed));
+    this.classList.toggle("efc-stack", fill && stack);
     if (this.classList.contains("efc-fill") === fill && this.fillKey === key && synced) return;
     this.fillKey = key;
     this.classList.toggle("efc-fill", fill);
@@ -771,15 +808,70 @@ export class EnergyFlowCard extends HTMLElement {
     requestAnimationFrame(() => { this.view.placeLeads?.(); this.view.glass?.place(); });
   }
 
+  clearTimeline() {
+    this.timeline?.destroy();
+    this.timeline = null;
+    this.timelineHost.hidden = true;
+  }
+
+  updateTimeline(state) {
+    if (!this.dailyEnabled() || !this.isConnected || !state) {
+      if (this.timeline) this.clearTimeline();
+      return;
+    }
+    if (!this.timeline) {
+      this.timelineHost.hidden = false;
+      this.timeline = EnergyFlowCard.createTimeline(this.timelineHost, (rows, start, end) => dailyHaHistory(this._hass, rows, start, end));
+      if (this.config.solar.arrays.length) {
+        this.timeline.solar = async () => {
+          const current = this.timeline;
+          await this.popup.ensureWeather();
+          if (this.timeline === current) this.queueReadings();
+        };
+      }
+    }
+    const cfg = this.config;
+    const parts = [];
+    const add = (id, kind, power, level) => {
+      const part = cfg[id];
+      if (part.show === false) return;
+      const battery = kind === "battery", grid = kind === "grid";
+      const color = kind === "home" ? (this.light ? "#b45213" : "#ff9f66") :
+        grid ? themed(this.view.cfg, "grid", "color") : part.color;
+      parts.push({ id, kind, power, level, color, name: part.name, invert: !!part.invert, soc: part.soc,
+        forecast: kind === "solar" && !!part.arrays.length,
+        entity: battery ? part.power : part.entity, plus: battery ? part.discharge : grid ? part.import : null,
+        minus: battery ? part.charge : grid ? part.export : null });
+    };
+    add("solar", "solar", state.solar);
+    add("home", "home", state.home);
+    add("ev", "ev", state.ev, state.evSoc);
+    const keys = Object.keys(cfg).filter(k => /^battery\d+$/.test(k)).sort((a, b) => Number(a.slice(7)) - Number(b.slice(7)));
+    for (const id of keys) {
+      const part = cfg[id];
+      add(id, "battery", state[id]?.power ?? this.signed(part, "power", "discharge", "charge"), state[id]?.soc ?? this.number(part.soc));
+    }
+    add("grid", "grid", state.offgrid ? 0 : state.grid);
+    const home = parts.find(p => p.kind === "home");
+    if (home && !home.entity) {
+      const metered = p => p.entity || p.plus || p.minus;
+      home.derived = parts.some(p => p.kind === "grid" && metered(p)) &&
+        parts.every(p => p === home || p.kind === "ev" || metered(p));
+    }
+    this.timeline.update(parts, this.popup.weatherData, { light: this.light, hour12: this.popup.hour12() });
+  }
+
   render() {
     if (this.view.suspended) return;  // off the page: drawn again when it is back (connectedCallback)
     this.syncFill();
     this.readingsPending = false;
     const state = this.previewState || (this._hass ? this.readHass() : null);
+    this.updateTimeline(state);
     if (state) {
       const weatherOn = this.effectiveWeatherEnabled();
       this.view.update({
         ...state,
+        home: state.home ?? this.timeline?.live?.home, // includes any extra metered packs
         weather: weatherOn ? state.weather : "clear",
         temperature: weatherOn ? state.temperature : null,
         wind: weatherOn ? state.wind : null,
@@ -792,7 +884,7 @@ export class EnergyFlowCard extends HTMLElement {
     if (this.popup?.open) this.popup.refresh();
   }
 
-  getCardSize() { return 7; }
+  getCardSize() { return this.dailyEnabled() && !this.classList.contains("efc-fill") ? 15 : 7; }
 
   getGridOptions() { return { columns: 12, min_columns: 6, rows: "auto" }; }
 
@@ -821,6 +913,7 @@ export class EnergyFlowCard extends HTMLElement {
         { name: "scene", default: "2d", selector: { select: { mode: "dropdown", options: [
           { value: "2d", label: "Picture" }, { value: "3d", label: "3D scene (beta, WebGL 2)" }] } } },
         { name: "popup", default: true, selector: { boolean: {} } },
+        { name: "daily_charts", default: false, selector: { boolean: {} } },
         { name: "time_format", default: "auto", selector: { select: { mode: "dropdown", options: [
           { value: "auto", label: "Auto: follows Home Assistant" }, { value: "24", label: "24-hour (14:00)" }, { value: "12", label: "12-hour (2:00 PM)" }] } } },
         { type: "expandable", name: "solar", title: "Solar", schema: [
@@ -879,6 +972,7 @@ export class EnergyFlowCard extends HTMLElement {
 }
 
 const LABELS = {
+  daily_charts: "Daily charts",
   offgrid: "Off-grid",
   voltage: "Utility-side AC voltage sensor (V)",
   title: "Title", weather: "Weather entity", temperature: "Outdoor temperature sensor (optional)", garage: "Garage (or a cover, switch or light entity; tap the shutter to toggle)", car: "Car in the garage", lights: "House lights (or a light or switch entity; tap the window to toggle)", scene: "Picture or 3D scene", effects: "Detail", theme: "Theme", popup: "Details popup", time_format: "Time format", arrays: "Solar arrays (for expected generation)", entity: "Power sensor", import: "Import sensor (instead of one signed sensor)",
@@ -888,6 +982,7 @@ const LABELS = {
   window: "Window", background: "Background", extras: "Other loads (listed above home)",
 };
 const HELPERS = {
+  daily_charts: "Show daily energy history in the 3D scene. Tap a chart to enlarge it, hold to inspect or swipe to change day.",
   offgrid: "Choose Yes to show the grid disconnected, or enter a binary sensor that turns on while off-grid.",
   temperature: "Above 30 °C the air shimmers; below 3 °C frost grows, fully at -10 °C. Without a sensor the weather entity's temperature is used.",
   effects: "Auto asks on a device where the animation is choppy, and keeps the answer there.",

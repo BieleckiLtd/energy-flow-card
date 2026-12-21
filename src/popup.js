@@ -4,7 +4,7 @@
 import { themed } from "./view.js";
 import { fetchOpenMeteoForecast, buildHaWeatherFallback, solarWattsAt } from "./solar.js";
 
-const POPUP_BUCKET_S = 300;
+export const POPUP_BUCKET_S = 300;
 const POPUP_PERIODS = {
   Day: { bucket: 300 },
   Week: { bucket: 3600, parts: 7, statPeriod: "hour" },
@@ -31,7 +31,7 @@ function saveCollapsed(set) {
   } catch { /* private mode / storage full */ }
 }
 
-const popEsc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+export const popEsc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 export function fmtPopupPower(w) {
   if (w === null || w === undefined || !Number.isFinite(w)) return "–";
@@ -134,7 +134,7 @@ export function resampleHaDay(events, startSec, endSec, nowSec, { scale = 1, kin
   return out;
 }
 
-function combineDayPairs(plusRows, minusRows, invert) {
+export function combineDayPairs(plusRows, minusRows, invert) {
   const map = new Map();
   for (const [t, v] of plusRows) map.set(t, [v, 0]);
   for (const [t, v] of minusRows) {
@@ -160,7 +160,7 @@ function bucketOverviewRows(rows, startSec, bucketSec) {
   };
 }
 
-function entityScale(hass, entityId, kind) {
+export function entityScale(hass, entityId, kind) {
   const unit = String(hass?.states?.[entityId]?.attributes?.unit_of_measurement || "").trim();
   if (kind === "power") return { scale: POPUP_UNIT[unit.toLowerCase()] ?? 1, kind: "raw" };
   if (kind === "voltage") return { scale: POPUP_VOLT[unit.toLowerCase()] ?? 1, kind: "raw" };
@@ -219,7 +219,7 @@ export function mergeAheadPoints(line, averages, aheadPts, startSec, endSec, buc
 }
 
 // Smooth monotonic cubic spline (Fritsch-Carlson).
-function smoothPath(p) {
+export function smoothPath(p) {
   if (p.length < 2) return "";
   const n = p.length, d = [], m = [];
   for (let i = 0; i < n - 1; i++) d.push((p[i + 1][1] - p[i][1]) / (p[i + 1][0] - p[i][0]));
@@ -299,7 +299,7 @@ const POP_IC = {
   weather: '<svg class="pop-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 0-8h-.3A5.5 5.5 0 0 0 6 11.4 3.2 3.2 0 0 0 7 18Z"/></svg>',
 };
 
-function wxIconSvg(icon, day = true) {
+export function wxIconSvg(icon, day = true) {
   let body;
   if (icon === "clear") body = day ? POP_WX_SUN : POP_WX_MOON;
   else if (icon === "partly") body = `${day ? POP_WX_SMALL_SUN : POP_WX_SMALL_MOON}<g transform="translate(2.5 4) scale(.85)">${POP_WX_CLOUD}</g>`;
@@ -669,8 +669,8 @@ button.ef-flow-tile.active { border-color: var(--c, var(--accent)); }
 
 // ---------- Date & math helpers ----------
 const popMidnight = (t) => new Date(t).setHours(0, 0, 0, 0);
-const popAddDays = (day, n) => { const d = new Date(day); d.setDate(d.getDate() + n); return d.setHours(0, 0, 0, 0); };
-const popToday = () => popMidnight(Date.now());
+export const popAddDays = (day, n) => { const d = new Date(day); d.setDate(d.getDate() + n); return d.setHours(0, 0, 0, 0); };
+export const popToday = () => popMidnight(Date.now());
 const popShortDate = new Intl.DateTimeFormat([], { day: "numeric", month: "short" });
 const popShortMonth = new Intl.DateTimeFormat([], { month: "short" });
 const popNarrowMonth = new Intl.DateTimeFormat([], { month: "narrow" });
@@ -1583,7 +1583,7 @@ export class EnergyFlowPopup {
       const c = cfg.grid;
       const primary = (c.entity || c.import || c.export) ? {
         id: "grid-power", label: "Power", entity: c.entity, plus: c.import, minus: c.export,
-        invert: !!c.invert, kind: "power", signed: true, color: gridColor, negColor: solarColor,
+        invert: !!c.invert, kind: "power", signed: true, color: gridColor, negColor: "var(--on)",
         topCorner: "Import", bottomCorner: "Export",
         posLabel: "Importing", negLabel: "Exporting",
       } : null;
@@ -1988,8 +1988,8 @@ export class EnergyFlowPopup {
 
   // ---------- KPI Row (shows period totals or live scrub reading) ----------
   renderKpis(spec, primaryEntry, secondaryEntry, state) {
-    const kpi = (lbl, val, unit = "", icon = "") =>
-      `<div class="ef-kpi"><span class="ef-kpi-lbl">${icon}${popEsc(lbl)}</span><div class="ef-kpi-val">${popEsc(val)}${unit ? `<small>${popEsc(unit)}</small>` : ""}</div></div>`;
+    const kpi = (lbl, val, unit = "", icon = "", exported = false) =>
+      `<div class="ef-kpi"><span class="ef-kpi-lbl">${icon}${popEsc(lbl)}</span><div class="ef-kpi-val"${exported ? ' style="color:var(--on)"' : ""}>${popEsc(val)}${unit ? `<small>${popEsc(unit)}</small>` : ""}</div></div>`;
 
     if (this.scrub !== null && spec.primary) {
       const ts = this.scrub / 1000;
@@ -2010,7 +2010,7 @@ export class EnergyFlowPopup {
           pText = `${val.toFixed(spec.primary.digits ?? 1)}${spec.primary.unit || ""}`;
         }
       }
-      const items = [kpi(`${dirLbl} · ${clock}`, pText)];
+      const items = [kpi(`${dirLbl} · ${clock}`, pText, "", "", spec.kpiKind === "grid" && val < 0)];
       if (spec.secondary && secondaryEntry?.data) {
         const sList = this.period === "Day" ? (secondaryEntry.data.line || []) : (secondaryEntry.data.averages || []);
         const sPt = popPointAt(sList, ts);
@@ -2033,7 +2033,7 @@ export class EnergyFlowPopup {
     if (spec.kpiKind === "grid") {
       if (loading) return skelKpi("Imported", POP_IC.down) + skelKpi("Exported", POP_IC.up);
       return kpi("Imported", fmtKwh(tot.pos), "kWh", POP_IC.down)
-        + kpi("Exported", fmtKwh(tot.neg), "kWh", POP_IC.up);
+        + kpi("Exported", fmtKwh(tot.neg), "kWh", POP_IC.up, true);
     }
     if (spec.kpiKind === "solar") {
       const wantExp = this.period === "Day" && this.day === popToday() && (this.card.config.solar.arrays || []).length > 0;

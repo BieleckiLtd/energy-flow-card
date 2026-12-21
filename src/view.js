@@ -1174,6 +1174,7 @@ export function parseDevicePrefs(raw) {
   if (EFFECTS.includes(raw.effects)) out.effects = raw.effects;
   if (DEVICE_THEMES.includes(raw.theme)) out.theme = raw.theme;
   if (typeof raw.weather === "boolean") out.weather = raw.weather;
+  if (typeof raw.daily_charts === "boolean") out.daily_charts = raw.daily_charts;
   if (typeof raw.festive === "boolean") out.festive = raw.festive;
   if (raw.scene === "2d" || raw.scene === "3d") out.scene = raw.scene;
   return out;

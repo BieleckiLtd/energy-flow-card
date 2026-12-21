@@ -52,6 +52,8 @@ const energyFlowSection = {
     { type: "heading", heading: "Energy", icon: "mdi:lightning-bolt" },
     {
       type: "custom:energy-flow-card",
+      scene: "3d",
+      daily_charts: true,
       grid_options: { columns: "full" },
       weather: "weather.forecast_home",
       temperature: "sensor.outdoor_temperature",

@@ -68,6 +68,7 @@ battery2:
 # theme: light                        # auto (follows Home Assistant), light or dark, or an input_select / input_boolean entity
 # scene: 3d                            # beta: the house in 3D (WebGL 2) instead of the picture
 # fill: true                           # with scene: 3d, fill the dashboard (auto in a panel view)
+# daily_charts: true                   # daily power and charge history in the 3D scene
 # popup: false                         # turn off custom details popups to open Home Assistant's native entity dialog instead
 # time_format: "24"                    # auto (default), "12" or "24" for popup charts and forecasts
 # ev: sensor.ev_charger_power          # the car's power, + charging, − giving power out
@@ -146,6 +147,23 @@ It comes from the weather entity, or from a `temperature` sensor if you set one 
 Rain falls in fine streaks at three depths, leaning with the wind, harder in a storm, and splashes on the panels; snow falls as far, middle and near
 flakes, some of them crystals that turn as they fall, swaying and leaning in the gusts. On `low` the rain and the
 flakes hold still.
+
+## Daily charts
+
+Enable **Daily charts** in the 3D card's settings or set `daily_charts: true` with `scene: 3d`.
+The charts sit beside the house in a wide panel and below it on narrow or non-filling cards.
+They use Home Assistant recorder history in five-minute intervals. Grid ↓ means imported energy
+and green ↑ means exported energy. EV power is positive when charging and negative when discharging.
+Without a Home sensor, the card can work out home consumption from the grid and the other
+power sensors. Missing inputs leave a gap in the history.
+
+Tap any row to expand or collapse it. Hold and drag across any chart to inspect the same time
+on every row. Swipe right for yesterday or swipe left on Solar for tomorrow when a solar
+forecast is available. The date arrows also work. A long list scrolls vertically.
+
+Each configured battery has its own power and charge level rows. In YAML, additional packs
+such as `battery3` and `battery4` accept the same sensors and colours as `battery1`.
+Only the first two batteries appear in the house model.
 
 ## 3D scene (beta)
 

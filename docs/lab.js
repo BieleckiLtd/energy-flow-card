@@ -119,7 +119,7 @@
   function cardConfig() {
     // the car is chosen with the EV: without it the garage holds the default saloon
     return withSensors({ preview: true, ...clone(state.config), car: state.config.ev.show ? state.config.car : "sedan",
-      effects: state.effects, theme: state.theme, scene: state.scene, fill: !!state.max });
+      effects: state.effects, theme: state.theme, scene: state.scene, daily_charts: true, fill: !!state.max });
   }
   if (window.EnergyFlowDemoHass) {
     card.hass = window.EnergyFlowDemoHass.create({
@@ -312,6 +312,7 @@
     const scene = (card.effectiveScene?.() ?? state.scene) === "3d", on = scene && !!state.max, button = $("maximise");
     button.hidden = !scene;
     document.body.classList.toggle("maximised", on);
+    document.body.classList.toggle("daily", card.dailyEnabled());
     button.setAttribute("aria-pressed", on);
     button.title = on ? "Back to the card" : "Fill the page";
     button.setAttribute("aria-label", button.title);
@@ -335,7 +336,8 @@
       // the box as the card has laid it out (a little in from the left, so a little less tall than the screen is wide)
       const box = parseFloat(card.style.getPropertyValue("--efc-box-h")) || card.clientWidth * 1408 / 1170;
       const gap = parseFloat(getComputedStyle(document.querySelector(".lab")).rowGap) || 0;
-      body.style.setProperty("--lab-under", `${Math.max(0, Math.round(bar + box * .88 + 18 - mode - gap))}px`);
+      const bottom = card.dailyEnabled() ? card.offsetHeight : bar + box * .88;
+      body.style.setProperty("--lab-under", `${Math.max(0, Math.round(bottom + 18 - mode - gap))}px`);
     }
     if (!on && was) card.syncFill?.();
   }
@@ -344,11 +346,14 @@
   function maximise(on) {
     state.max = on;
     syncMax();
-    card.setConfig(show.config ? withSensors({ preview: true, ...clone(show.config), fill: on }) : cardConfig());
+    card.setConfig(show.config ? showcaseConfig() : cardConfig());
     render();
   }
   $("maximise").addEventListener("click", () => maximise(!state.max));
-  window.addEventListener("energy-flow-card.prefs", () => requestAnimationFrame(syncMax));
+  window.addEventListener("energy-flow-card.prefs", () => requestAnimationFrame(() => {
+    syncMax();
+    $("yaml").textContent = yaml();
+  }));
   // Weather on or off: the device's own choice, the one the card's ⚙ menu makes with its Weather switch, so the switch
   // on the Weather heading and that one stay the same. Off, the card shows a clear sky without temperature or wind, so
   // the weather's controls rest.
@@ -428,12 +433,14 @@
   const SHOW_FOR = 9000;  // ms per scene
   const show = { timer: null, index: 0, saved: null, config: null };
   const activeConfig = () => show.config || state.config;
+  const showcaseConfig = () => withSensors({ preview: true, ...clone(show.config), scene: state.scene,
+    daily_charts: true, fill: !!state.max });
 
   function showScene(i) {
     show.index = i % SHOWCASE.length;
     const scene = SHOWCASE[show.index];
     show.config = clone(scene.config);
-    card.setConfig(withSensors({ preview: true, ...clone(show.config), scene: state.scene, fill: !!state.max }));
+    card.setConfig(showcaseConfig());
     state.date = scene.date;
     $("date").value = state.date;
     state.weather = scene.weather;
@@ -451,7 +458,10 @@
     show.saved = clone({ place, latitude, longitude, zone, date, minute, weather, temperature, wind, derive, power });
     Object.assign(state, { place: "london", latitude: 51.5072, longitude: -0.1276, zone: "Europe/London" });
     showScene(0);
-    show.timer = setInterval(() => { if (!card.popup?.shown) showScene(show.index + 1); }, SHOW_FOR);  // holds while the popover is open
+    show.timer = setInterval(() => {
+      const daily = card.timeline;
+      if (!card.popup?.shown && !daily?.active && !daily?.drag && !daily?.moving && !daily?.offset) showScene(show.index + 1);
+    }, SHOW_FOR);
     document.body.classList.add("showcase");
     showMode();
   }
@@ -696,7 +706,8 @@
     const lines = ["type: custom:energy-flow-card", "weather: weather.forecast_home"];
     if (state.effects !== "auto") lines.push(`effects: ${state.effects}`);
     if (state.theme !== "auto") lines.push(`theme: ${state.theme}`);
-    if (state.scene === "3d") lines.push("scene: 3d");
+    if (card.effectiveScene() === "3d") lines.push("scene: 3d");
+    if (card.dailyEnabled()) lines.push("daily_charts: true");
     const block = (key, entities) => {
       const out = [`${key}:`, ...entities.map(([k, v]) => `  ${k}: ${v}`)];
       for (const prop of ["name", "color", "face"]) {
