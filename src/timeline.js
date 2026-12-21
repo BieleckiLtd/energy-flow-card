@@ -128,7 +128,9 @@ svg.trace { position:absolute; inset:0; width:100%; height:100%; overflow:visibl
 .limits { position:absolute; top:0; inset-inline:0; display:flex; justify-content:space-between; color:var(--quiet); font-size:var(--fine); font-weight:500 }
 .high { transform:translateY(calc(var(--p) - 100% - 4px)) }
 .low { transform:translateY(calc(var(--h) - var(--p) + 4px)) }
-.forecast-key::before { content:""; display:inline-block; width:1.15em; margin-right:.35em; vertical-align:middle; border-top:1.6px dashed var(--forecast) }
+.key { margin-right:.9em; white-space:nowrap }
+.key::before { content:""; display:inline-block; width:1.15em; margin-right:.35em; vertical-align:middle; border-top:1.6px dashed var(--forecast) }
+.key.clouds::before { border-top:1.5px solid currentColor; opacity:.6 }
 .dot { position:absolute; left:-3px; top:-3px; width:6px; height:6px; border-radius:100%; background:white; border:1.5px solid var(--dot); z-index:1 }
 .dot::before,.dot::after { content:""; position:absolute; inset:-5px; border-radius:50%; background:var(--dot); opacity:.22; pointer-events:none }
 .dot::after { inset:-7px; opacity:0 }
@@ -170,6 +172,11 @@ const dailyDirection = (kind, v) => !Number.isFinite(v) ? "–" : Math.abs(v) < 
 export const dailyReading = (kind, v) => !Number.isFinite(v) ? "–" : kind === "soc" ? Math.round(v) + "%" :
   !dailySigned(kind) ? dailyWatts(v) : Math.abs(v) < 25 ? "Idle" : dailyWatts(v) + " " + dailyDirection(kind, v).toLowerCase();
 const DAILY_BACK = 400;  // days the calendar goes back
+// The reading under a finger at `ts`: the nearest point, if there is one within `reach` seconds.
+export function dailyAt(points, ts, reach) {
+  const near = points.reduce((best, p) => !best || Math.abs(p[0] - ts) < Math.abs(best[0] - ts) ? p : best, null);
+  return near && Math.abs(near[0] - ts) <= reach ? near[1] : null;
+}
 const dailyReduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // Zooming a chart runs on critically damped springs, solved exactly for any frame time. A tap halfway through
@@ -315,8 +322,8 @@ function dailyPlot(row, page, index) {
   const curve = smoothPath(expected.map(([t, v]) => [x(t), y(v)]));
   const clouds = solar ? smoothPath(forecast.sky.filter(([, c]) => Number.isFinite(c)).map(([t, c]) => [x(t), 100 - c])) : "";
   const sides = dailySides[kind];
-  const upper = sides?.[0] ?? (curve ? '<span class="forecast-key">Forecast</span>' : "");
-  const lower = sides?.[1] ?? (clouds ? "Cloud cover" : "");
+  const upper = sides?.[0] ?? (curve ? '<span class="key">Forecast</span>' : "") + (clouds ? '<span class="key clouds">Cloud cover</span>' : "");
+  const lower = sides?.[1] ?? "";
   let hours = "", quarters = "";
   for (let t = start + 3600; t < end; t += 3600) {
     const tick = "M" + x(t) + " " + zero + "h.01";  // a dot: the round ends of next to nothing
@@ -532,6 +539,12 @@ export class DailyTimeline {
     return page;
   }
 
+  // The height for the rows, in whole pixels that fit: rounded up, it would leave a pixel to scroll.
+  room({ el, axis }) {
+    const height = e => parseFloat(getComputedStyle(e).height) || 0;
+    return Math.floor(height(el) - height(axis) + .01);
+  }
+
   layout(page, animate = false) {
     if (!page?.rows.length || !page.el.clientWidth) return;
     const { rows, viewport, stack, axis } = page;
@@ -541,7 +554,7 @@ export class DailyTimeline {
       rows[0].motion.o.to = 1;
     } else {
       const sum = list => list.reduce((a, b) => a + b, 0);
-      const available = page.el.clientHeight - axis.offsetHeight;
+      const available = this.room(page);
       const selected = rows.findIndex(r => r.spec.id === this.active);
       const heights = dailyHeights(rows.map(r => r.spec.kind), available, matchMedia("(pointer:coarse)").matches, selected);
       const total = sum(heights);
@@ -716,10 +729,12 @@ export class DailyTimeline {
       const { spec, dot, points } = row;
       let value = row.live;
       if (held) {
-        const series = future ? forecast.pts : points;
-        const near = series.reduce((best, p) => !best || Math.abs(p[0] - ts) < Math.abs(best[0] - ts) ? p : best, null);
-        value = near && Math.abs(near[0] - ts) <= (future ? 3600 : 300) ? near[1] : null;
-      } else if (value === null && points.length && ts - points.at(-1)[0] < 600) value = points.at(-1)[1];
+        // Today's trace ends in the live reading: saved history is always some minutes behind it.
+        const series = future ? forecast.pts : value === null ? points : [...points, [page.now, value]];
+        value = dailyAt(series, ts, future ? 3600 : 300);
+      }
+      // Without a live reading the last saved one stands for now.
+      if (value === null && !offset && points.length && ts >= points.at(-1)[0] && ts - points.at(-1)[0] < 600) value = points.at(-1)[1];
       const known = Number.isFinite(value);
       dot.hidden = !known || !show;
       if (!dot.hidden) {

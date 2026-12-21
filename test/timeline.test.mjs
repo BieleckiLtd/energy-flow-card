@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dailyTotals, dailyHaHistory, dailyHeights, dailyReading, dailySpring } from "../src/timeline.js";
+import { dailyAt, dailyTotals, dailyHaHistory, dailyHeights, dailyReading, dailySpring } from "../src/timeline.js";
 
 test("energy keeps import and export separate and counts only the elapsed part of the last bucket", () => {
   const points = [[0, 1200], [300, -2400], [900, 2400]];
@@ -50,6 +50,16 @@ test("derived home subtracts EV charging, adds EV discharge and skips missing in
   ];
   const series = await dailyHaHistory(hass, rows, 0, 900);
   assert.deepEqual(series.home, [[0, 900], [300, 1400]]);
+});
+
+test("a drag to now reads the live value that ends the trace, not a gap after the saved history", () => {
+  const saved = [[0, 100], [300, 200]], now = 960;
+  assert.equal(dailyAt(saved, now, 300), null);
+  const drawn = [...saved, [now, 450]];
+  assert.equal(dailyAt(drawn, now, 300), 450);
+  assert.equal(dailyAt(drawn, 900, 300), 450);
+  assert.equal(dailyAt(drawn, 600, 300), 200);
+  assert.equal(dailyAt([[0, 100], [3000, 5]], 1500, 300), null);
 });
 
 test("charge levels take half a power row, and enlarging any row keeps the total height", () => {
