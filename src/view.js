@@ -177,13 +177,22 @@ function packPulse(pack) {
   return [pack.body, pack.face].map(rgb).filter((c) => c && chroma(c) >= 64)
     .sort((a, b) => chroma(b) - chroma(a))[0] || null;
 }
+// A battery's effective colour: an explicit flow colour if chosen, else a coloured finish's tint, else its default.
+// Shared by its pulses, its SOC indicator bar and its charge/discharge arrow so all three always match.
+export function batteryColor(cfg, n) {
+  const pack = cfg[`battery${n}`] || {};
+  const picked = String(pack.color ?? "").toLowerCase() !== DEFAULTS[`battery${n}`].color;
+  const own = picked ? null : packPulse(pack);
+  if (own) return "#" + own.map((c) => c.toString(16).padStart(2, "0")).join("");
+  return themed(cfg, `battery${n}`, "color") || DEFAULTS[`battery${n}`].color;
+}
 // A light wall tinted by moonlight as the sky darkens (see .ef-light in the svg), where the browser has color-mix.
 const DUSK = typeof CSS !== "undefined" && CSS.supports?.("color", "color-mix(in srgb, red, blue 10%)");
 const dusk = (c) => (DUSK ? `color-mix(in srgb, ${c}, var(--ef-n-wall, #8e9cc4) calc(var(--ef-darkness, 0) * var(--ef-n-wall-p, 26%)))` : c);
 
 // Every colour the picture takes from the config, as the SVG's custom properties. Only colours that differ from
 // the drawing's own are set, so an untouched card looks exactly as drawn (in light mode, as the .ef-light rule has it).
-function colorVars(cfg) {
+export function colorVars(cfg) {
   const vars = {};
   const set = (part, key, fn) => {
     const value = cfg[part]?.[key];
@@ -194,10 +203,13 @@ function colorVars(cfg) {
   const light = !!cfg.light;
   set("ev", "color", (c) => ({ "--ef-ev-color": c, "--ef-ev-dir": mix(c, "#ffffff", .25) }));
   for (const n of [1, 2]) {
-    set(`battery${n}`, "color", (c) => ({
-      [`--ef-b${n}-color`]: c, [`--ef-b${n}-dir`]: mix(c, "#ffffff", .25),
-      [`--ef-b${n}-strip-1`]: mix(c, "#d0d0d0", .4), [`--ef-b${n}-strip-2`]: mix(c, "#d0d0d0", .3),
-    }));
+    const c = batteryColor(cfg, n);
+    if (validColor(c)) {
+      Object.assign(vars, {
+        [`--ef-b${n}-color`]: c, [`--ef-b${n}-dir`]: c,
+        [`--ef-b${n}-strip-1`]: c, [`--ef-b${n}-strip-2`]: c,
+      });
+    }
     set(`battery${n}`, "face", (c) => ({
       [`--ef-b${n}-face-1`]: c, [`--ef-b${n}-face-2`]: mix(c, "#000000", .14), [`--ef-b${n}-mirror`]: mix(c, "#808080", .1),
     }));
@@ -1634,7 +1646,7 @@ export class EnergyFlowView {
     svg.classList.toggle("ef-no-solar", !cfg.solar.show);
     svg.classList.toggle("ef-no-b1", !cfg.battery1.show);
     svg.classList.toggle("ef-no-b2", !cfg.battery2.show);
-    this.sceneUpdate({ pack2: !!cfg.battery2.show });  // the 3D scene's pack leaves the wall too
+    this.sceneUpdate({ pack2: !!cfg.battery2.show, panels: !!cfg.solar.show });  // 3D scene parts leave too
     const relit = !!cfg.light !== svg.classList.contains("ef-light");
     svg.classList.toggle("ef-light", !!cfg.light);  // changes seldom: restyling the whole picture once is fine
     // the car in the garage, a sedan or an SUV: one picture shows (an attribute, written only when it changes);
@@ -1657,19 +1669,20 @@ export class EnergyFlowView {
     for (const [key, value] of Object.entries(vars)) svg.style.setProperty(key, value);
     this.colorKeys = Object.keys(vars);
     this.packColours = {};
+    const bColors = {};
     for (const n of [1, 2]) {
       const pack = cfg[`battery${n}`];
       for (const key of ["body", "face"]) {
         const channels = rgb(pack[key]);
         if (channels) this.packColours[key+n] = channels.map(c => c/255);
       }
-      const picked = String(pack.color ?? "").toLowerCase() !== DEFAULTS[`battery${n}`].color;
-      const own = picked ? null : packPulse(pack);
-      const pulse = own || rgb(themed(cfg, `battery${n}`, "color"));
-      if (pulse) this.packColours[`pulse${n}`] = pulse.map(c => c/255);
-      // The charge bar on the pack's side lights in the pulses' colour once the owner chose one (a coloured finish,
-      // or a colour of their own); left as it is, it keeps the scene's own LED.
-      if (pulse && (picked || own)) this.packColours[`led${n}`] = this.packColours[`pulse${n}`];
+      const hex = batteryColor(cfg, n);
+      bColors[n] = hex;
+      const pulse = rgb(hex);
+      if (pulse) {
+        this.packColours[`pulse${n}`] = pulse.map(c => c/255);
+        this.packColours[`led${n}`] = this.packColours[`pulse${n}`];
+      }
       // The light theme sets these directly on the gradient, below the SVG root.
       const body = this.part(`ef-b${n}-body`);
       const c = validColor(pack.body) ? pack.body : "";
@@ -1678,7 +1691,7 @@ export class EnergyFlowView {
       body.style.setProperty(`--ef-b${n}-body-side`, c && mix(c, "#000000", .24));
     }
     this.colors = {
-      solar: cfg.solar.color, grid: themed(cfg, "grid", "color"), b1: cfg.battery1.color, b2: cfg.battery2.color, ev: cfg.ev.color,
+      solar: cfg.solar.color, grid: themed(cfg, "grid", "color"), b1: bColors[1], b2: bColors[2], ev: cfg.ev.color,
     };
     this.alignLabels();  // names change the widths
     this.applyEffects();
@@ -2527,8 +2540,11 @@ export class EnergyFlowView {
     // Home worked out from the others only when every part in the picture has a reading: with one sensor unavailable
     // the sum would be wrong, so home shows a dash too. The car is apart from home: what it takes (+) or gives (−)
     // is set aside first, when there is a reading for it.
+    const evEnabled = cfg.ev?.show !== false;
+    const evReading = evEnabled ? state.ev : null;
+    const evSoc = evEnabled ? state.evSoc : null;
     // A car with a sensor set up counts even when its reading is unavailable (then home is unknown too).
-    const carIn = cfg.ev?.entity || !missing(state.ev) ? (missing(state.ev) ? null : -state.ev) : false;
+    const carIn = evEnabled && (cfg.ev?.entity || !missing(evReading)) ? (missing(evReading) ? null : -evReading) : false;
     const inputs = [gridPower, cfg.solar.show && state.solar, cfg.battery1.show && b1.power, cfg.battery2.show && b2.power,
       carIn].filter((v) => v !== false);
     if (missing(home) && inputs.every((v) => !missing(v))) {
@@ -2540,7 +2556,8 @@ export class EnergyFlowView {
     // The garage is on or off in the config: on, its shutter is up and the car shows, charging or not. The EV label
     // shows whenever there is a power or charge reading for the car (0 kW still shows its charge), the garage shut
     // too: then it points at the door.
-    const ev = missing(state.ev) ? 0 : flow(state.ev);
+    const ev = missing(evReading) ? 0 : flow(evReading);
+    const evShow = !(missing(evReading) && missing(evSoc));
     const open = state.garage ?? cfg.garage === "open";
     this.svg.classList.toggle("ef-lights-off", state.lights === false);
     if (open !== this.svg.classList.contains("ef-garage-open") && !this.svg.classList.contains("ef-still")) {
@@ -2556,19 +2573,19 @@ export class EnergyFlowView {
       }, GARAGE_MOVES);
     }
     this.svg.classList.toggle("ef-garage-open", open);
-    this.svg.classList.toggle("ef-ev-on", !(missing(state.ev) && missing(state.evSoc)));
-    this.text("ef-ev", kw(state.ev), !ev);
+    this.svg.classList.toggle("ef-ev-on", evShow);
+    this.text("ef-ev", kw(evReading), !ev);
     const evDir = this.part("ef-ev-dir"), evArrow = ev < 0 ? "▼" : "▲";  // as on the batteries: ▲ charges, ▼ gives out
     if (evDir.textContent !== evArrow) evDir.textContent = evArrow;
     this.attr(evDir, "fill-opacity", ev ? 1 : 0);  // kept in the line, so the charge doesn't jump sideways
-    this.text("ef-ev-soc", missing(state.evSoc) ? "" : `${Math.round(state.evSoc)}%`, null);
+    this.text("ef-ev-soc", missing(evSoc) ? "" : `${Math.round(evSoc)}%`, null);
     this.battery("b1", b1.power, b1.soc);
     this.battery("b2", b2.power, b2.soc);
     this.extras(state.extras || []);
 
     // Who feeds what (see allocateFlows): the house takes discharging batteries, V2H and the grid before solar so
     // solar goes to export and charging first.
-    const evOn = !missing(state.ev) && ev !== 0;
+    const evOn = !missing(evReading) && ev !== 0;
     const { fed, exporters, toGrid, toB1, toB2, toEv } = allocateFlows(
       { solar, b1: b1w, b2: b2w, grid, ev: evOn ? ev : 0, home }, color);
     // Charging from several sources, their pulses take turns on the line, as on the grid pipe; giving power out, its
@@ -2626,7 +2643,7 @@ export class EnergyFlowView {
     this.sceneUpdate({
       festive, bulbs: festive && state.decorations !== false && state.lights !== false && festiveLights(state.sky),
       beatStart: this.beatStart, cycleDistance: this.cycleDistance,
-      garage: open, ev: carIn === false && missing(state.evSoc) ? null : ev,
+      garage: open, ev: carIn === false && missing(evSoc) ? null : ev, evBox: evShow,
       evColor: rgb(toEv?.color ?? color.ev)?.map(c => c/255),
       weather, sky: state.sky || undefined, solar, grid, offgrid,
       fed, home: count ? (missing(home) ? FLOW_MIN : home) : 0,

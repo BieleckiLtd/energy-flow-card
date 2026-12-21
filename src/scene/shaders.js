@@ -61,13 +61,15 @@ layout(location=3) in float id;
 ${solarProjection}
 ${moveShutter}
 ${growFir}
-uniform float pack2; // 0 when battery 2 is not there: it casts no shadow either
+uniform float pack2, panels; // 0 when battery 2 or solar panels are not there: neither casts a shadow
 void main() {
   vec3 p = position, n = vec3(0.);
   articulate(p,n);
   int m = int(id);
   if (m==${Object.keys(finishes).indexOf("fir")}) { p = firGrow(p); p.y = max(0.,p.y); }
-  bool gone = pack2<.5 && (${["body2","face2","led2"].map(n => `m==${Object.keys(finishes).indexOf(n)}`).join(" || ")});
+  bool gone = pack2<.5 && (${["body2","face2","led2"].map(n => `m==${Object.keys(finishes).indexOf(n)}`).join(" || ")})
+    || panels<.5 && (m==${Object.keys(finishes).indexOf("frame")} || m==${Object.keys(finishes).indexOf("glass")}
+      || m==${Object.keys(finishes).indexOf("recess")} && p.y>2.4);
   gl_Position = id>${firstLine-.5} || gone ? vec4(0.,0.,2.,1.) : vec4(fromSun(p),1.);
 }`;
 export const depthOnly = `#version 300 es

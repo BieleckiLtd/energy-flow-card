@@ -82,7 +82,7 @@ layout(location=5) in vec3 across;
 layout(location=6) in vec3 back;
 uniform vec3 right, up, eye, target;
 uniform vec2 size;
-uniform float width, pass, pack2;
+uniform float width, pass, pack2, panels;
 uniform vec4 houseY;
 uniform vec3 lift;
 out vec3 world;
@@ -93,7 +93,7 @@ void main() {
   mat = int(id);
   vec3 centre = position;
   float height = mat==${names.indexOf("home")} ? houseY[int(tex.y)] : 1.;
-  if (height==0. || pack2<.5 && mat==${names.indexOf("pack2")}) {
+  if (height==0. || pack2<.5 && mat==${names.indexOf("pack2")} || panels<.5 && mat==${names.indexOf("solar")}) {
     gl_Position = vec4(0.,0.,2.,1.);
     return;
   }
@@ -208,6 +208,8 @@ uniform vec2 size;
 uniform float width, pass;
 uniform vec4 houseY;
 uniform float pack2; // 0 when battery 2 is not there: its pack, glass, light and power line leave the wall
+uniform float panels; // 0 when solar is not there: roof panels, their mounting recess and solar line leave
+uniform float evBox; // 0 when EV is off: wallbox, feed pipe, charging cable and car plug leave
 uniform float offgrid; // 1 off grid: the cross over the grid's cut pipe and the cut's caps are drawn (model.js)
 uniform vec3 colours[${names.length}];
 uniform vec2 wallbox; // how far the wallbox moves on the bay wall to stay in view (scene.js): along, up
@@ -234,9 +236,19 @@ void main() {
   // The elbow is lifted towards the camera at rest (model.js); it follows the camera, so from any side it clears the
   // eave the same way and keeps its smoke-pipe look.
   if (mat==${names.indexOf("solar")} && world.y>2.05) world += lift;
+  if (panels<.5 && (mat==${names.indexOf("frame")} || mat==${names.indexOf("glass")} || mat==${names.indexOf("solar")}
+      || mat==${names.indexOf("recess")} && world.y>2.4)) {
+    gl_Position = vec4(0.,0.,2.,1.);
+    return;
+  }
+  bool isWallbox = mat==${names.indexOf("charger")} || mat==${names.indexOf("indicator")} || mat==${names.indexOf("evFeed")}
+      || mat==${names.indexOf("rubber")} && world.z<${bayWallZ+.2} && world.y>.4 && world.y<1.2 && abs(world.x-${chargerX})<.25;
+  if (evBox<.5 && (isWallbox || mat==${names.indexOf("evCable")} || mat==${names.indexOf("graphite")} && world.y>.7)) {
+    gl_Position = vec4(0.,0.,2.,1.);
+    return;
+  }
   // The wallbox, its feed and the top of its cable slide along the bay wall; the cable keeps its plug on the car.
-  if (mat==${names.indexOf("charger")} || mat==${names.indexOf("indicator")} || mat==${names.indexOf("evFeed")}
-      || mat==${names.indexOf("rubber")} && world.z<${bayWallZ+.2} && world.y>.4 && world.y<1.2 && abs(world.x-${chargerX})<.25)
+  if (isWallbox)
     world.xy += wallbox;
   else if (mat==${names.indexOf("evCable")})  // the cable's top rises with the box, its run on the floor stays down
     world.xy += wallbox*(1.-smoothstep(${bayWallZ+.15},${carZ-1.3},world.z))*vec2(1.,smoothstep(.25,.6,world.y));
@@ -269,7 +281,7 @@ uniform vec2 charge;
 uniform vec4 houseAlpha;
 uniform vec2 evMotion; // direction and beat, negative holds a steady light
 uniform vec2 wallbox;
-uniform float pack2;
+uniform float pack2, panels, evBox;
 ${strandLit}
 
 float shadow(vec2 p,vec2 halfSize,float spread) {
@@ -487,7 +499,7 @@ void main() {
     col = nightLight(panel(base*skyTint*.77,n));
   } else if (mat==M_roof && n.y>.5) {
     vec2 centre = world.z < -4.48 ? vec2(3.95,-6.08) : vec2(3.61,-1.42);
-    col *= 1.-.74*shadow(world.xz-centre,vec2(3.305,1.317),.054);
+    col *= 1.-.74*panels*shadow(world.xz-centre,vec2(3.305,1.317),.054);
     col *= .918+world.y*.021;
   } else if (mat==M_wall) {
     col = facade(col);
@@ -511,7 +523,7 @@ void main() {
     float pool = glow((world.xy-vec2(${chargerX+.165},${chargerY+.09})-wallbox)*vec2(.85,1.14));
     if (mat==M_lining) {
       col = base*(.45+.42*pool)*(.58+.42*smoothstep(.0,.46,world.y));
-      if (n.z>.9) col *= 1.-.61*shadow(world.xy-vec2(${chargerX},${chargerY})-wallbox,vec2(.16,.204),.086);
+      if (n.z>.9) col *= 1.-.61*evBox*shadow(world.xy-vec2(${chargerX},${chargerY})-wallbox,vec2(.16,.204),.086);
     } else if (mat==M_slab) {
       col = base*(.68+.32*pool)*(1.-.86*shadow(world.xz-vec2(2.72,${carZ}),vec2(2.12,.89),.3));
       col *= .63+.37*smoothstep(.0,.3,world.z-(${bayWallZ}));

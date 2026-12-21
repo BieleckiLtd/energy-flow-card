@@ -343,7 +343,7 @@ export class EnergyFlowCard extends HTMLElement {
       ["ef-grid-name", "grid"], ["ef-grid", "grid"], ["ef-ev-label", "ev"], ["ef-b1-label", "battery1"], ["ef-b2-label", "battery2"]]) {
       this.view.part(id).classList.toggle("ef-clickable", this.partClickable(part));
     }
-    this.view.part("ef-tap-sky")?.classList.toggle("ef-clickable", !!(this.config.weather || this.config.temperature || this.config.solar.arrays.length));
+    this.view.part("ef-tap-sky")?.classList.toggle("ef-clickable", !!(this.config.weather || this.config.temperature || (this.config.solar.show && this.config.solar.arrays.length)));
     this.render();
   }
 

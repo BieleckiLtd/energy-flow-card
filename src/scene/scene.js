@@ -192,7 +192,7 @@ function twilight(altitude, cover, wet) {
   return { dusk: hour*(1-.8*overcast), duskGlow: hour*(1-overcast) };
 }
 
-function uniforms(state) {
+export function uniforms(state) {
   const { weather, light, battery1, battery2, sky } = state;
   const [cover,visibility,wet] = looks[weather] ?? looks.cloudy;
   const sun = sky?.sun ?? defaults.sky.sun;
@@ -217,6 +217,8 @@ function uniforms(state) {
     power: [state.solar ?? 0,state.home ?? 0,state.grid ?? 0],
     ev: state.garage ? state.ev : 0,
     pack2: state.pack2===false ? 0 : 1,  // battery 2 on the wall, unless the card leaves it out
+    panels: state.panels===false ? 0 : 1,  // solar panels and roof conduit, unless the card leaves them out
+    evBox: state.evBox===false ? 0 : 1,  // wallbox, feed pipe and cable, unless EV is off
     evTint: state.ev == null || !state.evColor ? [.4,.98,.74] : state.evColor,
     packPulse: [[.48,.915,.634],[.436,.675,1]].flatMap((tint,i) => state.packColours?.["pulse"+(i+1)] ?? tint),
   };
@@ -731,10 +733,13 @@ function renderer(gl, { lunar, stars }, routes) {
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,sunDepth,0);
   gl.drawBuffers([gl.NONE]);
   gl.readBuffer(gl.NONE);
-  let lastSun, lastShadowDoor, lastFir;
+  let lastSun, lastShadowDoor, lastFir, lastPack2, lastPanels;
   function updateShadow(values) {
-    if (!values.sun || lastFir===values.festive && lastShadowDoor===values.rollers && lastSun?.every((v,i) => v===values.source[i])) return;
+    if (!values.sun || lastFir===values.festive && lastPack2===values.pack2 && lastPanels===values.panels
+      && lastShadowDoor===values.rollers && lastSun?.every((v,i) => v===values.source[i])) return;
     lastFir = values.festive;
+    lastPack2 = values.pack2;
+    lastPanels = values.panels;
     lastSun = values.source;
     lastShadowDoor = values.rollers;
     gl.bindFramebuffer(gl.FRAMEBUFFER,sunBuffer);
@@ -951,7 +956,7 @@ export function sceneEngine(canvas, post, init) {
   // Keep the travel clock separate from the weather and readings. A second
   // tap reverses from the last position, even in an otherwise idle scene.
   let travel, doorTime = 0, rollers = shutterPose(0), openedAt = null;
-  const previewCable = now => values.ev == null && openedAt!=null && now-openedAt<5000 && !still;
+  const previewCable = now => values.evBox>.5 && values.ev == null && openedAt!=null && now-openedAt<5000 && !still;
   function moveDoor(now) {
     const goal = state.garage ? 1 : 0;
     const delta = Math.max(0,now-doorTime)/1800;
@@ -1043,6 +1048,7 @@ export function sceneEngine(canvas, post, init) {
   // glided to over WALLBOX_GLIDE ms from wherever it is; the first place is taken at once.
   const box = { at: [0,0], from: [0,0], to: null, start: 0, key: "" }, spot = {};
   function placeWallbox(now) {
+    if (values.evBox<.5) return false;
     const key = `${cam.yaw} ${cam.pitch} ${size[0]} ${size[1]}`;
     if (cam.settled && key!==box.key) {
       box.key = key;
