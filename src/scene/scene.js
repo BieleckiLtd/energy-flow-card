@@ -2,7 +2,7 @@ import { houseMesh, firMesh, packFir, FIR_STRIDE, firBase, finishes, garageBay, 
 import { ARC, GHOSTS, screenVertex, environment, optics, shadowVertex, firShadowVertex, depthOnly, stillFragment, cableVertices, bulbCount, strandVertex, strandFragment } from "./shaders.js";
 import { vertex, surface, firVertex, firFragment, FIR_CARD, firCardVertex, firCardFragment, names, glowVertex, glowFragment, bloomVertex, bloomFragment } from "./surfaces.js";
 import { catalogue, starView, starVertex, starFragment } from "./stars.js";
-import { windPush, windStorm, WIND_EASE } from "../gpu-layer.js";
+import { onScreen, windPush, windStorm, WIND_EASE } from "../gpu-layer.js";
 import { RAIN_WIND } from "../skies.js";
 import { SNOW_CARRY, BLIZZARD_CARRY, BLIZZARD_FALL } from "../winter.js";
 import { PULSE_SPEED } from "../pulse-painter.js";
@@ -353,6 +353,7 @@ export function wallboxSlide(values) {
 
 const WALLBOX_GLIDE = 900;  // ms
 const MIRROR_SLACK = .12;  // degrees the camera may turn and tilt before the floor's mirror is drawn again (render)
+const LOST_LIMIT = 2500;  // ms: how long the browser may take to give a lost drawing context back (createEnergyScene, watch)
 const FRAME_EARLY = 4;  // ms: how far ahead of its beat a frame is still drawn (sceneEngine, render)
 
 // Filling a dashboard (state.fill): the card's own crop at full height, EXTEND metres in from the frame's left edge
@@ -1418,13 +1419,15 @@ const workable = canvas => typeof SCENE_WORKER==="string" && typeof Worker==="fu
 // scene (anchors, doorway, lineFade, labelFade), the canvas's size and whether it is seen; the drawing itself is
 // the engine's (above), in a worker where it can be. options: the scene's state (the readings and the look), and
 // pointer (what the camera follows), routes (the power lines' lengths, model.js), onView (the camera moved or the
-// frame changed size), onProgress (0..1 to the first frame), onFail (it cannot draw after all: the card shows its
-// picture), worker (false: draw on the page).
+// frame changed size), onProgress (0..1 to the first frame), onDraws (false: it cannot be drawn here, and
+// the card says so in its place; true: it can again), worker (false: draw on the page).
 export function createEnergyScene(canvas, options={}) {
-  const { pointer: pointerOption, routes, onView, onProgress, onFail, worker: allowWorker, ...initial } = options;
+  const { pointer: pointerOption, routes, onView, onProgress, onDraws, worker: allowWorker, ...initial } = options;
   const state = { ...defaults, ...initial };
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   let gone = false, ready = false, sized = false, size = [0,0];
+  let failed = false, lost = false;  // cannot draw for good; the context was taken away and not given back (watch)
+  let waiting = false, losing = 0;  // without a context now
   let intersecting = false, paused = false;
   const shown = () => intersecting && !document.hidden && !paused;
   let yaw = 0, pitch = 0, aimX = 0, aimY = 0, lastMotion = 0, viewed = "", loop = 0;
@@ -1450,9 +1453,13 @@ export function createEnergyScene(canvas, options={}) {
   };
   function hear(msg) {
     if (gone) return;
-    if (msg.type==="progress") progress(msg.f);
-    else if (msg.type==="ready") ready = msg.ready;
-    else if (msg.type==="failed") fail();
+    if (msg.type==="progress") {
+      progress(msg.f);
+      if (msg.f>=.75 && !ready) watch();  // lost before it could be set up
+    } else if (msg.type==="ready") {
+      ready = msg.ready;
+      watch();
+    } else if (msg.type==="failed") fail();
     else if (msg.type==="captured") {
       snap?.bitmap.close();
       snap = msg.bitmap ? { bitmap: msg.bitmap, at: performance.now() } : null;
@@ -1466,27 +1473,53 @@ export function createEnergyScene(canvas, options={}) {
     origin: performance.timeOrigin, assets: sceneBytes() });
   function onPage() {
     engine = sceneEngine(canvas,hear,start());
-    if (!engine) throw Error("WebGL 2 unavailable");
+    if (!engine) fail();
   }
-  // No worker after all (it could not start or draw WebGL 2 there): the page draws, or failing that the card's picture
-  // shows.
+  // No worker after all (it could not start or draw WebGL 2 there): the page draws.
   function fallBack() {
     worker?.terminate();
     worker = null;
-    if (gone) return;
-    try { onPage(); } catch { fail(); }
+    if (!gone) onPage();
   }
+  // It cannot be drawn in this browser. The camera, the frame's size and what the card asks of them (anchors) go on.
   function fail() {
-    if (gone) return;
-    destroy();
-    onFail?.();
+    if (gone || failed) return;
+    failed = true;
+    ready = false;
+    clearTimeout(losing);
+    engine?.receive({ type: "destroy" });
+    engine = null;
+    worker?.terminate();
+    worker = null;
+    handed = false;
+    for (const resolve of asked.values()) resolve(null);
+    asked.clear();
+    if (!lost) tell(false);
+  }
+  // (a moment later: it can fail while it is still being made)
+  function tell(draws) { queueMicrotask(() => { if (!gone) onDraws?.(draws); }); }
+  // The browser can take the drawing context away (webglcontextlost), mostly to give it back in a moment. Where it
+  // does not (Safari on a Mac whose GPU it cannot use loses each one as soon as it is made) the frame would stay black.
+  // Judged only while the scene is seen: a phone takes it from a page in the background until the page is back.
+  function watch() {
+    clearTimeout(losing);
+    if (gone || failed) return;
+    waiting = !ready;
+    if (ready) {
+      if (lost) tell(true);
+      lost = false;
+    } else if (!lost && shown()) losing = setTimeout(() => {
+      if (gone || failed || ready || !shown()) return;
+      lost = true;
+      tell(false);
+    },LOST_LIMIT);
   }
   if (allowWorker!==false && workable(canvas)) {
     try {
       worker = new Worker(workerURL());
       worker.onmessage = ({ data }) => {
         if (data.type!=="hello") return hear(data);
-        if (gone || handed) return;
+        if (gone || handed || failed) return;
         if (!data.webgl2) return fallBack();
         let offscreen;
         try { offscreen = canvas.transferControlToOffscreen(); } catch { return fallBack(); }  // drawn on already
@@ -1598,6 +1631,7 @@ export function createEnergyScene(canvas, options={}) {
   // unseen or still the camera goes back to rest (step).
   function showing() {
     send({ type: "show", visible: shown(), still: still.matches });
+    if (waiting) watch();
     kick();
   }
   function resize() {
@@ -1611,7 +1645,7 @@ export function createEnergyScene(canvas, options={}) {
     view();
   }
   observer = new ResizeObserver(resize);
-  visibility = new IntersectionObserver(([entry]) => { intersecting = entry.isIntersecting; showing(); });
+  visibility = new IntersectionObserver(records => { intersecting = onScreen(records); showing(); });
   observer.observe(canvas);
   visibility.observe(canvas);
   const listen = (target,type,callback) => target.addEventListener(type,callback,{signal:events.signal});
@@ -1638,6 +1672,7 @@ export function createEnergyScene(canvas, options={}) {
     observer?.disconnect();
     visibility?.disconnect();
     cancelAnimationFrame(loop);
+    clearTimeout(losing);
     engine?.receive({ type: "destroy" });
     engine = null;
     worker?.terminate();
@@ -1649,6 +1684,8 @@ export function createEnergyScene(canvas, options={}) {
   }
   return {
     get ready() { return ready; },
+    // It cannot be drawn in this browser, at least for now (onDraws).
+    get failed() { return failed || lost; },
     // Whether it draws anti-aliased: settled when it was made, by the detail it started at.
     // Where the scene draws: "worker", "page", or "" while that is being found out.
     get drawing() { return gone ? "" : handed ? "worker" : engine ? "page" : ""; },

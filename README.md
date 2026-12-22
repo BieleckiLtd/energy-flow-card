@@ -177,7 +177,7 @@ little. The clouds, rain, fog and snow are the scene's own, and the wind leans t
 in the picture; the card's snow crystals, blizzard, frost and the drops on the glass (in rain and storms, on `medium`
 and `high`) lie over it. Each label's leader runs to its part of the house. A mouse over it turns the view a little.
 On `low` the pulses, rain and snow still move, at a lower frame rate, and the clouds and stars hold still.
-Devices without WebGL 2 keep the picture.
+Where the browser cannot draw it (no WebGL 2, or no use of the GPU), the card says so in its place.
 
 The Moon is the [NASA SVS CGI Moon Kit](https://science.nasa.gov/svs/cgi-moon-kit/) colour map (Ernie Wright, LRO
 and ASU data), in grey; the stars are the [Bright Star Catalogue](https://heasarc.gsfc.nasa.gov/W3Browse/star-catalog/bsc5p.html)

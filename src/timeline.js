@@ -1,5 +1,6 @@
 // One daily history surface for the Home Assistant card and dashboards using createView().
 // Adapters supply signed watts and percentages, sampled every five minutes (epoch seconds).
+import { onScreen } from "./gpu-layer.js";
 import { localeHour12, resampleHaDay, entityScale, combineDayPairs, popAddDays, popToday, popEsc, fmtPopupClock, fmtPopupHourTick, smoothPath, wxIconSvg, POPUP_BUCKET_S } from "./popup.js";
 
 const DAILY_CSS = `
@@ -398,8 +399,8 @@ export class DailyTimeline {
     this.bind();
     this.observer = new ResizeObserver(() => this.layout(this.page));
     this.observer.observe(this.pages);
-    this.visibility = new IntersectionObserver(([e]) => {
-      this.visible = e.isIntersecting;
+    this.visibility = new IntersectionObserver((records) => {
+      this.visible = onScreen(records);
       if (this.visible) this.refresh();
     });
     this.visibility.observe(host);

@@ -2,7 +2,7 @@ export { dashPattern } from "./pulse-painter.js";
 import { compileProgram, fadeLevel, PULSE_BOX, PULSE_FADE, PULSE_SPEED, PulsePainter } from "./pulse-painter.js";
 import { Blizzard, GlassFrost, WinterSnow } from "./winter.js";
 import { CloudSky, GlassDrops, RainFall, SunGlare } from "./skies.js";
-import { windStorm } from "./gpu-layer.js";
+import { onScreen, windStorm } from "./gpu-layer.js";
 import { createEnergyScene } from "./scene/scene.js";
 import { packBody, packGlass } from "./pack-colours.js";
 // The picture of the house and what it does: readings in, moving pulses, labels, sky and weather out.
@@ -13,6 +13,7 @@ const SHORTEST_CYCLE = 275;  // very short routes should not flash rapidly
 const LANE_FADE = 700;  // ms: a lane going away has faded (.ef-line's .55 s slide and .4 s fade in the svg)
 const LANE_GAP = 19;  // between neighbouring lanes on the wall, in the picture's own units
 const MOON_RADIUS = 22;
+const NO_SCENE = "This browser can't show the 3D scene";
 const LOAD_LIMIT = 10000;  // ms: the 3D scene's readings show by then even if it has not drawn
 const ARRANGE_EVERY = 100;  // ms: how often the labels over the 3D scene are rearranged while its camera moves
 const HORIZON = -.27;  // the apparent centre is just below the horizon when the upper edge rises
@@ -1319,7 +1320,7 @@ export class EnergyFlowView {
     this.onVisibility = () => this.restWhenUnseen();
     document.addEventListener("visibilitychange", this.onVisibility);
     if (typeof IntersectionObserver === "function") {
-      this.observer = new IntersectionObserver(([entry]) => { this.seen = entry.isIntersecting; this.restWhenUnseen(); });
+      this.observer = new IntersectionObserver((records) => { this.seen = onScreen(records); this.restWhenUnseen(); });
       this.observer.observe(svg);
     }
 
@@ -1783,9 +1784,10 @@ export class EnergyFlowView {
   // With cfg.scene "3d" a WebGL 2 model of the house, under the same sky and weather, takes the picture's place. The
   // card's labels, its snow (crystals and all), a blizzard, the drops and the frost on the glass stay laid over it;
   // the picture's own pulses, clouds, rain, glare and heat shimmer give way to the scene's. The svg stays underneath,
-  // unseen and still: it keeps the layout, the labels' places and the taps.
+  // unseen and still: it keeps the layout, the labels' places and the taps. Where the browser cannot draw the scene, a
+  // line saying so stands in its place (sceneDraws), never the picture.
   stage3d() {
-    const want = this.cfg?.scene === "3d" && !this.sceneFailed && typeof WebGL2RenderingContext === "function";
+    const want = this.cfg?.scene === "3d";
     if (want && !this.scene) {
       const canvas = document.createElement("canvas");
       canvas.className = "ef-scene";
@@ -1796,17 +1798,9 @@ export class EnergyFlowView {
       // app's tile): filling a dashboard, the box is only part of it and the canvas takes no pointer, so over the strip
       // left of the box or the sky and ground round it the camera would snap back as if the pointer had left.
       const frame = this.svg.parentNode.parentNode ?? this.svg.parentNode;
-      try {
-        // It draws in a worker of its own where it can, so it found out it cannot draw at all only later (onFail):
-        // the picture again then, as when it cannot start here.
-        this.scene = createEnergyScene(canvas, { light: !!this.cfg.light, pointer: frame, routes: this.sceneRoutes,
-          onView: () => this.placeLeads(true), onProgress: (f) => this.loadProgress(f),
-          onFail: () => { this.sceneFailed = true; this.stage3d(); }, ...this.sceneState, detail: this.level });
-      } catch {
-        this.sceneFailed = true;
-        this.endLoading(true);
-        return;
-      }
+      this.scene = createEnergyScene(canvas, { light: !!this.cfg.light, pointer: frame, routes: this.sceneRoutes,
+        onView: () => this.placeLeads(true), onProgress: (f) => this.loadProgress(f),
+        onDraws: (draws) => this.sceneDraws(draws), ...this.sceneState, detail: this.level });
       this.sceneCanvas = canvas;
       this.garagePath = this.part("ef-tap-garage").getAttribute("d");
       this.overlay(canvas, .1);
@@ -1822,7 +1816,37 @@ export class EnergyFlowView {
       this.sceneSwap();
     }
     this.scene?.update({ light: !!this.cfg.light, detail: this.level, packColours: this.packColours });
+    if (this.sceneNote) this.sceneNote.style.color = this.noteInk();
   }
+
+  // Whether the browser can draw the 3D scene. Where it cannot (no WebGL 2, or it took the GPU away and did not give it
+  // back) a line says so in the scene's place, without the labels, their leaders and the picture's taps, which would
+  // point at nothing.
+  sceneDraws(draws) {
+    if (!this.scene || draws === !this.sceneNote) return;
+    if (draws) {
+      this.sceneNote.remove();
+      this.sceneNote = null;
+    } else {
+      const note = this.sceneNote = document.createElement("div");
+      note.className = "ef-no-scene";
+      note.setAttribute("role", "status");
+      note.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;box-sizing:border-box;padding:0 24px;"
+        + "display:flex;align-items:center;justify-content:center;text-align:center;pointer-events:none;"
+        + "font:500 15px/1.4 system-ui,-apple-system,sans-serif;opacity:.75";
+      note.style.color = this.noteInk();
+      note.textContent = NO_SCENE;
+      this.overlay(note, 4);
+      this.endLoading(true);
+    }
+    this.sceneCanvas.style.visibility = draws ? "" : "hidden";
+    this.svg.style.pointerEvents = draws ? "" : "none";
+    this.fadeWithLines(this.lineShown ?? 1);
+    this.watchFrames();
+    this.motionHint();
+  }
+
+  noteInk() { return this.cfg.light ? "#1c1d1f" : "#f1f1f1"; }
 
   // The lab's turn and tilt of the 3D scene (degrees past the resting view), held beyond the pointer's parallax; null
   // gives the camera back to the pointer.
@@ -1903,6 +1927,7 @@ export class EnergyFlowView {
     clearTimeout(this.arrangeTimer);
     this.arrangeTimer = 0;
     if (!this.scene) return;
+    this.sceneDraws(true);
     this.scene.destroy();
     this.sceneResizer?.disconnect();
     this.sceneCanvas.remove();
@@ -1981,7 +2006,7 @@ export class EnergyFlowView {
     const box = this.labelBox;
     if (!box) return;
     this.lineShown = fade;
-    if (this.loader) fade = 0;  // unseen until the 3D scene has loaded (startLoading)
+    if (this.loader || this.sceneNote) fade = 0;  // unseen until the 3D scene has loaded (startLoading), or without it
     const opacity = fade >= 1 ? "" : String(Math.round(fade * 100) / 100);
     if (box.style.opacity !== opacity) box.style.opacity = opacity;
     const hidden = fade <= 0 ? "hidden" : "";
@@ -2170,7 +2195,7 @@ export class EnergyFlowView {
 
   // Watched only while there is something to judge and nothing chosen yet.
   watchFrames() {
-    const on = !this.chosen && !this.offer && this.fine < 3 && this.pulsesRun();
+    const on = !this.chosen && !this.offer && !this.sceneNote && this.fine < 3 && this.pulsesRun();
     if (on) this.watch.start();
     else this.watch.stop();
   }
@@ -2238,7 +2263,7 @@ export class EnergyFlowView {
   // While the system asks for reduced motion the pulses stand still, which looks broken unless it is said why.
   // Shown until it is dismissed on this device (every card on the page follows) or Reduce Motion is switched off.
   motionHint() {
-    const wanted = this.motion?.matches && !remembered().motionHintSeen;
+    const wanted = this.motion?.matches && !remembered().motionHintSeen && !this.sceneNote;
     if (!wanted) { this.hint?.remove(); this.hint = null; return; }
     if (this.hint) return;
     const hint = this.hint = document.createElement("div");

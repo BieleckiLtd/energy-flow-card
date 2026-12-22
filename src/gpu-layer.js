@@ -38,6 +38,11 @@ export function windGusts(wind) {
   return Math.round(Math.min(1, Math.max(0, (wind.gust - wind.speed) / 8)) * 10) / 10;
 }
 
+// Whether what an IntersectionObserver watches is on the screen, from what it is told: the last record is how things
+// are now. On a slow page one call can carry two, unseen before the page was laid out and then seen; going by the first,
+// the 3D scene took itself for unseen and stood still for good.
+export const onScreen = (records) => records.at(-1).isIntersecting;
+
 export class GpuLayer {
   constructor(view, fade) {
     this.view = view;
