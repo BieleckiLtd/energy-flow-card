@@ -1,6 +1,6 @@
-import { houseMesh, firMesh, finishes, garageBay, shutterPose, packFront, packLineY, lineGap, chargerX, chargerY, bayWallZ, carZ, GLOW_STRIDE, GLOW_REACH, BOX_CROSS } from "./model.js";
-import { ARC, GHOSTS, screenVertex, environment, optics, shadowVertex, depthOnly, cableVertices, bulbCount, strandVertex, strandFragment } from "./shaders.js";
-import { vertex, surface, names, glowVertex, glowFragment, bloomVertex, bloomFragment } from "./surfaces.js";
+import { houseMesh, firMesh, packFir, FIR_STRIDE, firBase, finishes, garageBay, shutterPose, packFront, packLineY, lineGap, chargerX, chargerY, bayWallZ, carZ, GLOW_STRIDE, GLOW_REACH, BOX_CROSS } from "./model.js";
+import { ARC, GHOSTS, screenVertex, environment, optics, shadowVertex, firShadowVertex, depthOnly, stillFragment, cableVertices, bulbCount, strandVertex, strandFragment } from "./shaders.js";
+import { vertex, surface, firVertex, firFragment, FIR_CARD, firCardVertex, firCardFragment, names, glowVertex, glowFragment, bloomVertex, bloomFragment } from "./surfaces.js";
 import { catalogue, starView, starVertex, starFragment } from "./stars.js";
 import { windPush, windStorm, WIND_EASE } from "../gpu-layer.js";
 import { RAIN_WIND } from "../skies.js";
@@ -47,13 +47,15 @@ const looks = { // cloud cover, direct visibility, rain
 // High's size (0: none, the floor reflects nothing). Their shaders also differ (DETAIL in shaders.js): fewer cloud
 // octaves on Medium and Low. fps: while power flows or rain or snow falls, on a starry night, otherwise; orbit:
 // while the camera follows the pointer (the page steps the camera and lays the card's labels out no more often
-// either). ghosts: the lens ghosts under a clear Sun. tilt: whether the camera leans with the device's tilt: a phone
-// in the hand never holds still, so with it the scene and its labels never rest. High's pixels take in a 2880 by 1800
-// screen whole: drawn smaller and scaled up to it, the picture was soft and its lines' edges stepped.
+// either). still: how often all of it is drawn while only the power lines' pulses and the rain or snow need the rate
+// above; the frames between copy the rest (sceneEngine, render). ghosts: the lens ghosts under a clear Sun. tilt:
+// whether the camera leans with the device's tilt: a phone in the hand never holds still, so with it the scene and its
+// labels never rest. flatFir: the fir as a flat picture (drawFirCard). High's pixels take in a 2880 by 1800 screen whole: drawn smaller and scaled up to it, the picture
+// was soft and its lines' edges stepped.
 export const DETAILS = {
-  high:   { level: 0, density: 1,  cap: 2.5,  pixels: 5e6,   mirror: 1,  fps: [60,15,8], orbit: Infinity, ghosts: true,  tilt: true },
-  medium: { level: 1, density: .8, cap: 2,    pixels: 1.3e6, mirror: .5, fps: [30,12,8], orbit: 30,       ghosts: true,  tilt: true },
-  low:    { level: 2, density: .6, cap: 1.25, pixels: 5e5,   mirror: 0,  fps: [20,10,5], orbit: 20,       ghosts: false, tilt: false },
+  high:   { level: 0, density: 1,  cap: 2.5,  pixels: 5e6,   mirror: 1,  fps: [60,15,8], still: 15, orbit: Infinity, ghosts: true,  tilt: true },
+  medium: { level: 1, density: .8, cap: 2,    pixels: 1.3e6, mirror: .5, fps: [30,12,8], still: 10, orbit: 30,       ghosts: true,  tilt: true },
+  low:    { level: 2, density: .75, cap: 1.6, pixels: 8e5,   mirror: 0,  fps: [20,10,5], still: 5,  orbit: 20,       ghosts: false, tilt: false, flatFir: true },
 };
 const detailOf = state => DETAILS[state.detail] ?? DETAILS.high;
 
@@ -103,8 +105,9 @@ export function houseRuns({ solar, b1, b2, ev, grid } = {}) {
 
 // How long the festive string's run takes from end to end (ms), switching on or off (shaders.js, strandLit).
 export const STRAND_RUN = 3500;
-// Whether any of the string is lit: [tail, head] of its run.
+// Whether any of the string is lit: [tail, head] of its run. And whether it is on its way on or off.
 const strung = ([tail, head]) => tail<head;
+const stringing = ({ strandRun: [tail, head] = [0,0], bulbs }) => bulbs ? tail>0 || head<1 : tail<head;
 
 // Animate the display, never the readings. Repeated meter samples with the
 // same direction don't restart a fade. A reversal passes through darkness.
@@ -244,7 +247,8 @@ export function pace(values, detail) {
   const low = detail==="low", fps = (DETAILS[detail] ?? DETAILS.high).fps;  // [flowing or falling, starry, otherwise]
   return {
     moving: flowing || falling || !low && (values.cover>0 || starry || !!values.bulbs),
-    fps: flowing || values.wet || values.snow ? fps[0] : starry ? fps[1] : fps[2],
+    // (snow that the card's own layer draws needs no more here than the glints of what lies)
+    fps: flowing || falling ? fps[0] : starry || values.snow ? fps[1] : fps[2],
   };
 }
 
@@ -348,6 +352,7 @@ export function wallboxSlide(values) {
 }
 
 const WALLBOX_GLIDE = 900;  // ms
+const MIRROR_SLACK = .12;  // degrees the camera may turn and tilt before the floor's mirror is drawn again (render)
 const FRAME_EARLY = 4;  // ms: how far ahead of its beat a frame is still drawn (sceneEngine, render)
 
 // Filling a dashboard (state.fill): the card's own crop at full height, EXTEND metres in from the frame's left edge
@@ -439,7 +444,7 @@ function program(gl, vs, fs) {
     const name = info.name.replace("[0]","");
     const loc = gl.getUniformLocation(id,info.name);
     if (info.type===gl.SAMPLER_2D || info.type===gl.SAMPLER_2D_SHADOW)
-      gl.uniform1i(loc, { noiseMap:0, mirror:1, shadowMap:2, lunarMap:3 }[name]);
+      gl.uniform1i(loc, { noiseMap:0, mirror:1, shadowMap:2, lunarMap:3, stillMap:4, firCard:5 }[name]);
     else if (info.type===gl.FLOAT_MAT3)
       setters.push(uniformSetter(name,(v) => gl.uniformMatrix3fv(loc,false,v)));
     else {
@@ -500,6 +505,92 @@ export function occluders({ vertices, indices }) {
   return near;
 }
 
+// The blooms round the pulses' heads (bloomFragment): a strip for each head, laid out each frame. It is cut
+// across its line every few centimetres from the bloom's nose back to the end of its tail, each cut square to the
+// line as that is seen there, so the bloom follows the line round a bend (one flat shape pointed off the pipe just
+// after one). Inside a bend tighter than the bloom is wide, neighbouring cuts would cross and the strip fold over
+// itself into spikes, so there a cut ends where it meets its neighbour: the cuts fan out from the bend's middle.
+// Each end of a cut is then moved along the line of sight onto a plane 4 cm in front of the tube's middle, parallel
+// to the wall or the ground the tube runs on: in front of the tube, behind the fronts of the meter box and the
+// packs. Per corner (BLOOM_STRIDE): its place (3), bloomVertex's place (4) and line (3).
+// It runs on every frame of flowing power, so it makes nothing anew: the cuts (a, here, the middle, across the line as
+// seen, the face's way out, the middle as seen, the reach to either side) and the two corners of each lie in cut and
+// ends, and the triangles go into out ({ data, length }), whose data grows when it must.
+const BLOOM_STRIDE = 10, BLOOM_CUTS = 16, solarLine = names.indexOf("solar");
+const flowOf = { [solarLine]: 0, [names.indexOf("pack1")]: 1, [names.indexOf("pack2")]: 2, [names.indexOf("grid")]: 3 };
+const CUTS = BLOOM_CUTS+3, CUT = 14, cut = new Float64Array(CUTS*CUT), ends = new Float64Array(CUTS*2*BLOOM_STRIDE);
+const BLOOM_HEAD = (CUTS-1)*6*BLOOM_STRIDE, BLOOM_TURN = [0,1,3,0,3,2].map(corner => corner*BLOOM_STRIDE);
+export function layBlooms(values, lit, out) {
+  const [beat,cycle] = values.pulseBeat, { eye, right, up, lift } = values;
+  out.length = 0;
+  if (!(cycle>0)) return;
+  for (const { id, lane, path, us, across, width, scale } of lit) {
+    const home = !(id in flowOf), way = Math.sign(home ? values.homePulse : values.flow[flowOf[id]]);
+    if (!way) continue;
+    const reach = width/2+2*GLOW_REACH, last = us.at(-1), tail = 2.5*reach+.06, nose = reach/1.8;
+    // A head is where the pulse's distance behind it is 0 (wirePulse): every cycle along the line. One running
+    // away from the meter box is behind by its wait in the box (model.js, BOX_CROSS).
+    const first = way>0 ? ((beat-BOX_CROSS*scale)%cycle+cycle)%cycle : cycle-beat;
+    for (let u = first; u<=last; u += cycle) {
+      let count = 0, sx = 0, sy = 0;
+      for (let step=0; step<CUTS; step++) {
+        const a = step<3 ? nose*(1-step/2) : -tail*(step-2)/BLOOM_CUTS;  // metres ahead of the head
+        const here = u+way*a*scale;
+        // Where the line is at this U, and which of its lengths that is on.
+        let i = 1;
+        while (i<us.length-1 && us[i]<here) i++;
+        const p = path[i-1], q = path[i], f = (here-us[i-1])/(us[i]-us[i-1] || 1);  // past either end, straight on
+        let x = p[0]+(q[0]-p[0])*f, y = p[1]+(q[1]-p[1])*f, z = p[2]+(q[2]-p[2])*f;
+        if (home) y += values.houseY[lane];
+        else if (id===solarLine && y>2.05) { x += lift[0]; y += lift[1]; z += lift[2]; }
+        const lx = (q[0]-p[0])*way, ly = (q[1]-p[1])*way, lz = (q[2]-p[2])*way;  // the way the pulse runs here
+        const seenX = lx*right[0]+ly*right[1]+lz*right[2], seenY = lx*up[0]+ly*up[1]+lz*up[2], span = Math.hypot(seenX,seenY);
+        // across the line as it is seen (seen end on: as at the cut before)
+        if (span>1e-4) { sx = -seenY/span; sy = seenX/span; }
+        if (!sx && !sy) continue;
+        // out of the tube's face, towards the eye
+        const nx = ly*across[2]-lz*across[1], ny = lz*across[0]-lx*across[2], nz = lx*across[1]-ly*across[0];
+        const size = Math.hypot(nx,ny,nz)*Math.sign(nx*eye[0]+ny*eye[1]+nz*eye[2] || 1), k = CUT*count++;
+        cut[k] = a; cut[k+1] = here;
+        cut[k+2] = x; cut[k+3] = y; cut[k+4] = z;
+        cut[k+5] = sx; cut[k+6] = sy;
+        cut[k+7] = nx/size; cut[k+8] = ny/size; cut[k+9] = nz/size;
+        cut[k+10] = x*right[0]+y*right[1]+z*right[2]; cut[k+11] = x*up[0]+y*up[1]+z*up[2];
+        cut[k+12] = cut[k+13] = reach;
+      }
+      // Where a cut meets the one before it, on the picture: neither reaches further that side.
+      for (let q=CUT; q<count*CUT; q+=CUT) {
+        const p = q-CUT, dx = cut[q+10]-cut[p+10], dy = cut[q+11]-cut[p+11];
+        const turn = cut[p+6]*cut[q+5]-cut[p+5]*cut[q+6];
+        if (Math.abs(turn)<1e-5) continue;
+        const far = (cut[q+5]*dy-cut[q+6]*dx)/turn, near = (cut[p+5]*dy-cut[p+6]*dx)/turn;
+        if (far*near<=0) continue;
+        const side = far>0 ? 13 : 12;
+        cut[p+side] = Math.min(cut[p+side],Math.abs(far));
+        cut[q+side] = Math.min(cut[q+side],Math.abs(near));
+      }
+      for (let n=0; n<count*2; n++) {
+        const k = (n>>1)*CUT, e = n*BLOOM_STRIDE, c = n&1 ? cut[k+13] : -cut[k+12];
+        const ox = (right[0]*cut[k+5]+up[0]*cut[k+6])*c, oy = (right[1]*cut[k+5]+up[1]*cut[k+6])*c;
+        const oz = (right[2]*cut[k+5]+up[2]*cut[k+6])*c, nx = cut[k+7], ny = cut[k+8], nz = cut[k+9];
+        const t = (.04-(ox*nx+oy*ny+oz*nz))/Math.max(eye[0]*nx+eye[1]*ny+eye[2]*nz,.05);
+        ends[e] = cut[k+2]+ox+eye[0]*t; ends[e+1] = cut[k+3]+oy+eye[1]*t; ends[e+2] = cut[k+4]+oz+eye[2]*t;
+        ends[e+3] = cut[k]; ends[e+4] = c; ends[e+5] = reach; ends[e+6] = cut[k+1];
+        ends[e+7] = u-way*.5; ends[e+8] = lane; ends[e+9] = id;
+      }
+      if (out.length+BLOOM_HEAD>out.data.length) {
+        const data = new Float32Array(2*out.data.length+BLOOM_HEAD);
+        data.set(out.data);
+        out.data = data;
+      }
+      for (let k=0; k<count-1; k++) for (const corner of BLOOM_TURN) {
+        const e = k*2*BLOOM_STRIDE+corner;
+        for (let n=0; n<BLOOM_STRIDE; n++) out.data[out.length++] = ends[e+n];
+      }
+    }
+  }
+}
+
 // Where the lens ghosts (GHOSTS, optics) can show, in the frame's pixels: [x, y from the foot, width, height]. Each
 // pass adds all of them, so boxes that overlap are merged, or their overlap would be lit twice.
 export function ghostBoxes({ size: [w,h], disc, skyShift }) {
@@ -526,9 +617,17 @@ function renderer(gl, { lunar, stars }, routes) {
   // Each detail level's own shaders (DETAIL and MIRROR in them), made the first time it draws.
   const variants = [];
   function programs({ level, mirror }) {
-    const define = code => code.replace("#version 300 es",`#version 300 es\n#define DETAIL ${level}\n#define MIRROR ${mirror.toFixed(3)}`);
+    const define = (code, more = "") => code.replace("#version 300 es",
+      `#version 300 es\n#define DETAIL ${level}\n#define MIRROR ${mirror.toFixed(3)}${more}`);
+    // The power lines and the opaque rest in shaders of their own: the lines' cuts parts off (discard), which costs a
+    // phone's GPU its hidden surfaces wherever a shader may do it.
     return variants[level] ??= {
-      house: program(gl,vertex,define(surface)),
+      house: program(gl,vertex,define(surface,"\n#define LINES 0")),
+      lines: program(gl,vertex,define(surface,"\n#define LINES 1")),
+      fir: [0,1].map(growing => {
+        let made;
+        return values => (made ??= program(gl,firVertex,define(firFragment,`\n#define GROWING ${growing}`)))(values);
+      }),
       sky: program(gl,screenVertex,define(environment)),
       overlay: program(gl,screenVertex,define(optics)),
     };
@@ -555,7 +654,6 @@ function renderer(gl, { lunar, stars }, routes) {
   // The power lines' halos (glowVertex): their own ribbons, indices and program, made the first time one is drawn.
   let halo, haloProgram;
   // Only the lines carrying a pulse now: a house lane that is laid, battery 2 when it is there.
-  const flowOf = { [names.indexOf("solar")]: 0, [names.indexOf("pack1")]: 1, [names.indexOf("pack2")]: 2, [names.indexOf("grid")]: 3 };
   function drawGlow(values) {
     const lit = mesh.glowSpans.filter(({ id, lane }) => id in flowOf
       ? values.flow[flowOf[id]] && (id!==names.indexOf("pack2") || values.pack2)
@@ -588,77 +686,11 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.disable(gl.DEPTH_TEST);
     gl.bindVertexArray(null);
   }
-  // The blooms round the pulses' heads (bloomFragment): a strip for each head, laid out here each frame. It is cut
-  // across its line every few centimetres from the bloom's nose back to the end of its tail, each cut square to the
-  // line as that is seen there, so the bloom follows the line round a bend (one flat shape pointed off the pipe just
-  // after one). Inside a bend tighter than the bloom is wide, neighbouring cuts would cross and the strip fold over
-  // itself into spikes, so there a cut ends where it meets its neighbour: the cuts fan out from the bend's middle.
-  // Each end of a cut is then moved along the line of sight onto a plane 4 cm in front of the tube's middle, parallel
-  // to the wall or the ground the tube runs on: in front of the tube, behind the fronts of the meter box and the
-  // packs. Per corner (BLOOM_STRIDE): its place (3), bloomVertex's place (4) and line (3).
-  const BLOOM_STRIDE = 10, BLOOM_CUTS = 16, solarLine = names.indexOf("solar");
   let bloomProgram, bloomArray, bloomBuffer;
+  const blooms = { data: new Float32Array(4*BLOOM_HEAD), length: 0 };
   function drawBlooms(values, lit) {
-    const [beat,cycle] = values.pulseBeat, { eye, right, up } = values;
-    if (!(cycle>0)) return;
-    const dot = (a,b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
-    const corners = [];
-    for (const { id, lane, path, us, across, width, scale } of lit) {
-      const home = !(id in flowOf), way = Math.sign(home ? values.homePulse : values.flow[flowOf[id]]);
-      if (!way) continue;
-      // Where the line is at a U, and which of its lengths that is on.
-      const at = u => {
-        let i = 1;
-        while (i<us.length-1 && us[i]<u) i++;
-        const f = (u-us[i-1])/(us[i]-us[i-1] || 1);  // past either end, straight on
-        const p = path[i-1].map((v,k) => v+(path[i][k]-v)*f);
-        if (home) p[1] += values.houseY[lane];
-        else if (id===solarLine && p[1]>2.05) values.lift.forEach((v,k) => p[k] += v);
-        return [p,i];
-      };
-      const reach = width/2+2*GLOW_REACH, last = us.at(-1);
-      // A head is where the pulse's distance behind it is 0 (wirePulse): every cycle along the line. One running
-      // away from the meter box is behind by its wait in the box (model.js, BOX_CROSS).
-      const first = way>0 ? ((beat-BOX_CROSS*scale)%cycle+cycle)%cycle : cycle-beat;
-      for (let u = first; u<=last; u += cycle) {
-        const tail = 2.5*reach+.06, nose = reach/1.8, cuts = [];
-        let square;
-        for (const a of [nose,nose/2,0,...Array.from({ length: BLOOM_CUTS },(_,k) => -tail*(k+1)/BLOOM_CUTS)]) {
-          const here = u+way*a*scale, [middle,i] = at(here);  // a: metres ahead of the head
-          const length = path[i].map((v,k) => (v-path[i-1][k])*way);  // the way the pulse runs here
-          const seen = [dot(length,right),dot(length,up)], span = Math.hypot(...seen);
-          // across the line as it is seen (seen end on: as at the cut before)
-          if (span>1e-4) square = [-seen[1]/span,seen[0]/span];
-          if (!square) continue;
-          let front = [length[1]*across[2]-length[2]*across[1],length[2]*across[0]-length[0]*across[2],
-            length[0]*across[1]-length[1]*across[0]];
-          const size = Math.hypot(...front)*Math.sign(dot(front,eye) || 1);
-          front = front.map(v => v/size);  // out of the tube's face, towards the eye
-          cuts.push({ a, here, middle, square, front, at: [dot(middle,right),dot(middle,up)], reach: [reach,reach] });
-        }
-        // Where a cut meets the one before it, on the picture: neither reaches further that side.
-        for (let k=1; k<cuts.length; k++) {
-          const p = cuts[k-1], q = cuts[k], d = [q.at[0]-p.at[0],q.at[1]-p.at[1]];
-          const turn = p.square[1]*q.square[0]-p.square[0]*q.square[1];
-          if (Math.abs(turn)<1e-5) continue;
-          const far = (q.square[0]*d[1]-q.square[1]*d[0])/turn, near = (p.square[0]*d[1]-p.square[1]*d[0])/turn;
-          if (far*near<=0) continue;
-          const side = far>0 ? 1 : 0;
-          p.reach[side] = Math.min(p.reach[side],Math.abs(far));
-          q.reach[side] = Math.min(q.reach[side],Math.abs(near));
-        }
-        const strip = cuts.map(({ a, here, middle, square, front, reach: [low,high] }) => [-low,high].map(c => {
-          const offset = right.map((v,k) => (v*square[0]+up[k]*square[1])*c);
-          const t = (.04-dot(offset,front))/Math.max(dot(eye,front),.05);
-          return [...middle.map((v,k) => v+offset[k]+eye[k]*t),a,c,reach,here,u-way*.5,lane,id];
-        }));
-        for (let k=1; k<strip.length; k++) {
-          const [a,b] = strip[k-1], [c,d] = strip[k];
-          corners.push(...a,...b,...d,...a,...d,...c);
-        }
-      }
-    }
-    if (!corners.length) return;
+    layBlooms(values,lit,blooms);
+    if (!blooms.length) return;
     if (!bloomProgram) {
       bloomProgram = program(gl,bloomVertex,bloomFragment);
       bloomArray = gl.createVertexArray();
@@ -673,18 +705,91 @@ function renderer(gl, { lunar, stars }, routes) {
     bloomProgram(values);
     gl.bindVertexArray(bloomArray);
     gl.bindBuffer(gl.ARRAY_BUFFER,bloomBuffer);
-    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(corners),gl.DYNAMIC_DRAW);
-    gl.drawArrays(gl.TRIANGLES,0,corners.length/BLOOM_STRIDE);
+    gl.bufferData(gl.ARRAY_BUFFER,blooms.data,gl.DYNAMIC_DRAW,0,blooms.length);
+    gl.drawArrays(gl.TRIANGLES,0,blooms.length/BLOOM_STRIDE);
   }
-  let fir, firCount, strand;
-  function drawFir() {
-    if (!fir) {
-      const vertices = firMesh();
-      fir = vertexArray(vertices);
-      firCount = vertices.length/9;
+  // The fir, whole or coarse (model.js, firMesh), its triangles nearest first from the resting camera.
+  const firs = [];
+  let strand, firShadow;
+  function drawFir(coarse = false) {
+    const fir = firs[+coarse] ??= (() => {
+      const array = gl.createVertexArray(), data = packFir(firMesh(coarse),restingEye);
+      gl.bindVertexArray(array);
+      gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER,data,gl.STATIC_DRAW);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0,4,gl.SHORT,true,FIR_STRIDE,0);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1,4,gl.INT_2_10_10_10_REV,true,FIR_STRIDE,8);
+      return { array, count: data.byteLength/FIR_STRIDE };
+    })();
+    gl.bindVertexArray(fir.array);
+    gl.drawArrays(gl.TRIANGLES,0,fir.count);
+    gl.bindVertexArray(null);
+  }
+  function shadeFir(shaders,values,pass) {
+    if (!values.festive) return;
+    values.pass = pass;
+    gl.enable(gl.DEPTH_TEST);
+    shaders.fir[+(values.festive<1)](values);
+    drawFir(pass<0);
+    gl.disable(gl.DEPTH_TEST);
+  }
+  // The fir on Low (firCardVertex, surfaces.js): its picture is taken from the real one, anti-aliased, and again only
+  // when its light changes or the camera has turned FIR_TURN degrees from where it was taken.
+  const FIR_TURN = 2, CARD_SIZE = [320,480];
+  const FIR_LIGHT = ["source","sun","day","light","colours","snow","fog","festive","strandRun"];
+  let card;
+  function takeFirCard(shaders, values) {
+    if (!card) {
+      const picture = texture(5,gl.LINEAR_MIPMAP_LINEAR), [cw,ch] = CARD_SIZE;
+      gl.texStorage2D(gl.TEXTURE_2D,Math.floor(Math.log2(ch))+1,gl.RGBA8,cw,ch);
+      gl.activeTexture(gl.TEXTURE1);
+      const count = Math.min(4,gl.getParameter(gl.MAX_SAMPLES)), [taken,drawn] = [gl.createFramebuffer(),gl.createFramebuffer()];
+      gl.bindFramebuffer(gl.FRAMEBUFFER,taken);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,picture,0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER,drawn);
+      for (const [format,place] of [[gl.RGBA8,gl.COLOR_ATTACHMENT0],[gl.DEPTH_COMPONENT16,gl.DEPTH_ATTACHMENT]]) {
+        const buffer = gl.createRenderbuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER,buffer);
+        gl.renderbufferStorageMultisample(gl.RENDERBUFFER,count,format,cw,ch);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER,place,gl.RENDERBUFFER,buffer);
+      }
+      card = { taken, drawn, program: program(gl,firCardVertex,firCardFragment), array: gl.createVertexArray(), key: "" };
     }
-    gl.bindVertexArray(fir);
-    gl.drawArrays(gl.TRIANGLES,0,firCount);
+    const { eye, right, up } = values;
+    const lit = FIR_LIGHT.map(name => values[name]).join();
+    const turned = !card.eye || eye[0]*card.eye[0]+eye[1]*card.eye[1]+eye[2]*card.eye[2]<Math.cos(radians(FIR_TURN));
+    if (card.key===lit && !turned) return;
+    card.key = lit;
+    card.eye = eye;
+    const [cw,ch] = CARD_SIZE, { width, below, above } = FIR_CARD;
+    gl.bindFramebuffer(gl.FRAMEBUFFER,card.drawn);
+    gl.viewport(0,0,cw,ch);
+    gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+    gl.disable(gl.BLEND);
+    shadeFir(shaders,{ ...values, size: CARD_SIZE, width, target: firBase.map((v,i) => v+up[i]*(above-below)/2) },1);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,card.taken);
+    gl.blitFramebuffer(0,0,cw,ch,0,0,cw,ch,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+    gl.activeTexture(gl.TEXTURE5);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.activeTexture(gl.TEXTURE1);
+  }
+  function drawFirCard(values) {
+    gl.enable(gl.DEPTH_TEST);
+    gl.bindVertexArray(card.array);
+    gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);  // its edges carry their colour already weighed by how much they cover
+    for (const cut of [0,1]) {
+      values.cut = cut;
+      gl.depthMask(!!cut);
+      gl.colorMask(!cut,!cut,!cut,!cut);
+      card.program(values);
+      gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+    }
+    gl.colorMask(true,true,true,true);
+    gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindVertexArray(null);
+    gl.disable(gl.DEPTH_TEST);
   }
   function drawLights(values, viewportWidth) {
     strand ??= program(gl,strandVertex,strandFragment);
@@ -751,7 +856,11 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.bindVertexArray(vao);
     shadow(values);
     gl.drawElements(gl.TRIANGLES,mesh.flatEnd,gl.UNSIGNED_SHORT,0);
-    if (values.festive) drawFir();
+    if (values.festive) {
+      firShadow ??= program(gl,firShadowVertex,depthOnly);
+      firShadow(values);
+      drawFir();
+    }
     gl.bindVertexArray(null);
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.disable(gl.DEPTH_TEST);
@@ -785,8 +894,6 @@ function renderer(gl, { lunar, stars }, routes) {
     for (const [start,end] of spans)
       if (end>start) gl.drawElements(gl.TRIANGLES,end-start,gl.UNSIGNED_SHORT,start*2);
     gl.disable(gl.CULL_FACE);
-    // Only the opaque house and its reflection start at index zero.
-    if (values.festive && spans[0][0]===0) drawFir();
     gl.bindVertexArray(null);
     gl.disable(gl.DEPTH_TEST);
   }
@@ -801,14 +908,82 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.colorMask(true,true,true,true);
   }
-  return (values, detail) => {
+  // The still part of the picture, kept: all but the power lines, the glow round their pulses and the rain, the snow or
+  // the lens ghosts over it. The frames between two whole ones (sceneEngine, render) copy it and draw those afresh.
+  let stillMap, stillBuffer, still, sw, sh, blits;
+  function keepStill(values,w,h) {
+    if (sw!==w || sh!==h) {
+      if (stillMap) gl.deleteTexture(stillMap);
+      stillMap = texture(4,gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+      gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGB8,w,h);
+      gl.activeTexture(gl.TEXTURE1);
+      stillBuffer ??= gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER,stillBuffer);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,stillMap,0);
+      [sw,sh] = [w,h];
+    }
+    // Straight into the texture where the canvas is of its format (WebGL 2 asks that of an anti-aliased one): a third
+    // cheaper than a copy, which is resolved first. Whether it is, the first one says: no error, and the frame's
+    // middle the same in both.
+    if (blits!==false) {
+      if (blits==null) while (gl.getError()!==gl.NO_ERROR && !gl.isContextLost());
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER,null);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,stillBuffer);
+      gl.blitFramebuffer(0,0,w,h,0,0,w,h,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+      if (blits==null) {
+        const [there,here] = [null,stillBuffer].map(buffer => {
+          const middle = new Uint8Array(4);
+          gl.bindFramebuffer(gl.FRAMEBUFFER,buffer);
+          gl.readPixels(w>>1,h>>1,1,1,gl.RGBA,gl.UNSIGNED_BYTE,middle);
+          return middle;
+        });
+        blits = gl.getError()===gl.NO_ERROR && [0,1,2].every(i => Math.abs(there[i]-here[i])<3);
+      }
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    if (!blits) {
+      gl.activeTexture(gl.TEXTURE4);
+      gl.copyTexSubImage2D(gl.TEXTURE_2D,0,0,0,0,0,w,h);
+      gl.activeTexture(gl.TEXTURE1);
+    }
+    drawStill(values);  // the lines go over the very same picture as in the frames that copy it, or their edges would flicker
+  }
+  function drawStill(values) {
+    still ??= program(gl,screenVertex,stillFragment);
+    gl.disable(gl.BLEND);
+    still(values);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    gl.enable(gl.BLEND);
+  }
+  // The still part back, with the depth of what may hide a line laid again under it (no shading: next to nothing). Not
+  // the fir's: it never stands before a line from where the lines show (lineFade; test/scene-detail.test.mjs).
+  function layStill(values,...spans) {
+    drawStill(values);
+    gl.colorMask(false,false,false,false);
+    drawHouse(depthPass,values,1,...spans);
+    gl.colorMask(true,true,true,true);
+  }
+  // keep: hold on to the still part of this frame; reuse: take it from the last frame that did, instead of drawing it;
+  // mirrored: draw the floor's mirror afresh, or leave it as it was last drawn.
+  return (values, detail, { keep = false, reuse = false, mirrored = true } = {}) => {
     values.lineLag = mesh.lineLag;  // the pulses' wait in the meter box (surfaces.js, wirePulse)
     values.homeLag = mesh.homeLag;
     const [w,h] = values.size;
     const end = values.opening ? mesh.flatEnd : mesh.interior;
-    const { house, sky, overlay } = programs(detail);
+    const shaders = programs(detail), { house, lines, sky, overlay } = shaders;
+    const opaque = values.opening && detail.level<2 ? [[0,from],[to,mesh.wheels],[mesh.flatEnd,all]] : [[0,from],[to,end]];
+    if (reuse && sw===w && sh===h) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+      gl.viewport(0,0,w,h);
+      gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+      layStill(values,...opaque);
+      return drawMoving();
+    }
     updateShadow(values);
-    if (detail.mirror) {
+    const flatFir = detail.flatFir && !!values.festive;
+    if (flatFir) takeFirCard(shaders,values);
+    if (detail.mirror && (mirrored || !rw)) {
       gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
       // Whole 8-texel blocks keep the first three mip levels aligned.
       const scale = Math.min(.65,512/w,384/h)*detail.mirror;
@@ -825,7 +1000,9 @@ function renderer(gl, { lunar, stars }, routes) {
       gl.viewport(0,0,rw,rh);
       gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.BLEND);
-      drawHouse(house,values,-1,[0,end]);
+      drawHouse(house,values,-1,[0,from],[to,end]);
+      shadeFir(shaders,values,-1);
+      drawHouse(lines,values,-1,[from,to]);
       if (strung(values.strandRun)) drawLights(values,rw);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolved);
       gl.blitFramebuffer(0,0,rw,rh,0,0,rw,rh,gl.COLOR_BUFFER_BIT,gl.NEAREST);
@@ -840,9 +1017,8 @@ function renderer(gl, { lunar, stars }, routes) {
     // the house.
     depthFirst(values,1);
     gl.disable(gl.BLEND);
-    if (values.opening && detail.level<2)
-      drawHouse(house,values,1,[0,from],[to,mesh.wheels],[mesh.flatEnd,all]);
-    else drawHouse(house,values,1,[0,from],[to,end]);
+    drawHouse(house,values,1,...opaque);
+    if (!flatFir) shadeFir(shaders,values,1);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.depthMask(false);
@@ -862,24 +1038,31 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.depthMask(true);
     gl.depthFunc(gl.LESS);
     gl.disable(gl.DEPTH_TEST);
+    if (flatFir) drawFirCard(values);
     if (strung(values.strandRun)) drawLights(values,w);
-    drawHouse(house,values,1,[from,to]);
-    // The pulses' halos, over the lines' depth: hidden inside the tubes and behind the meter box and the packs.
-    if (values.lineFade>0 && detail.level<2) drawGlow(values);  // not on Low
-    if (values.sun>.4 && values.flare>0) {
-      if (!detail.ghosts) return;
-      gl.blendFunc(gl.ONE,gl.ONE);
-      overlay(values);
-      gl.enable(gl.SCISSOR_TEST);
-      for (const box of ghostBoxes(values)) {
-        gl.scissor(...box);
+    if (keep) keepStill(values,w,h);
+    drawMoving();
+
+    // What moves at the full rate: the power lines, their pulses' glow, and the rain, the snow or the lens ghosts.
+    function drawMoving() {
+      drawHouse(lines,values,1,[from,to]);
+      // The pulses' halos, over the lines' depth: hidden inside the tubes and behind the meter box and the packs.
+      if (values.lineFade>0 && detail.level<2) drawGlow(values);  // not on Low
+      if (values.sun>.4 && values.flare>0) {
+        if (!detail.ghosts) return;
+        gl.blendFunc(gl.ONE,gl.ONE);
+        overlay(values);
+        gl.enable(gl.SCISSOR_TEST);
+        for (const box of ghostBoxes(values)) {
+          gl.scissor(...box);
+          gl.drawArrays(gl.TRIANGLES,0,3);
+        }
+        gl.disable(gl.SCISSOR_TEST);
+        gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+      } else if (values.wet || values.snow*values.snowfall) {
+        overlay(values);
         gl.drawArrays(gl.TRIANGLES,0,3);
       }
-      gl.disable(gl.SCISSOR_TEST);
-      gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
-    } else if (values.wet || values.snow*values.snowfall) {
-      overlay(values);
-      gl.drawArrays(gl.TRIANGLES,0,3);
     }
   };
 }
@@ -917,6 +1100,9 @@ export function cameraFrame(values, state, size, yaw, pitch, zoom) {
   return { wide: boxed ? 0 : wide, boxed, zoomed: Math.abs(Math.log(framed/values.width)) };
 }
 
+// The way to the eye of the camera at rest (orient, defaults.elevation).
+const restingEye = (() => { const v = {}; orient(v,45,defaults.elevation); return v.eye; })();
+
 // ---- The engine: what draws the scene
 // The renderer, the readings' animation, the shutter, the wind and the wallbox, paced frame by frame. It runs in a
 // worker of its own, the canvas handed over to it (sceneWorker), so nothing the page does holds up a frame: its
@@ -930,11 +1116,10 @@ export function cameraFrame(values, state, size, yaw, pitch, zoom) {
 //   capture { width, height }: a frame drawn now, back as a picture that size (in a worker)
 //   destroy
 // and it answers with post: progress { f }, ready { ready }, failed, captured { bitmap }.
-// init: { state, routes, size, camera, visible, still, origin (the page's time origin), assets (sceneBytes), smooth }.
+// init: { state, routes, size, camera, visible, still, origin (the page's time origin), assets (sceneBytes) }.
 // Null where it cannot draw WebGL 2.
 export function sceneEngine(canvas, post, init) {
-  // init.smooth false: no anti-aliasing (low detail). A context is made with it or without, for good.
-  const gl = canvas.getContext("webgl2",{alpha:false,antialias:init.smooth!==false,powerPreference:"low-power"});
+  const gl = canvas.getContext("webgl2",{alpha:false,antialias:true,powerPreference:"low-power"});
   if (!gl) return null;
   // Frames as the display shows them; a worker with no requestAnimationFrame of its own keeps time by the clock.
   const nextFrame = typeof requestAnimationFrame==="function" ? requestAnimationFrame : f => setTimeout(() => f(performance.now()),16);
@@ -948,7 +1133,9 @@ export function sceneEngine(canvas, post, init) {
   let visible = !!init.visible, still = !!init.still, size = init.size ?? [0,0];
   if (size[0] && size[1]) { canvas.width = size[0]; canvas.height = size[1]; }
   let cam = { yaw: 0, pitch: 0, zoom: 1, settled: true, ...init.camera }, turned = false, dirty = true;
-  let drawn = 0;  // frames drawn (stats)
+  let drawn = 0, whole = 0;  // frames drawn, and those of them drawn whole (stats)
+  let kept = false, stillDue = 0;  // whether the renderer holds the still part of the picture, and until when it does
+  let mirror = { due: 0 };  // the camera the floor's mirror was last drawn for, and until when it does
   // The page's clock (the readings' beatStart) to this one's: the pulses keep the picture's beat wherever they draw.
   const offset = (init.origin ?? performance.timeOrigin)-performance.timeOrigin;
   const animateFlow = flowAnimator();
@@ -990,6 +1177,7 @@ export function sceneEngine(canvas, post, init) {
   let shown = false;
   const progress = f => { if (!gone) post({ type: "progress", f }); };
   function make() {
+    kept = false;
     try { draw = renderer(gl,loaded,init.routes); }
     catch (error) { draw = null; post({ type: "failed", error: String(error) }); return; }
     post({ type: "ready", ready: true });
@@ -1095,8 +1283,26 @@ export function sceneEngine(canvas, post, init) {
     time += dt;
     windNow(dt,moving);
     last = now;
+    // With only the pulses, the rain or the snow moving, the rest of the picture (the house, the floor and its mirror,
+    // the sky) is drawn whole at the detail's still rate and copied in between: the clouds and the bulbs change too
+    // little from one frame to the next to tell. Whole too: whatever changed it (dirty), the camera or a part of the
+    // house on its way, a car's cable pulsing in the open garage, and the last frame before the scene rests.
+    const cable = travel>0 && (tracing || !!values.evMotion?.[0]);
+    const changing = turned || lifting || gliding || growing || stringing(values) || cable;
+    const keep = !changing && !!frame && rate>detail.still;
+    const reuse = keep && kept && !dirty && now<stillDue-FRAME_EARLY;
+    // A camera that only just moves (a phone held in the hand) shifts the floor's reflection by less than its own
+    // blur: it is drawn again at the still rate, or once the camera has gone a little further.
+    const mirrored = dirty || !frame || lifting || gliding || growing || stringing(values) || now>=mirror.due-FRAME_EARLY
+      || cam.zoom!==mirror.zoom || Math.abs(cam.yaw-mirror.yaw)+Math.abs(cam.pitch-mirror.pitch)>MIRROR_SLACK;
+    if (mirrored && !reuse) mirror = { yaw: cam.yaw, pitch: cam.pitch, zoom: cam.zoom, due: now+1000/detail.still };
     frameValues(now);
-    draw(values,detail);
+    draw(values,detail,{ keep, reuse, mirrored });
+    if (!reuse) {
+      kept = keep;
+      stillDue = now+1000/detail.still;
+      whole++;
+    }
     drawn++;
     turned = dirty = false;
     if (fading && !frame) frame = nextFrame(render);
@@ -1170,7 +1376,7 @@ export function sceneEngine(canvas, post, init) {
         post({ type: "captured", bitmap }, bitmap ? [bitmap] : []);
         break;
       }
-      case "stats": post({ type: "stats", id: msg.id, frames: drawn, size, worker: typeof document==="undefined" }); break;
+      case "stats": post({ type: "stats", id: msg.id, frames: drawn, whole, size, worker: typeof document==="undefined" }); break;
       case "destroy": destroy(); break;
     }
   }
@@ -1217,9 +1423,6 @@ const workable = canvas => typeof SCENE_WORKER==="string" && typeof Worker==="fu
 export function createEnergyScene(canvas, options={}) {
   const { pointer: pointerOption, routes, onView, onProgress, onFail, worker: allowWorker, ...initial } = options;
   const state = { ...defaults, ...initial };
-  // Anti-aliased edges at medium and high detail; low goes without (a fifth to a third less to draw on a weak GPU).
-  // The canvas's context is made one way or the other, so this is the detail the scene starts at (smooth, below).
-  const antialias = detailOf(state).level<2;
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   let gone = false, ready = false, sized = false, size = [0,0];
   let intersecting = false, paused = false;
@@ -1260,7 +1463,7 @@ export function createEnergyScene(canvas, options={}) {
   }
   const asked = new Map();  // stats asked for, by id
   const start = () => ({ state, routes, size, camera: camera(), visible: shown(), still: still.matches,
-    origin: performance.timeOrigin, assets: sceneBytes(), smooth: antialias });
+    origin: performance.timeOrigin, assets: sceneBytes() });
   function onPage() {
     engine = sceneEngine(canvas,hear,start());
     if (!engine) throw Error("WebGL 2 unavailable");
@@ -1447,7 +1650,6 @@ export function createEnergyScene(canvas, options={}) {
   return {
     get ready() { return ready; },
     // Whether it draws anti-aliased: settled when it was made, by the detail it started at.
-    get smooth() { return antialias; },
     // Where the scene draws: "worker", "page", or "" while that is being found out.
     get drawing() { return gone ? "" : handed ? "worker" : engine ? "page" : ""; },
     // How many frames it has drawn, and at what size (for the lab, and for measuring): a promise, null if it is not

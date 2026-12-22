@@ -1,5 +1,5 @@
-import { finishes, trackDepth, bayWallZ, chargerX, chargerY, carZ, rearAxle, frontAxle, wheelRadius, archRadius, GLOW_REACH, meterBox, gridCut, garageBay } from "./model.js";
-import { common, atmosphere, moveShutter, growFir, strandLit } from "./shaders.js";
+import { finishes, firBase, trackDepth, bayWallZ, chargerX, chargerY, carZ, rearAxle, frontAxle, wheelRadius, archRadius, GLOW_REACH, meterBox, gridCut, garageBay } from "./model.js";
+import { common, atmosphere, moveShutter, firPlace, strandLit } from "./shaders.js";
 
 export const names = Object.keys(finishes);
 const materialNames = names.map((name,i) => `const int M_${name} = ${i};`).join("\n");
@@ -218,7 +218,6 @@ out vec3 world, N, base;
 out vec2 uv;
 flat out int mat;
 ${moveShutter}
-${growFir}
 void main() {
   mat = int(id);
   world = position;
@@ -232,7 +231,6 @@ void main() {
   }
   N = normal;
   articulate(world,N);
-  if (mat==${names.indexOf("fir")}) world = firGrow(world);
   // The elbow is lifted towards the camera at rest (model.js); it follows the camera, so from any side it clears the
   // eave the same way and keeps its smoke-pipe look.
   if (mat==${names.indexOf("solar")} && world.y>2.05) world += lift;
@@ -480,6 +478,7 @@ vec3 fastback(vec3 n, vec3 view) {
   return paint;
 }
 
+#if LINES
 void main() {
   // Off grid, the grid's pipe stops either side of the cut (model.js, gridCut), at its caps.
   if (mat==M_grid && offgrid>.5 && uv.y<1.5 && abs(world.z-${gridCut.z.toFixed(3)})<${(gridCut.half-.001).toFixed(3)} && world.y<.1)
@@ -487,6 +486,28 @@ void main() {
   vec3 n = normalize(N);
   vec3 view = eye*vec3(1.,pass,1.);
   float shown = solarShown(world,view);
+  float fill = .83+.246*n.y-.409*n.x-.179*n.z;
+  vec3 col;
+  float alpha = 1.;
+  if (mat==M_mark) {
+    // A signal red that keeps to it by night: its top lit most, its sides a deeper red, as the picture's two-tone
+    // stroke, and a gloss in the sun.
+    float beam = daylightAt(world+.012*n);
+    col = base*(.46+.44*max(n.y,0.)+.22*max(0.,dot(n,source))*beam)+.18*beam*specular(n,view,source,.3);
+  } else {
+    vec4 line = conduit(base*fill*nightLight(mix(vec3(.66,.737,.916),vec3(1.),day)),fill,n,view);
+    col = line.rgb;
+    alpha = line.a;
+    if (mat==M_solar) alpha *= shown;
+  }
+  if (mat==M_grid) alpha *= 1.-smoothstep(3.42,5.07,world.z);  // the grid's pipe runs off into the distance
+  if (mat==M_home) alpha *= houseAlpha[int(uv.y+.5)];
+  pixel = vec4(col+grain()*.012,alpha*lineFade);
+}
+#else
+void main() {
+  vec3 n = normalize(N);
+  vec3 view = eye*vec3(1.,pass,1.);
   float beam = daylightAt(world+.012*n);
   float key = max(0.,dot(n,source))*beam;
   float fill = .83+.246*n.y-.409*n.x-.179*n.z;
@@ -494,7 +515,6 @@ void main() {
   vec3 direct = mix(vec3(.79,.347,.12),vec3(.56,.517,.44),day);
   vec3 col = base*(fill*skyTint+key*direct);
   if (light>.5) col = mix(col,vec3(.80)+.18*(1.-exp(-max(col-.80,0.)*5.55)),step(.80,col));
-  float alpha = 1.;
   if (mat==M_glass) {
     col = nightLight(panel(base*skyTint*.77,n));
   } else if (mat==M_roof && n.y>.5) {
@@ -574,41 +594,11 @@ void main() {
     vec3 body = colours[mat==M_led1 ? M_body1 : M_body2];
     vec3 sheen = (.07+.055*n.y)*skyTint+.045*environmentAt(reflect(-view,n));
     col = mix(body*(skyTint*(.8+.08*n.y)+.12*key)+sheen*(1.-body),base*1.055,lit);
-  } else if (mat==M_fir) {
-    if (world.y<0.) discard;
-    float reach = max(0.,uv.x);
-    float tip = uv.y;
-    float needles = .74+.42*noiseAt(world.xz*88.+world.y*61.);
-    float ambient = .4+.41*day+.22*light;
-    col = base*needles*(ambient*(.48+.56*reach+.35*tip)+.6*key);
-    if (uv.x<0.) col = vec3(.23,.153,.092)*(.52+.4*day+.33*key);
-    else {
-      // Cool tips open to the sky, warm spill only on the house side.
-      col += (1.-day)*vec3(.065,.08,.1)*tip*reach;
-      col += vec3(.17,.106,.034)*strandLit(firAlong(world.y))*max(0.,-n.x)*reach;
-      // Catch snow in clumps on the outer fans, leaving shaded needles underneath.
-      if (snow>0.) {
-        float drift = noiseAt(world.xz*12.+world.y*17.);
-        float layer = smoothstep(.77,1.34,.53*drift+.46*n.y+.45*reach+.21*tip);
-        col = mix(col,vec3(.81,.857,.93)*skyTint*needles*(.63+.32*reach),layer*.92);
-      }
-    }
   } else if (mat==M_metal || mat==M_nickel) {
     vec3 ray = reflect(-view,n);
     vec3 env = mix(vec3(.094),environmentAt(ray),smoothstep(-.55,.33,ray.y));
     col = mix(col,env,mat==M_nickel?.49:.14)+beam*specular(n,view,source,.32);
-  } else if (mat==M_mark) {
-    // A signal red that keeps to it by night: its top lit most, its sides a deeper red, as the picture's two-tone
-    // stroke, and a gloss in the sun.
-    col = base*(.46+.44*max(n.y,0.)+.22*key)+.18*beam*specular(n,view,source,.3);
-  } else if (mat>=M_solar) {
-    vec4 line = conduit(base*fill*skyTint,fill,n,view);
-    col = line.rgb;
-    alpha = line.a;
-    if (mat==M_solar) alpha *= shown;
   }
-  // Illumination from the strip under the porch, evaluated in metres.
-  bool wire = mat>=M_solar;
   if (strandRun.x<strandRun.y && mat==M_wall) {
     bool front = n.z>.9;
     float gap = front ? 2.28-world.y : 4.18-.594*abs(world.z+3.02)-world.y;
@@ -617,19 +607,95 @@ void main() {
     if (world.z> -6.1 && (front || n.x<-.9))
       col += vec3(.22,.128,.045)*exp(-abs(gap)*6.)*strandLit(along);
   }
-  if (!wire && world.z< -6.2 && world.x<.585 && world.y<2.206 && mat!=M_window) {
+  // Illumination from the strip under the porch, evaluated in metres.
+  if (world.z< -6.2 && world.x<.585 && world.y<2.206 && mat!=M_window) {
     vec3 lamp = vec3(-.16,2.212,clamp(world.z,-7.73,-6.93))-world;
     float spill = max(0.,dot(n,normalize(lamp))) * smoothstep(.0,.37,lamp.y);
     col += vec3(1.,.783,.61)*spill*(.28-.183*day)/(.45+dot(lamp,lamp));
   }
-  if (!wire && snow>0. && n.y>.45 && (mat<M_shutter || mat>M_indicator) && mat!=M_window && mat!=M_fir) {
+  if (snow>0. && n.y>.45 && (mat<M_shutter || mat>M_indicator) && mat!=M_window) {
     float dust = cloud(world.xz*vec2(1.4,3.2));
     float layer = mat==M_glass ? .76*smoothstep(.59,.81,dust+.22*pow(uv.y,4.)) : .76;
     col = mix(col,vec3(.81,.857,.93)*skyTint*(.81+.24*dust),layer*snow);
   }
-  if (mat==M_grid) alpha *= 1.-smoothstep(3.42,5.07,world.z);  // the grid's pipe runs off into the distance
-  if (mat==M_home) alpha *= houseAlpha[int(uv.y+.5)];
-  if (wire) alpha *= lineFade;
-  else col = mix(col,vec3(.38,.414,.49)+light*.32,fog*(.12+.28*smoothstep(0.,6.,-world.z)));
-  pixel = vec4(mat==M_window || mat==M_door ? col : col+grain()*.012,alpha);
+  col = mix(col,vec3(.38,.414,.49)+light*.32,fog*(.12+.28*smoothstep(0.,6.,-world.z)));
+  pixel = vec4(mat==M_window || mat==M_door ? col : col+grain()*.012,1.);
+}
+#endif`;
+
+// The fir on Low: a flat picture of it on a card that always faces the camera, as old games drew their trees (scene.js,
+// drawFirCard). The card stands upright on the fir's foot: where it shows on screen is the same, and the string's
+// bulbs on the far side lie behind it. FIR_CARD: its width, how far it reaches below the foot and above it, as seen, metres.
+export const FIR_CARD = { width: 2.1, below: .35, above: 2.8 };
+export const firCardVertex = `#version 300 es
+uniform vec3 right, up, eye, target;
+uniform vec2 size;
+uniform float width;
+out vec2 at;
+void main() {
+  at = vec2(gl_VertexID&1,gl_VertexID>>1);
+  vec3 p = vec3(${firBase.join(",")})+right*(at.x-.5)*${FIR_CARD.width.toFixed(2)}
+    +vec3(0.,mix(${(-FIR_CARD.below).toFixed(2)},${FIR_CARD.above.toFixed(2)},at.y)/up.y,0.)-target;
+  gl_Position = vec4(dot(p,right)*2./width, dot(p,up)*2./width*size.x/size.y, -dot(p,eye)/22.,1.);
+}`;
+// cut: 1 for its depth alone, only where the picture is at least half covered.
+export const firCardFragment = `#version 300 es
+precision highp float;
+in vec2 at;
+uniform sampler2D firCard;
+uniform float cut;
+out vec4 pixel;
+void main() {
+  pixel = texture(firCard,at);
+  if (cut>.5 && pixel.a<.5) discard;
+}`;
+
+// The fir, in shaders of its own: a few lines, where the house's work out every material's, and drawn fifteen
+// thousand triangles at a time. GROWING (scene.js) only while it comes up or goes: what is still under the ground is cut
+// off, and a shader that cuts anything off costs a phone's GPU the rest of its hidden surfaces.
+export const firVertex = `#version 300 es
+${firPlace}
+uniform vec3 right, up, eye, target;
+uniform vec2 size;
+uniform float width, pass;
+${strandLit}
+out vec3 world, N;
+out vec3 leaf; // how far out along its limb, tip, and the string's light at its height
+void main() {
+  world = firPoint();
+  N = facing.xyz;
+  leaf = vec3(place.w,max(0.,facing.w),strandLit(firAlong(world.y)));
+  vec3 p = world*vec3(1.,pass,1.)-target;
+  gl_Position = vec4(dot(p,right)*2./width, dot(p,up)*2./width*size.x/size.y, -dot(p,eye)/22.,1.);
+}`;
+export const firFragment = `#version 300 es
+${common}
+${atmosphere}
+in vec3 world, N, leaf;
+uniform vec3 colours[${names.length}];
+void main() {
+#if GROWING
+  if (world.y<0.) discard;
+#endif
+  vec3 n = normalize(N);
+  float key = max(0.,dot(n,source))*daylightAt(world+.012*n);
+  float reach = max(0.,leaf.x), tip = leaf.y;
+  float needles = .74+.42*noiseAt(world.xz*88.+world.y*61.);
+  float ambient = .4+.41*day+.22*light;
+  vec3 col = colours[${names.indexOf("fir")}]*needles*(ambient*(.48+.56*reach+.35*tip)+.6*key);
+  if (leaf.x<0.) col = vec3(.23,.153,.092)*(.52+.4*day+.33*key);
+  else {
+    // Cool tips open to the sky, warm spill only on the house side.
+    col += (1.-day)*vec3(.065,.08,.1)*tip*reach;
+    col += vec3(.17,.106,.034)*leaf.z*max(0.,-n.x)*reach;
+    // Catch snow in clumps on the outer fans, leaving shaded needles underneath.
+    if (snow>0.) {
+      vec3 skyTint = nightLight(mix(vec3(.66,.737,.916),vec3(1.),day));
+      float drift = noiseAt(world.xz*12.+world.y*17.);
+      float layer = smoothstep(.77,1.34,.53*drift+.46*n.y+.45*reach+.21*tip);
+      col = mix(col,vec3(.81,.857,.93)*skyTint*needles*(.63+.32*reach),layer*.92);
+    }
+  }
+  col = mix(col,vec3(.38,.414,.49)+light*.32,fog*(.12+.28*smoothstep(0.,6.,-world.z)));
+  pixel = vec4(col+grain()*.012,1.);
 }`;

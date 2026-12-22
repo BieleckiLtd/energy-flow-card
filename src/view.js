@@ -1786,9 +1786,6 @@ export class EnergyFlowView {
   // unseen and still: it keeps the layout, the labels' places and the taps.
   stage3d() {
     const want = this.cfg?.scene === "3d" && !this.sceneFailed && typeof WebGL2RenderingContext === "function";
-    // Low detail draws without anti-aliasing, which a scene is made with or without: one made for the other is made
-    // again (not for a level only being tried in the question, whose picks stay quick).
-    if (want && this.scene && !this.trial && this.scene.smooth !== (this.level !== "low")) this.sceneGone();
     if (want && !this.scene) {
       const canvas = document.createElement("canvas");
       canvas.className = "ef-scene";

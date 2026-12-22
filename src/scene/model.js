@@ -79,7 +79,9 @@ export const firBase = [8.33,0,.73];
 
 // Separate, double-sided triangles so no branches are built or submitted out of season.
 // As in houseMesh: position, normal, UV (exposure along the bough, shoot tip), material.
-export function firMesh() {
+// coarse: two triangles for each
+// spray in place of its ten blades, covering about as much, for the floor's small and blurred reflection.
+export function firMesh(coarse = false) {
   const data = [], id = Object.keys(finishes).indexOf("fir");
   let seed = 74653;
   const random = () => (seed = seed*16807%2147483647)/2147483647;
@@ -97,9 +99,14 @@ export function firMesh() {
     const r = Math.min(.055,Math.hypot(...axis)*.24);
     const normal = unit(add(unit(axis),mul(Y,.55+random())));
     function blade(at,tip,across) {
-      triangle(sub(at,across),add(at,across),tip,normal,reach,1);
+      if (!coarse) triangle(sub(at,across),add(at,across),tip,normal,reach,1);
     }
     const end = add(root,axis);
+    if (coarse) {
+      const middle = add(root,mul(axis,.55)), across = mul(side,r*1.7);
+      triangle(sub(middle,across),add(middle,across),root,normal,reach,0);
+      triangle(sub(middle,across),add(middle,across),end,normal,reach,1);
+    }
     blade(root,end,mul(side,r));
     blade(root,end,mul(Y,r*.73));
     for (const sign of [-1,1]) for (let k=0; k<4; k++) {
@@ -139,6 +146,28 @@ export function firMesh() {
   }
   spray(add(crown,mul(Y,-.22)),mul(Y,.26),X,1);
   return new Float32Array(data);
+}
+// The fir as it goes to the GPU: a third of the mesh's bytes, its triangles nearest first as seen along eye (from the
+// fir towards the camera at rest), so most of what the front branches hide is never shaded. Twelve bytes a vertex:
+// its place from the fir's foot in FIR_SPANs and its reach (four 16-bit fractions), then its normal and its tip
+// (10, 10, 10 and 2 bits).
+export const FIR_SPAN = 3, FIR_STRIDE = 12;
+export function packFir(mesh, eye) {
+  const count = mesh.length/27, near = new Float32Array(count);
+  for (let i=0; i<count; i++) for (let k=0; k<27; k+=9)
+    near[i] += mesh[i*27+k]*eye[0]+mesh[i*27+k+1]*eye[1]+mesh[i*27+k+2]*eye[2];
+  const order = Array.from(near.keys()).sort((a,b) => near[b]-near[a]);
+  const packed = new DataView(new ArrayBuffer(count*3*FIR_STRIDE));
+  order.forEach((from,to) => {
+    for (let k=0; k<3; k++) {
+      const v = (from*3+k)*9, at = (to*3+k)*FIR_STRIDE;
+      for (let i=0; i<3; i++) packed.setInt16(at+i*2,Math.round((mesh[v+i]-firBase[i])/FIR_SPAN*32767),true);
+      packed.setInt16(at+6,Math.round(mesh[v+6]*32767),true);
+      const [x,y,z] = [3,4,5].map(i => Math.round(mesh[v+i]*511)&1023);
+      packed.setInt32(at+8,x|y<<10|z<<20|mesh[v+7]<<30,true);
+    }
+  });
+  return packed.buffer;
 }
 
 // A low-headroom door has two tracks. The hinges turn inside the opening,

@@ -1,4 +1,4 @@
-import { finishes, panelHeight, trackDepth, firBase, gridCut } from "./model.js";
+import { finishes, panelHeight, trackDepth, firBase, FIR_SPAN, gridCut } from "./model.js";
 import { FOOT_FADE } from "../gpu-layer.js";
 
 // The sky arc, shared by the Sun and Moon discs (scene.js) and the sky the glass reflects. Azimuth sweeps east to west
@@ -60,13 +60,11 @@ layout(location=2) in vec2 tex;
 layout(location=3) in float id;
 ${solarProjection}
 ${moveShutter}
-${growFir}
 uniform float pack2, panels; // 0 when battery 2 or solar panels are not there: neither casts a shadow
 void main() {
   vec3 p = position, n = vec3(0.);
   articulate(p,n);
   int m = int(id);
-  if (m==${Object.keys(finishes).indexOf("fir")}) { p = firGrow(p); p.y = max(0.,p.y); }
   bool gone = pack2<.5 && (${["body2","face2","led2"].map(n => `m==${Object.keys(finishes).indexOf(n)}`).join(" || ")})
     || panels<.5 && (m==${Object.keys(finishes).indexOf("frame")} || m==${Object.keys(finishes).indexOf("glass")}
       || m==${Object.keys(finishes).indexOf("recess")} && p.y>2.4);
@@ -75,6 +73,27 @@ void main() {
 export const depthOnly = `#version 300 es
 precision highp float;
 void main() {}`;
+// The fir's vertices as they are packed (model.js, packFir), and its own shadow.
+export const firPlace = `
+layout(location=0) in vec4 place;  // from the fir's foot, and how far out along its limb (-1: the trunk)
+layout(location=1) in vec4 facing; // the normal, and 1 at a blade's tip
+${growFir}
+vec3 firPoint() { return firGrow(vec3(${firBase.join(",")})+place.xyz*${FIR_SPAN.toFixed(1)}); }
+`;
+export const firShadowVertex = `#version 300 es
+${firPlace}
+${solarProjection}
+void main() {
+  vec3 p = firPoint();
+  p.y = max(0.,p.y);
+  gl_Position = vec4(fromSun(p),1.);
+}`;
+// The part of the picture that holds still between frames (scene.js, keepStill), copied back pixel for pixel.
+export const stillFragment = `#version 300 es
+precision highp float;
+uniform sampler2D stillMap;
+out vec4 pixel;
+void main() { pixel = vec4(texelFetch(stillMap,ivec2(gl_FragCoord.xy),0).rgb,1.); }`;
 
 export const common = `
 precision highp float;
@@ -239,6 +258,7 @@ float hash(vec2 p) {
   q += dot(q,q.yzx+33.33);
   return fract((q.x+q.y)*q.z);
 }
+const float FIR_MARKS = 2.4; // metres from the fir's foot past which its shade and its drift are less than a colour step
 vec2 groundStep; // how far the ground point moves from one pixel to the next (main), for the glints' size
 // Filling the page (state.fill), the lying snow fades out over the frame's foot, as the falling snow does
 // (gpu-layer.js, FOOT_FADE): 1 where it is gone (main).
@@ -255,8 +275,8 @@ float drifted(vec2 p) {
 #endif
   float wall = wallDistance(p);
   h += .05*exp(-sq((wall-.52)*3.1))-.03*exp(-wall*6.);
-  if (festive>0.) {
-    float r = length(p-vec2(${firBase[0]},${firBase[2]}));
+  float r = length(p-vec2(${firBase[0]},${firBase[2]}));
+  if (festive>0. && r<FIR_MARKS) {
     h += festive*(.04*exp(-sq((r-1.)*2.4))-.05*glow(vec2(r*1.4)));
   }
   return h;
@@ -284,8 +304,10 @@ vec3 snowCover(vec3 p, vec3 bare, float nearWall, float occlusion) {
   float cover = smoothstep(.02,.42,nearWall+.26*(noiseAt(p.xz*5.3)-.5));
   if (festive>0.) {
     vec2 d = p.xz-vec2(${firBase[0]},${firBase[2]});
-    col *= 1.-festive*(.34*glow(d*1.65)+.3*glow(d*10.));
-    cover *= 1.-festive*.55*glow(d*2.1);
+    if (dot(d,d)<FIR_MARKS*FIR_MARKS) {
+      col *= 1.-festive*(.34*glow(d*1.65)+.3*glow(d*10.));
+      cover *= 1.-festive*.55*glow(d*2.1);
+    }
   }
   // The lamp stands back in the room behind the window (facade, surfaces.js): a ray from it to here crosses the
   // window's plane where it says whether the glass, a bar or the wall is in the way.
@@ -320,7 +342,7 @@ vec3 floorColour(vec3 p) {
   vec3 col = base*(1.-(.46-.18*light)*occlusion-.24*exp(-nearWall*7.));
   if (festive>0.) {
     vec2 d = p.xz-vec2(${firBase[0]},${firBase[2]});
-    col *= 1.-festive*(.56*glow(d*1.65)+.39*glow(d*10.));
+    if (dot(d,d)<FIR_MARKS*FIR_MARKS) col *= 1.-festive*(.56*glow(d*1.65)+.39*glow(d*10.));
   }
   col *= 1.-mix(.28,.12,light)*(1.-foot)*(sun-daylightAt(p));
   if (snow*(1.-foot)>0.) col = mix(col,snowCover(p,col,nearWall,occlusion),snow*(1.-foot));
