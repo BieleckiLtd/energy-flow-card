@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ANCHORS, arcFor, body, flowAnimator, gridTints, houseRuns, orient, pace, project, RAIN_SLANT, skyPoint, SNOW_DRIFT, windAim, windDrive } from "../src/scene/scene.js";
+import { ANCHORS, arcFor, beatTints, body, flowAnimator, houseRuns, orient, pace, project, RAIN_SLANT, skyPoint, SNOW_DRIFT, windAim, windDrive, uniforms } from "../src/scene/scene.js";
 import { windPush, windStorm } from "../src/gpu-layer.js";
 import { shadowVertex } from "../src/scene/shaders.js";
 import { finishes, firMesh, garageBay, houseMesh, panelHeight, shutterPose } from "../src/scene/model.js";
@@ -30,7 +30,7 @@ test("each battery stays at its input height, with EV pulses on the lower active
 test("runs fade in place, slide together and reverse through zero without restarting on polls", () => {
   const sample = flowAnimator();
   const v = {runs:houseRuns({b1:true,b2:true,grid:true}), power:[0,900,300],
-    storage:[300,300], ev:0, evTint:[1,0,1], gridTints:gridTints()};
+    storage:[300,300], ev:0, evTint:[1,0,1], lineTints:[]};
   assert.equal(sample(v,0),false);
   const before = v.houseY.slice();
   v.runs = houseRuns({b1:true,grid:true});
@@ -103,13 +103,22 @@ test("the garage lining and adjoining house clear the full doorway", () => {
   }
 });
 
-test("the grid's outgoing pulses take their sources' colours in turn, incoming ones the grid's", () => {
-  const sources = { solar: [1,0,0], b1: [0,1,0], b2: [0,0,1], ev: [1,1,0] };
-  const beats = (from) => { const t = gridTints(from,sources); return Array.from({ length: 12 },(_,i) => t.slice(3*i,3*i+3)); };
+test("pulses on the grid's and the batteries' lines take their sources' colours in turn, else the line's own", () => {
+  const sources = { solar: [1,0,0], b1: [0,1,0], b2: [0,0,1], ev: [1,1,0], grid: [1,1,1] };
+  const beats = (from) => { const t = beatTints(from,sources,"grid"); return Array.from({ length: 12 },(_,i) => t.slice(3*i,3*i+3)); };
   assert.ok(beats(["solar"]).every(c => c.join()==="1,0,0"));
   assert.deepEqual(beats(["solar","b1","b2"]).slice(0,4), [sources.solar,sources.b1,sources.b2,sources.solar]);
   assert.deepEqual(beats([]), beats(undefined));
-  assert.ok(beats([]).every(([r,g,b]) => r>.9 && g>.9 && b>.9));
+  assert.ok(beats([]).every(c => c.join()==="1,1,1"));
+  // battery 1, battery 2, the grid: battery 1 charged by solar, battery 2 by solar and the grid, nothing exported
+  const tints = uniforms({ lineFrom: { b1: ["solar"], b2: ["solar","grid"], grid: [] } }).lineTints;
+  const { lineTints: own, packPulse } = uniforms({});
+  const at = (list, line, beat) => list.slice(3*(12*line+beat),3*(12*line+beat)+3);
+  const gold = at(tints,0,0), white = at(own,2,0);
+  assert.equal(tints.length,108);
+  assert.ok(gold[0]>.9 && gold[2]<.5);
+  assert.deepEqual([at(tints,0,1),at(tints,1,0),at(tints,1,1),at(tints,2,0)], [gold,gold,white,white]);
+  assert.deepEqual([at(own,0,0),at(own,1,0)], [packPulse.slice(0,3),packPulse.slice(3)]);
 });
 
 // What the scene's uniforms say about a moment, as uniforms() in scene.js gives them: an overcast day, nothing flowing.

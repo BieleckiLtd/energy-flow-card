@@ -88,7 +88,7 @@ export function allocateFlows({ solar = 0, b1 = 0, b2 = 0, grid = 0, ev = 0, hom
       if (got > best) [most, best] = [k, got];
       if (got >= FLOW_MIN) from.push(k);
     }
-    return { color: most ? color[most] : own, most, from };
+    return { color: most ? color[most] : own, from, names: from.length || !most ? from : [most] };
   };
   const house = { solar: 0, b1: 0, b2: 0, ev: 0, grid: 0 };
   if (!missing(home)) {
@@ -101,11 +101,10 @@ export function allocateFlows({ solar = 0, b1 = 0, b2 = 0, grid = 0, ev = 0, hom
     }
   }
   const before = { ...left };
-  const { color: toGrid, most } = feed(Math.max(0, -grid), ["solar", "b2", "b1", "ev"], color.grid);
+  const { color: toGrid, names } = feed(Math.max(0, -grid), ["solar", "b2", "b1", "ev"], color.grid);
   // Every source that sends at least FLOW_MIN out to the street gets its own grid lane (the biggest always does),
   // up to the four the grid pipe can carry.
   const exporters = grid < 0 ? ["solar", "b1", "b2", "ev"].filter((k) => before[k] - left[k] >= FLOW_MIN) : [];
-  const gridFrom = exporters.length || !most ? exporters : [most];  // by name, for the 3D scene
   const toB1 = feed(Math.max(0, -b1), ["solar", "ev", "grid", "b2"], color.b1);
   const toB2 = feed(Math.max(0, -b2), ["solar", "ev", "grid", "b1"], color.b2);
   // The car, apart from the house: charging, it takes solar first, then the batteries, then the grid; giving power
@@ -114,7 +113,9 @@ export function allocateFlows({ solar = 0, b1 = 0, b2 = 0, grid = 0, ev = 0, hom
   const used = missing(home) || home >= FLOW_MIN;
   const feeds = (k) => used && (missing(home) ? left[k] : house[k]) >= FLOW_MIN;
   const fed = Object.fromEntries(["solar", "b1", "b2", "grid", "ev"].map((k) => [k, feeds(k)]));
-  return { fed, exporters, gridFrom, toGrid, toB1, toB2, toEv };
+  // The sources on the grid's line out and on each battery's line in, by name, for the 3D scene
+  const lineFrom = { b1: toB1.names, b2: toB2.names, grid: exporters.length ? exporters : names };
+  return { fed, exporters, lineFrom, toGrid, toB1, toB2, toEv };
 }
 
 // 6 December to 6 January
@@ -2612,7 +2613,7 @@ export class EnergyFlowView {
     // Who feeds what (see allocateFlows): the house takes discharging batteries, V2H and the grid before solar so
     // solar goes to export and charging first.
     const evOn = !missing(evReading) && ev !== 0;
-    const { fed, exporters, gridFrom, toGrid, toB1, toB2, toEv } = allocateFlows(
+    const { fed, exporters, lineFrom, toGrid, toB1, toB2, toEv } = allocateFlows(
       { solar, b1: b1w, b2: b2w, grid, ev: evOn ? ev : 0, home }, color);
     // Charging from several sources, their pulses take turns on the line, as on the grid pipe; giving power out, its
     // own colour.
@@ -2671,7 +2672,7 @@ export class EnergyFlowView {
       beatStart: this.beatStart, cycleDistance: this.cycleDistance,
       garage: open, ev: carIn === false && missing(evSoc) ? null : ev, evBox: evShow,
       evColor: rgb(toEv?.color ?? color.ev)?.map(c => c/255),
-      weather, sky: state.sky || undefined, solar, grid, gridFrom, offgrid,
+      weather, sky: state.sky || undefined, solar, grid, lineFrom, offgrid,
       fed, home: count ? (missing(home) ? FLOW_MIN : home) : 0,
       battery1: { soc: b1.soc ?? 0, power: b1w }, battery2: { soc: b2.soc ?? 0, power: b2w }, wind: state.wind || null,
     });

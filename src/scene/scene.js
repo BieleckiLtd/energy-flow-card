@@ -171,7 +171,7 @@ export function flowAnimator() {
     values.homePulse = ease("home",direction(power[1]));
     values.evFlow = ease("ev",direction(values.ev));
     values.evColor = values.evTint.map((v,i) => ease("tint"+i,v));
-    values.gridTint = values.gridTints.map((v,i) => ease("grid"+i,v));
+    values.lineTint = values.lineTints.map((v,i) => ease("line"+i,v));
     const [lane,shared] = runs.evRun;
     // EV colour weight on even and odd beats of each battery line.
     values.evMix = [1,2].flatMap(i => [0,1].map(odd =>
@@ -198,10 +198,10 @@ function twilight(altitude, cover, wet) {
   return { dusk: hour*(1-.8*overcast), duskGlow: hour*(1-overcast) };
 }
 
-// The grid line's colour on each of 12 beats (what 1 to 4 sources taking turns repeat over): the pulses going out to the
-// street are their sources', as on the sources' own lines; those coming in, and with no source known, the grid's.
-export function gridTints(from, sources) {
-  const tints = from?.length ? from.map(name => sources[name]) : [GRID_PULSE];
+// A line's colour on each of 12 beats (what 1 to 4 sources taking turns repeat over): the pulses going out to the street
+// or into a battery are their sources', as on the sources' own lines; the others, and with no source known, the line's own.
+export function beatTints(from, sources, own) {
+  const tints = (from?.length ? from : [own]).map(name => sources[name]);
   return Array.from({ length: 12 },(_,beat) => tints[beat%tints.length]).flat();
 }
 
@@ -214,6 +214,7 @@ export function uniforms(state) {
   const level = pack => saturate((pack?.soc ?? 0)/100);
   const evTint = state.ev == null || !state.evColor ? [.4,.98,.74] : state.evColor;
   const packPulse = [[.48,.915,.634],[.436,.675,1]].map((tint,i) => state.packColours?.["pulse"+(i+1)] ?? tint);
+  const sources = { solar: SOLAR_PULSE, b1: packPulse[0], b2: packPulse[1], grid: GRID_PULSE, ev: evTint };
   return {
     runs: houseRuns(state.fed),
     ...(sky?.horizon && starView(sky)),
@@ -237,7 +238,7 @@ export function uniforms(state) {
     car: state.car==="suv" ? "suv" : "sedan",  // which one is in the garage (model.js)
     satin: state.carSatin ? 1 : 0,  // its lacquer
     evTint, packPulse: packPulse.flat(),
-    gridTints: gridTints(state.gridFrom,{ solar: SOLAR_PULSE, b1: packPulse[0], b2: packPulse[1], ev: evTint }),
+    lineTints: ["b1","b2","grid"].flatMap(name => beatTints(state.lineFrom?.[name],sources,name)),
   };
 }
 

@@ -19,7 +19,8 @@ uniform vec3 pulseBeat; // distance since crossing, cycle distance, the cycle's 
 uniform vec4 evMix;
 uniform vec3 evColor;
 uniform vec3 packPulse[2]; // each battery's own colour (the card's, or the more colourful of its chosen finishes)
-uniform vec3 gridTint[12]; // the grid line's colour on each of 12 beats: its exporters take turns (scene.js, gridTints)
+// The colours of battery 1's, battery 2's and the grid's own lines, each on 12 beats: the sources take turns (scene.js, beatTints).
+uniform vec3 lineTint[36];
 const vec3 gold = ${vec3(SOLAR_PULSE)};
 const vec3 white = ${vec3(GRID_PULSE)};
 uniform vec4 lineLag; // an outgoing pulse's wait in the meter box, as U: solar, pack 1, pack 2, grid (model.js, lags)
@@ -38,11 +39,12 @@ float pulseStrength() {
 }
 // The colour of the pulse that is at u along this line.
 vec3 pulseColour(float u) {
-  vec3 colour = mat==M_solar ? gold : mat==M_pack1 ? packPulse[0] : mat==M_pack2 ? packPulse[1] : white;
+  vec3 colour = mat==M_solar ? gold : white;
   // Colours that take turns go by the beat at the box when this pulse left. Its tail keeps
   // the same colour even after the next pulse has started.
   float launch = pulseBeat.z+floor((pulseBeat.x-u-boxLag())/pulseBeat.y);
-  if (mat==M_grid) colour = gridTint[int(mod(launch,12.))];
+  int line = mat==M_pack1 ? 0 : mat==M_pack2 ? 1 : mat==M_grid ? 2 : -1;
+  if (line>=0) colour = lineTint[line*12+int(mod(launch,12.))];
   else if (mat==M_home) {
     if (uv.y<.5) colour = gold;
     else if (uv.y<2.5) {
