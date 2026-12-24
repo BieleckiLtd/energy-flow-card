@@ -1,4 +1,6 @@
 import { packBody, packGlass } from "../pack-colours.js";
+import { X, Y, Z, axes, add, sub, mul, unit, dot, cross } from "./vectors.js";
+import { cars, carBody, carWheels } from "./cars.js";
 // Metres, +Y up. The origin is the foot of the garage's near corner.
 // Colours are sRGB under the overcast sky. Both finishes share the same mesh.
 export const finishes = {
@@ -11,12 +13,14 @@ export const finishes = {
   lining:   [0x39393c, 0x928f8c],
   slab:     [0x343539, 0x777577],
   rubber:   [0x121318, 0x191a1e],
-  silver:   [0xaab2bd, 0xb2bac4],
-  canopy:   [0x0c111a, 0x101620],
-  tail:     [0x140f15, 0x191319],
-  valance:  [0x1d2026, 0x24272d],
   alloy:    [0xb5bbc4, 0xc1c7ce],
   graphite: [0x343840, 0x3e424a],
+  // The car's own (cars.js): its body (glass, lamps and all, see paintwork.js) in its paint unless another is chosen,
+  // black trim, plain and polished, and brushed metal.
+  pearl:    [0x3f5566, 0x4a6275],
+  cladding: [0x17191c, 0x1c1e22],
+  gloss:    [0x08090c, 0x0a0b0e],
+  skid:     [0xa3a9b0, 0xaeb4bb],
   charger:  [0xebe9e6, 0xfaf9f6],
   evFeed:   [0x606169, 0x959599],
   evCable:  [0x202127, 0x28282d],
@@ -46,19 +50,10 @@ export const finishes = {
   mark:     [0xff453a, 0xff3b30],
 };
 
-const X = [1, 0, 0], Y = [0, 1, 0], Z = [0, 0, 1], axes = [X, Y, Z];
-const add = (a, b) => a.map((v, i) => v + b[i]);
-const sub = (a, b) => a.map((v, i) => v - b[i]);
-const mul = (a, k) => a.map(v => v * k);
-const unit = a => mul(a, 1 / Math.hypot(...a));
-const dot = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
-const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
-
 export const garageBay = { centre: -3.02, width: 4.84, height: 2.252 };
 // The finished wall and its skirting sit beyond the left jamb.
 export const bayWallZ = garageBay.centre-garageBay.width/2-.06;
 export const chargerX = 2.22, chargerY = .835, carZ = -2.76;
-export const rearAxle = 1.035, frontAxle = 4.23, wheelRadius = .355, archRadius = .389;
 export const panelHeight = .54, trackDepth = .265;
 export const packDepth = .16, packFront = packDepth+.012;
 export const packLineY = 1.414, lineGap = .15;
@@ -207,7 +202,8 @@ export function shutterPose(open) {
   return pose;
 }
 
-export function houseMesh(routes = {}) {
+// car: the one in the garage, "sedan" or "suv" (cars.js).
+export function houseMesh(routes = {}, car = "sedan") {
   // Each face has its own UVs, including a full 0..1 rectangle for each module.
   const vertices = [], indices = [], materials = Object.keys(finishes);
   function vertex(p, n, material, u, v) {
@@ -639,7 +635,8 @@ export function houseMesh(routes = {}) {
   }
   curve([wx,.24,cableZ],[wx-.32,.095,cableZ+.06],[wx-.58,.095,cableZ+.55]);
   // The plug lands on the quarter panel above the wheel opening.
-  const plug = [rearAxle,.851,carZ-1.009];
+  const shape = cars[car], [plugX,plugY,plugZ] = shape.plug;
+  const plug = [plugX,plugY,carZ-plugZ];
   box("graphite",plug,[.096,.096,.089],.019);
   curve([wx-.84,.095,cableZ+1.04],add(plug,[0,0,-.38]),plug);
   const cableStart = vertices.length;
@@ -666,192 +663,14 @@ export function houseMesh(routes = {}) {
   }
   for (let i=cableStart+6; i<vertices.length; i+=9) vertices[i] = (feedLength+vertices[i])*evScale;
 
-  // Horizontal body sections, nose in. Wrap each strip around the corners
-  // and interpolate its normals across the width of the hatch.
-  const wheelGaps = new Map();
-  function ring(rear,y,w,front,shoulder=0,haunch=0,corner=0) {
-    const points = [], length = front-rear;
-    // Shorten both corner radii near the crown. The two ends of a section
-    // must never pass one another, even on the shortest roof section.
-    const scale = Math.min(1,length/1.12);
-    const cut = y+shoulder <= wheelRadius+archRadius;
-    const rearScale = cut ? Math.min(1,(rearAxle-archRadius-rear)/.25) : scale;
-    const flank = [[0,0],[.003,.22],[.009,.4],[.018,.54],[.032,.66],[.052,.745],
-      [.076,.81],[.108,.87],[.15,.917],[.205,.953],[.245,.97]].map(([x,z]) => [x*rearScale,z]);
-    if (cut) {
-      // The two edges of each opening follow the tyre above its centre
-      // and continue vertically down to the sill.
-      const dx = Math.sqrt(archRadius**2-Math.max(0,y+shoulder-wheelRadius)**2);
-      flank.push([rearAxle-dx-rear,.994,rearAxle],[rearAxle+dx-rear,1,rearAxle],
-        [2.2-rear,.989],[3.1-rear,.989],
-        [frontAxle-dx-rear,1,frontAxle],[frontAxle+dx-rear,.994,frontAxle]);
-    } else {
-      // Follow the same stations up the shrinking cabin so the strips
-      // above the wheel openings cannot fold across the adjoining panels.
-      const along = t => .245*scale+t*(length-.435*scale);
-      flank.push([along(.055),.994],[along(.133),1],[along(.38),.996],
-        [along(.585),.996],[along(.817),1],[along(.91),.994]);
-    }
-    flank.push([length-.19*scale,.95],[length-.07*scale,.84],[length,.55]);
-    for (const side of [-1,1]) {
-      if (side>0) flank.reverse();
-      for (const [i,[x,z,axle]] of flank.entries()) {
-        if (axle && flank[i+1]?.[2]===axle) wheelGaps.set(points.length,axle);
-        // The rear wings rise either side of the glass, then roll into the sides.
-        const rise = shoulder*z**4 + haunch*Math.exp(-(((z-.84)/.15)**2))
-          + corner*Math.max(0,Math.min(1,(z-.4)/.14,(.87-z)/.125));
-        if (z || side<0) points.push([rear+x,y+rise,carZ+side*z*w]);
-      }
-    }
-    return points;
-  }
-  const sections = [ring(.585,.155,.815,4.97)], paints = [];
-  function band(material,...shape) {
-    paints.push(material);
-    sections.push(ring(...shape));
-  }
-  // The lower silver blade widens at each corner of the dark bumper.
-  band("rubber",.467,.184,.923,5.06,-.022);
-  band("valance",.423,.231,.949,5.08,-.042,0,-.011);
-  band("silver",.403,.245,.958,5.09,-.044,0,-.011);
-  band("silver",.38,.277,.964,5.1,-.046,0,.057);
-  band("silver",.374,.293,.968,5.11,-.048,0,.057);
-  band("valance",.392,.312,.972,5.11,-.048,0,.057);
-  band("valance",.393,.37,.983,5.12,-.04,0,.016);
-  band("valance",.378,.391,.988,5.13,-.032);
-  band("valance",.367,.433,.992,5.13,-.024);
-  band("valance",.374,.472,.995,5.13,-.017);
-  // The painted bumper projects below the hatch, with a shallow top ledge.
-  band("silver",.364,.483,.996,5.13,-.014);
-  band("silver",.365,.506,.998,5.12,-.007);
-  band("silver",.379,.526,.998,5.12,.003);
-  band("silver",.412,.548,.998,5.11,.015);
-  band("silver",.423,.57,.997,5.1,.021);
-  band("silver",.424,.632,.996,5.09,.028);
-  band("silver",.421,.666,.995,5.085,.031);
-  band("silver",.416,.691,.994,5.08,.033);
-  band("silver",.413,.704,.993,5.07,.038);
-  const archTop = sections.length-1;
-  band("silver",.409,.731,.992,5.06,.04);
-  // Flush lenses and a rounded transition into the deck, without a spoiler.
-  band("tail",.411,.785,.99,5.05,.04);
-  band("tail",.418,.839,.986,5.04,.04);
-  band("silver",.429,.858,.98,5.03,.037);
-  band("silver",.451,.871,.97,5.02,.035,.006);
-  band("silver",.49,.88,.961,4.97,.032,.021);
-  band("silver",.575,.895,.946,4.65,.035,.049);
-  band("silver",.658,.918,.938,4.26,.03,.068);
-  band("canopy",.778,.972,.911,4.07,.015,.074);
-  band("canopy",.956,1.061,.869,3.94,-.013,.059);
-  band("canopy",1.184,1.172,.816,3.72,-.036,.025);
-  band("canopy",1.415,1.262,.767,3.52,-.052,.005);
-  band("canopy",1.656,1.319,.724,3.32,-.059);
-  band("canopy",1.902,1.348,.695,3.11,-.053);
-  band("canopy",2.12,1.357,.63,2.95,-.03);
-  band("canopy",2.265,1.361,.496,2.829,-.012);
-  const count = sections[0].length;
-  function bodyVertex(row,i,paint) {
-    const points = sections[row];
-    const p = points[i], across = sub(points[(i+1)%count],points[(i+count-1)%count]);
-    const before = sections[row-1], after = sections[row+1];
-    // Average surface normals, not tangents: a strip changes length sharply
-    // where it closes over a wheel or rolls into the sloped windscreen.
-    const incoming = before && unit(cross(sub(p,before[i]),across));
-    const outgoing = after && unit(cross(sub(after[i],p),across));
-    const normal = incoming && outgoing ? unit(add(incoming,outgoing)) : incoming || outgoing;
-    vertex(p,normal,paint,p[2]-carZ,p[1]);
-  }
-  paints.forEach((paint,row) => {
-    const start = vertices.length/9;
-    for (let i=0; i<count; i++) {
-      bodyVertex(row,i,paint);
-      bodyVertex(row+1,i,paint);
-      if (row<archTop && wheelGaps.has(i)) continue;
-      const a = start+2*i, b = start+2*((i+1)%count);
-      indices.push(a,a+1,b,b,a+1,b+1);
-    }
-  });
-  // Return the cut edges into the body and close the backs of the wells.
-  for (const [i,axle] of wheelGaps) {
-    const side = Math.sign(sections[0][i][2]-carZ);
-    const edge = sections.slice(0,archTop+1);
-    const lip = [...edge.map(row => row[i]),...edge.reverse().map(row => row[i+1])];
-    const liner = lip.map(([x,y]) => [x,y,carZ+side*.63]);
-    const centre = [axle,wheelRadius,carZ+side*.63];
-    for (let j=0; j<liner.length; j++)
-      face("rubber",[centre,liner[j],liner[(j+1)%liner.length]],mul(Z,side));
-    for (let j=1; j<lip.length; j++)
-      face("rubber",[lip[j-1],lip[j],liner[j],liner[j-1]],sub([axle,wheelRadius,carZ],lip[j]));
-  }
-  // Keep the glass coordinates continuous across the crown of the roof.
-  const crown = vertex([2.55,1.365,carZ],Y,"canopy",0,1.365);
-  sections.at(-1).forEach((p,i) => {
-    const v = vertex(p,Y,"canopy",p[2]-carZ,p[1]);
-    indices.push(crown,crown+1+(i+1)%count,v);
-  });
-  function wheel(x,side,flat) {
-    const outward = mul(Z,side), segments = flat ? 30 : 48;
-    const point = (angle,r,depth) => [x+r*Math.cos(angle),wheelRadius+side*r*Math.sin(angle),carZ+side*depth];
-    // Revolve a radial section about the axle. Share normals around each
-    // circumference but keep the machined edges between sections crisp.
-    function lathe(material,...profile) {
-      for (let k=1; k<profile.length; k++) {
-        const [r,d] = profile[k-1], [s,e] = profile[k], start = vertices.length/9;
-        for (let i=0; i<segments; i++) {
-          const a = 2*Math.PI*i/segments;
-          const n = unit([(e-d)*Math.cos(a),side*(e-d)*Math.sin(a),side*(r-s)]);
-          vertex(point(a,r,d),n,material,0,0);
-          vertex(point(a,s,e),n,material,0,0);
-          const u = start+2*i, v = start+2*((i+1)%segments);
-          indices.push(u,v,u+1,u+1,v,v+1);
-        }
-      }
-    }
-    function disc(material,r,d) {
-      face(material,Array.from({length:segments},(_,i) => point(2*Math.PI*i/segments,r,d)),outward);
-    }
-    if (flat) {
-      lathe("rubber",[wheelRadius,.67],[wheelRadius,.953]);
-      disc("rubber",wheelRadius,.953);
-      lathe("alloy",[.285,.955],[.269,.955]);
-      disc("alloy",.054,.959);
-      disc("rubber",.032,.961);
-    } else {
-      // The sidewall bulges past the rim, both inside the fender.
-      lathe("rubber",[wheelRadius,.67],[wheelRadius,.919],[.349,.945],[.33,.961],[.308,.965],[.28,.951]);
-      lathe("alloy",[.285,.951],[.28,.956],[.268,.956],[.259,.948]);
-      lathe("graphite",[.259,.948],[.25,.916],[.221,.916]);
-      disc("rubber",.223,.916);
-      lathe("graphite",[.205,.918],[.108,.918],[.1,.925]);
-      lathe("graphite",[.069,.917],[.069,.938]);
-      lathe("alloy",[.069,.938],[.058,.943],[.037,.943],[.032,.939]);
-      disc("graphite",.033,.939);
-    }
-    // The paired spokes flare out from the recessed hub to the rim.
-    for (let i=0; i<5; i++) for (const s of [-1,1]) {
-      const a = i*2*Math.PI/5+.14;
-      const blade = (r,offset,d) => point(a+s*offset,r,flat ? .957 : d);
-      const front = [blade(.052,.015,.927),blade(.274,.15,.94),
-        blade(.274,.355,.94),blade(.052,.51,.927)];
-      if (s<0) front.reverse();
-      if (flat) {
-        face("alloy",front,outward);
-      } else {
-        // A raised ridge gives each spoke a bright bevel and a shaded face.
-        const [p,q,r,t] = front;
-        const inner = blade(.052,.21,.933), outer = blade(.274,.22,.95);
-        face("alloy",[p,q,outer,inner],outward);
-        face("alloy",[inner,outer,r,t],outward);
-        sides("graphite",front.map(p => sub(p,mul(outward,.014))),front);
-      }
-    }
-  }
-  // A low, oblique orbit exposes both axles through the garage opening.
+  // The car, in a shader of its own (paintwork.js): paint, where in the indices it begins.
+  const kit = { vertex, face, indices, z: carZ }, paint = indices.length;
+  carBody(shape,kit);
   const wheels = indices.length;
-  for (const axle of [rearAxle,frontAxle]) for (const side of [-1,1]) wheel(axle,side,true);
+  carWheels(shape,kit,true);
   const flatEnd = indices.length;
-  for (const axle of [rearAxle,frontAxle]) for (const side of [-1,1]) wheel(axle,side,false);
-  return { vertices: new Float32Array(vertices), indices: new Uint16Array(indices), interior, wheels, flatEnd,
+  carWheels(shape,kit,false);
+  return { paint, vertices: new Float32Array(vertices), indices: new Uint16Array(indices), interior, wheels, flatEnd,
     glow: new Float32Array(glow), glowIndices: new Uint16Array(glowIndices), glowSpans,
     lineLag: ["solar","pack1","pack2","grid"].map(name => lags[name]), homeLag: lags.home };
 }

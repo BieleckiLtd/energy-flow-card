@@ -56,6 +56,9 @@ export function normalizeConfig(config = {}) {
     garageEntity: isEntity(config.garage) ? config.garage.trim() : "",
     // The car parked in it: a sedan, or saloon (the default), or an SUV.
     car: String(config.car ?? "").trim().toLowerCase() === "suv" ? "suv" : "sedan",
+    // its paint in the 3D scene ("": the scene's own blue)
+    car_color: validColor(config.car_color ?? "") ? String(config.car_color).trim() : "",
+    car_finish: String(config.car_finish ?? "").trim().toLowerCase() === "satin" ? "satin" : "gloss",
     lights: [false, 0, "0", "off", "closed"].includes(config.lights) ? "off" : "on",
     lightsEntity: isEntity(config.lights) ? config.lights.trim() : "" };
   for (const key of PARTS) {
@@ -907,6 +910,9 @@ export class EnergyFlowCard extends HTMLElement {
           { value: "closed", label: "Off: shutter down" }, { value: "open", label: "On: the car and its wall charger" }] } } },
         { name: "car", default: "sedan", selector: { select: { mode: "dropdown", options: [
           { value: "sedan", label: "Saloon (sedan)" }, { value: "suv", label: "SUV" }] } } },
+        color("car_color"),
+        { name: "car_finish", default: "gloss", selector: { select: { mode: "dropdown", options: [
+          { value: "gloss", label: "Gloss" }, { value: "satin", label: "Satin" }] } } },
         { name: "lights", default: "on", selector: { select: { mode: "dropdown", custom_value: true, options: [
           { value: "on", label: "On" }, { value: "off", label: "Off" }] } } },
         { name: "effects", selector: { select: { mode: "dropdown", options: [
@@ -979,7 +985,7 @@ const LABELS = {
   daily_charts: "Daily charts",
   offgrid: "Off-grid",
   voltage: "Utility-side AC voltage sensor (V)",
-  title: "Title", weather: "Weather entity", temperature: "Outdoor temperature sensor (optional)", garage: "Garage (or a cover, switch or light entity; tap the shutter to toggle)", car: "Car in the garage", lights: "House lights (or a light or switch entity; tap the window to toggle)", scene: "Picture or 3D scene", effects: "Detail", theme: "Theme", popup: "Details popup", time_format: "Time format", arrays: "Solar arrays (for expected generation)", entity: "Power sensor", import: "Import sensor (instead of one signed sensor)",
+  title: "Title", weather: "Weather entity", temperature: "Outdoor temperature sensor (optional)", garage: "Garage (or a cover, switch or light entity; tap the shutter to toggle)", car: "Car in the garage", car_color: "Car colour (#rrggbb, in the 3D scene)", car_finish: "Car paint finish (in the 3D scene)", lights: "House lights (or a light or switch entity; tap the window to toggle)", scene: "Picture or 3D scene", effects: "Detail", theme: "Theme", popup: "Details popup", time_format: "Time format", arrays: "Solar arrays (for expected generation)", entity: "Power sensor", import: "Import sensor (instead of one signed sensor)",
   export: "Export sensor", invert: "Flip the sign", name: "Name", color: "Flow colour (#rrggbb)", show: "Show in picture",
   power: "Power sensor", soc: "Charge (%) sensor", discharge: "Discharge sensor (instead of one signed sensor)",
   charge: "Charge sensor", body: "Body colour (#rrggbb)", face: "Glass cover colour (#rrggbb)", glass: "Solar glass", roof: "Roof", wall: "Wall",

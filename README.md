@@ -7,7 +7,7 @@ pulses running along the pipes, the sun and moon where they really are for your 
 **[Live demo](https://bieleckiltd.github.io/energy-flow-card/)**: pick a place, date, time and weather, play the
 built-in cases, rename parts, change colours, hide a battery, then copy the YAML.
 
-<a href="https://bieleckiltd.github.io/energy-flow-card/"><img src="https://raw.githubusercontent.com/BieleckiLtd/energy-flow-card/main/assets/screenshot.webp" width="486" alt="Energy Flow Card in Home Assistant: solar, two batteries, home and grid at dusk"></a>
+<a href="https://bieleckiltd.github.io/energy-flow-card/"><img src="https://raw.githubusercontent.com/BieleckiLtd/energy-flow-card/main/assets/screenshot.webp" width="486" alt="Energy Flow Card's 3D scene: solar, two batteries, home and grid on a cloudy afternoon"></a>
 
 [![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-635BFF?style=for-the-badge&logo=stripe&logoColor=white)](https://buy.stripe.com/7sY00k9G4f1geDHe5Y8Ra00)
 
@@ -94,7 +94,9 @@ battery2:
 | `weather` | card | A `weather.*` entity; without one the sky is clear |
 | `extras` | home | Loads within the home reading (pool, A/C...), each a power sensor or `{ name, entity, invert }`. Listed above the home label; a load under 0.05 kW folds away, and more than five scroll |
 | `garage` | card | `on` (or `open`, `1`) rolls the garage shutter up: a car parked nose in, plugged into an EV charger on the side wall; `off` (`0`, the default) keeps it shut. Or a `cover`, `switch` or `light` entity: the shutter follows it, and a tap on the shutter toggles it. Without an entity a tap opens or shuts it in the picture alone |
-| `car` | card | The car parked in the garage: `sedan` (a saloon, the default) or `suv` |
+| `car` | card | The car parked in the garage: `sedan` (a saloon, the default) or `suv` (in the 3D scene, a modern electric SUV) |
+| `car_color` | card | The car's paint in the 3D scene, as `#rrggbb` (a slate blue unless set). The picture's cars are photographs and keep their own |
+| `car_finish` | card | That paint's finish: `gloss` (the default) or `satin`, soft and without sharp reflections |
 | `lights` | card | The house lights: `on` (default) or `off` (the room behind the window goes dark), or a `light` or `switch` entity that a tap on the window toggles. |
 | `ev` | card | The car's power sensor (or `{ entity, soc, name, color, invert }`, `soc` its charge in %): + charging, − the car giving power out (vehicle-to-home or -grid). The EV label shows its power (0 kW when idle) and charge, ▲ charging and ▼ giving out, pointing at the garage door, or with the garage on at the car, with pulses on the charger's cable coloured by what feeds the car (`color` when it gives power out). Without a home sensor, home is worked out with the car's power set aside |
 | `temperature` | card | Optional outdoor temperature sensor; without one the weather entity's temperature is used |

@@ -1,0 +1,424 @@
+import { Y, Z, add, sub, mul, unit, dot, cross } from "./vectors.js";
+
+// The cars that park in the garage, nose in: metres; X runs from the tail to the nose, z from the centreline.
+//
+// A body is a net of points on its surface, a box's worth of faces: the tail, the flank, the top and the nose. Rows go
+// up from its foot (0) over the waist (5, 6) to the edge of the roof (10); columns run forward along the flank from the
+// tail's corner (0) to the nose's (8), each row its places along, its heights and its half widths. tail, nose: the
+// centreline up the tail and down the nose, by row; top: over the top by column, between those two. crisp: edges kept
+// sharp, [row, how sharp] across the tail and [row, column, how sharp] along the flank. A smooth skin is then drawn
+// through it all (skinOf). snug: how many times it is drawn closer to the net's points; fewer leave it fairer, without a
+// ripple. track: how far out the wheels' faces stand. arch: what the lips round the wheels are made of, and how broad.
+// plug: where the charging plug sits on the flank: x, y and how far out.
+export const cars = {
+  // An electric SUV with a falling roof, 4.6 m long, 1.95 m wide and 1.65 m high.
+  suv: {
+    snug: 12, track: .955, rearAxle: 1.1, frontAxle: 4.02, wheelRadius: .39, archRadius: .43, plug: [1.03,.90,.96],
+    foot: .225, sill: .370, arch: ["cladding",1], mirror: [3.42,1.228,.945], boxes: [[[.33,0,.99],[4.92,1.17]],[[.85,1.17,.76],[3.5,1.64]]],
+    crisp: { tail: [[2,1],[5,1],[9,2],[10,2]], flank: [[5,1,1],[5,2,1],[5,3,1],[10,1,1],[2,1,1]] },
+    rows: [
+      // x along the flank                               height                                              half width
+      [[.700,.86,1.25,1.85,2.60,3.30,3.95,4.34,4.63], [.225,.225,.225,.225,.225,.225,.225,.225,.225], [.790,.850,.868,.868,.868,.868,.868,.850,.700]],
+      [[.575,.80,1.25,1.85,2.60,3.30,3.95,4.36,4.72], [.360,.360,.360,.360,.360,.360,.360,.360,.360], [.845,.918,.935,.898,.888,.898,.932,.910,.760]],
+      [[.520,.78,1.25,1.85,2.60,3.30,3.95,4.38,4.77], [.530,.530,.530,.530,.530,.530,.530,.520,.510], [.868,.948,.966,.912,.900,.914,.957,.935,.790]],
+      [[.520,.77,1.25,1.85,2.60,3.30,3.95,4.38,4.78], [.720,.720,.720,.720,.720,.720,.720,.700,.680], [.868,.957,.986,.918,.902,.920,.968,.940,.800]],
+      [[.545,.77,1.25,1.85,2.60,3.30,3.95,4.37,4.77], [.920,.920,.920,.910,.900,.895,.885,.850,.805], [.858,.956,.993,.945,.926,.940,.967,.930,.780]],
+      [[.540,.78,1.25,1.85,2.60,3.30,3.95,4.35,4.75], [1.083,1.088,1.080,1.060,1.040,1.025,1.010,.960,.885], [.848,.943,.982,.948,.932,.940,.948,.900,.720]],
+      [[.655,.92,1.33,1.87,2.60,3.30,3.90,4.32,4.73], [1.165,1.180,1.177,1.158,1.138,1.120,1.075,1.015,.925], [.752,.862,.917,.914,.905,.904,.895,.840,.660]],
+      [[.905,1.13,1.46,1.95,2.58,3.16,3.84,4.30,4.70], [1.322,1.340,1.342,1.333,1.320,1.285,1.115,1.045,.940], [.692,.768,.812,.820,.815,.800,.830,.760,.600]],
+      [[1.090,1.31,1.60,2.05,2.56,3.02,3.78,4.28,4.66], [1.450,1.476,1.493,1.500,1.488,1.435,1.145,1.065,.950], [.645,.692,.722,.730,.726,.712,.755,.660,.530]],
+      [[1.078,1.33,1.66,2.10,2.57,2.98,3.74,4.27,4.60], [1.492,1.528,1.550,1.559,1.548,1.485,1.165,1.080,.960], [.622,.654,.680,.690,.686,.670,.690,.590,.450]],
+      [[1.072,1.35,1.70,2.13,2.58,2.95,3.71,4.26,4.52], [1.524,1.562,1.586,1.597,1.584,1.514,1.180,1.090,.966], [.592,.606,.624,.632,.628,.610,.620,.520,.360]],
+    ],
+    tail: [[.545,.225],[.400,.360],[.328,.540],[.366,.705],[.402,.920],[.350,1.083],[.500,1.178],[.790,1.345],[1.070,1.492],[.972,1.518],[.960,1.553]],
+    nose: [[4.74,.225],[4.85,.360],[4.91,.520],[4.92,.680],[4.91,.830],[4.895,.890],[4.870,.935],[4.835,.965],[4.790,.985],[4.730,1.003],[4.660,1.022]],
+    top: [[1.33,1.612],[1.72,1.638],[2.14,1.648],[2.58,1.630],[2.98,1.555],[3.72,1.208],[4.26,1.128]],
+  },
+  // An electric saloon, a fastback: a narrow cabin set in between broad haunches, its roof running down in one long arc to
+  // the lip of a short tail. 4.80 m long, 2.00 m wide and 1.39 m high.
+  sedan: {
+    snug: 3, track: .972, rearAxle: 1.24, frontAxle: 4.14, wheelRadius: .380, archRadius: .412, plug: [1.52,.815,.955],
+    foot: .165, sill: .300, arch: ["pearl",.30], mirror: [3.44,1.010,.905], boxes: [[[.31,0,.99],[5.10,.98]],[[.95,.98,.70],[3.6,1.39]]],
+    crisp: { tail: [[2,1],[3,1],[5,2]], flank: [[5,1,2],[5,2,1],[5,3,1],[5,4,1],[2,1,1],[3,1,1]] },
+    rows: [
+      [[.720,.920,1.240,1.900,2.600,3.300,4.020,4.460,4.820], [.165,.165,.165,.165,.165,.165,.165,.165,.165], [.755,.825,.862,.862,.862,.862,.862,.838,.680]],
+      [[.545,.820,1.240,1.900,2.600,3.300,4.020,4.500,4.920], [.285,.285,.285,.285,.285,.285,.285,.285,.285], [.815,.903,.940,.885,.872,.885,.932,.905,.745]],
+      [[.462,.790,1.240,1.900,2.600,3.300,4.020,4.530,4.980], [.440,.440,.440,.440,.440,.440,.440,.425,.405], [.868,.950,.985,.898,.878,.898,.958,.930,.775]],
+      [[.470,.790,1.240,1.900,2.600,3.300,4.020,4.530,4.990], [.615,.612,.608,.605,.605,.605,.602,.575,.530], [.870,.966,1.012,.926,.900,.918,.972,.936,.785]],
+      [[.555,.820,1.240,1.900,2.600,3.300,4.020,4.520,4.970], [.770,.772,.776,.775,.768,.765,.765,.735,.655], [.822,.938,1.006,.950,.920,.932,.974,.925,.765]],
+      [[.505,.800,1.240,1.900,2.600,3.300,4.020,4.500,4.930], [.918,.930,.940,.928,.908,.900,.914,.862,.735], [.778,.886,.964,.942,.918,.922,.944,.884,.722]],
+      [[.655,.930,1.330,1.950,2.620,3.300,3.980,4.470,4.900], [.956,.971,.984,.988,.978,.965,.944,.888,.768], [.655,.708,.768,.852,.884,.884,.882,.822,.668]],
+      [[.985,1.180,1.500,2.020,2.660,3.300,3.900,4.420,4.850], [1.050,1.068,1.086,1.112,1.115,1.075,.967,.903,.792], [.540,.594,.660,.744,.790,.790,.810,.745,.615]],
+      [[1.360,1.520,1.770,2.180,2.720,3.240,3.800,4.340,4.800], [1.180,1.208,1.234,1.260,1.262,1.186,.998,.920,.812], [.478,.524,.578,.648,.684,.680,.735,.650,.545]],
+      [[1.650,1.780,1.980,2.320,2.770,3.200,3.750,4.290,4.750], [1.260,1.284,1.306,1.324,1.322,1.252,1.016,.932,.830], [.430,.470,.518,.580,.616,.614,.655,.570,.450]],
+      [[1.870,1.990,2.160,2.430,2.800,3.170,3.710,4.260,4.700], [1.315,1.332,1.346,1.356,1.352,1.290,1.034,.942,.845], [.382,.414,.454,.506,.540,.538,.600,.490,.350]],
+    ],
+    tail: [[.520,.165],[.372,.285],[.330,.445],[.312,.610],[.374,.772],[.322,.950],[.560,.986],[.860,1.076],[1.230,1.194],[1.580,1.286],[1.850,1.338]],
+    nose: [[4.960,.165],[5.040,.285],[5.068,.400],[5.064,.500],[5.048,.590],[5.020,.662],[4.985,.716],[4.935,.758],[4.870,.794],[4.800,.824],[4.720,.850]],
+    top: [[1.995,1.360],[2.180,1.378],[2.460,1.388],[2.820,1.384],[3.200,1.316],[3.700,1.052],[4.240,.955]],
+  },
+};
+const ease = (a, b, x) => { const t = Math.max(0,Math.min(1,(x-a)/(b-a))); return t*t*(3-2*t); };
+const range = (n, f) => Array.from({ length: n+1 }, (_, i) => f(i/n));
+
+// Between the centreline (0) and the edge (1): how far out, how far forward (or back) and how far down.
+const ACROSS = [[0,0,0],[.40,.07,.12],[.77,.34,.45],[1,1,1]];
+
+const key = (a, b) => a<b ? a*65536+b : b*65536+a;
+
+// Points and faces of the net's half on the side of positive z (the other mirrors it); edges to keep crisp, and how crisp.
+function netOf({ rows, tail, nose, top, crisp: sharp }) {
+  const points = [], faces = [], index = new Map(), crisp = new Map(), over = [tail.at(-1),...top,nose.at(-1)];
+  const at = p => {
+    const k = Math.round(p[0]*1e4)*4e8+Math.round(p[1]*1e4)*2e4+Math.round(p[2]*1e4);
+    if (!index.has(k)) index.set(k,points.push(p)-1);
+    return index.get(k);
+  };
+  const flank = (r, c) => rows[r].map(list => list[c]);
+  const between = (mid, edge, j) => {
+    const [out,along,down] = ACROSS[j];
+    return [mid[0]+(edge[0]-mid[0])*along,mid[1]+(edge[1]-mid[1])*down,edge[2]*out];
+  };
+  const grids = [
+    ["tail",rows.map((_, r) => ACROSS.map((_, j) => between(tail[r],flank(r,0),j)))],
+    ["flank",rows.map((row, r) => row[0].map((_, c) => flank(r,c)))],
+    ["top",over.map((mid, c) => ACROSS.map((_, j) => between(mid,flank(10,c),j)))],
+    ["nose",rows.map((_, r) => ACROSS.map((_, j) => between(nose[r],flank(r,8),j)))],
+  ];
+  for (const [name,rows] of grids) {
+    const ids = rows.map(row => row.map(at));
+    for (let r=1; r<ids.length; r++) for (let c=1; c<ids[r].length; c++) {
+      const quad = [ids[r-1][c-1],ids[r-1][c],ids[r][c],ids[r][c-1]];
+      // its place in the net: the row and, from 2 on, the column of the flank; under 1 how far out from the centreline
+      const spot = (y, x) => name==="flank" ? [y,2+x] : name==="top" ? [10+y/8,x/3] : [y,x/3];
+      faces.push({ quad, name, spots: [spot(r-1,c-1),spot(r-1,c),spot(r,c),spot(r,c-1)] });
+    }
+    if (name==="tail") for (const [r,much] of sharp.tail) for (let c=1; c<4; c++) crisp.set(key(ids[r][c-1],ids[r][c]),much);
+    if (name==="flank") for (const [r,c,much] of sharp.flank) crisp.set(key(ids[r][c-1],ids[r][c]),much);
+  }
+  return { points, faces, crisp };
+}
+// What each point of a net touches. The net's open foot is a crisp edge; its middle is not one, as the mirror goes on.
+const central = p => Math.abs(p[2])<1e-9;
+function around({ points, faces, crisp }) {
+  const edges = new Map(), near = points.map(() => ({ faces: [], edges: [] }));
+  faces.forEach(({ quad },f) => quad.forEach((a,i) => {
+    const b = quad[(i+1)%4], k = key(a,b);
+    let edge = edges.get(k);
+    if (!edge) {
+      edges.set(k,edge = { a, b, faces: [], sharp: crisp.get(k) ?? 0, mirror: central(points[a]) && central(points[b]) });
+      near[a].edges.push(edge);
+      near[b].edges.push(edge);
+    }
+    near[a].faces.push(f);
+    edge.faces.push(f);
+  }));
+  for (const edge of edges.values()) if (edge.faces.length<2 && !edge.mirror) edge.sharp = 99;
+  return { edges, near };
+}
+function middle(list) {
+  const total = list[0].map(() => 0);
+  for (const p of list) for (let k=0; k<total.length; k++) total[k] += p[k];
+  return total.map(v => v/list.length);
+}
+const flip = ([x,y,z]) => [x,y,-z];
+// A point's neighbours along its edges (the crisp ones by themselves) and what stands across its faces, mirrored too
+// where the point is on the middle.
+function neighbours({ points }, { near }, i, across) {
+  const both = central(points[i]), ends = [], sharp = [], faces = near[i].faces.map(across);
+  for (const edge of near[i].edges) {
+    const p = points[edge.a===i ? edge.b : edge.a], twice = both && !edge.mirror;
+    ends.push(p);
+    if (twice) ends.push(flip(p));
+    if (edge.sharp) sharp.push(...twice ? [p,flip(p)] : [p]);
+  }
+  return { ends, sharp, faces: both ? [...faces,...faces.map(flip)] : faces };
+}
+const blend = (...parts) => [0,1,2].map(k => parts.reduce((s,[p,w]) => s+p[k]*w,0));
+// Where a net's own points end up on the smooth skin.
+function settle(net, touching = around(net)) {
+  const { points, faces } = net;
+  return points.map((p, i) => {
+    const { ends, sharp, faces: far } = neighbours(net,touching,i,f => { const { quad } = faces[f]; return points[quad[(quad.indexOf(i)+2)%4]]; });
+    if (sharp.length>2) return p;
+    if (sharp.length===2) return blend([p,4/6],[sharp[0],1/6],[sharp[1],1/6]);
+    const n = ends.length;
+    return blend([p,n/(n+5)],[middle(ends),4/(n+5)],[middle(far),1/(n+5)]);
+  });
+}
+// One Catmull-Clark step.
+function finer(net) {
+  const { points, faces } = net, touching = around(net), crisp = new Map();
+  const centres = faces.map(({ quad }) => middle(quad.map(i => points[i])));
+  const next = points.map((p, i) => {
+    const { ends, sharp, faces: beside } = neighbours(net,touching,i,f => centres[f]);
+    if (sharp.length>2) return p;
+    if (sharp.length===2) return blend([p,.75],[sharp[0],.125],[sharp[1],.125]);
+    const n = ends.length;
+    return blend([p,(n-2)/n],[middle(ends),1/n],[middle(beside),1/n]);
+  });
+  const middles = new Map(), hearts = centres.map(p => next.push(p)-1);
+  for (const [k,{ a, b, faces: beside, sharp, mirror }] of touching.edges) {
+    const half = middle([points[a],points[b]]), sides = beside.map(f => centres[f]);
+    const m = next.push(sharp ? half : middle([half,middle(mirror ? [sides[0],flip(sides[0])] : sides)]))-1;
+    middles.set(k,m);
+    if (sharp>1 && sharp<99) { crisp.set(key(a,m),sharp-1); crisp.set(key(m,b),sharp-1); }
+  }
+  return { points: next, crisp, faces: faces.flatMap(({ quad, spots, name },f) => {
+    const sides = quad.map((a, i) => middles.get(key(a,quad[(i+1)%4]))), halves = spots.map((p, i) => middle([p,spots[(i+1)%4]])), heart = middle(spots);
+    return quad.map((a, i) => ({ quad: [a,sides[i],hearts[f],sides[(i+3)%4]], spots: [spots[i],halves[i],heart,halves[(i+3)%4]], name }));
+  }) };
+}
+function skinOf(car, steps) {
+  const net = netOf(car), wanted = net.points, touching = around(net);
+  for (let i=0; i<car.snug; i++) {
+    const now = settle(net,touching);
+    // (the nose, whose rows lie close together, only roughly: pressed further it would fold over itself)
+    net.points = net.points.map((p, k) => i && wanted[k][0]>4.2 ? p : add(p,sub(wanted[k],now[k])));
+  }
+  let rough = net;
+  for (let i=1; i<steps; i++) rough = finer(rough);
+  const skin = finer(rough), points = settle(skin), quarters = f => skin.faces.slice(4*f,4*f+4);
+  // The last step leaves the front half as it is: the garage hides it, or shows it from afar. Along the seam the finer
+  // side's extra points go onto the rougher side's straight edges, so there is no gap.
+  const faces = rough.faces.flatMap((face, f) => {
+    if (face.name!=="nose" && middle(face.quad.map(i => points[i]))[0]<2.4) return quarters(f);
+    quarters(f).forEach(({ quad },i) => { points[quad[1]] = middle([points[face.quad[i]],points[face.quad[(i+1)%4]]]); });
+    return [face];
+  });
+  return { points, faces };
+}
+
+// kit: the house mesh's own vertex, face and indices (model.js), and the car's centreline z.
+export function carBody(car, { vertex, face, indices, z: centre }) {
+  const { rearAxle, frontAxle, wheelRadius, archRadius, foot, sill: sillTop } = car;
+  const at = ([x,y,z], side) => [x,y,centre+side*z];
+  // Triangles facing the way their normal does.
+  function tri(a, b, c, pa, pb, pc, n) {
+    const m = cross(sub(pb,pa),sub(pc,pa));
+    if (Math.hypot(...m)<1e-10) return;
+    if (dot(m,n)<0) indices.push(a,c,b);
+    else indices.push(a,b,c);
+  }
+  // A grid of { p, n, uv } with smooth normals.
+  function sheet(finish, rows) {
+    const made = rows.map(row => row.map(v => ({ ...v, i: vertex(v.p,v.n,finish,...v.uv) })));
+    for (let j=1; j<made.length; j++) for (let i=1; i<made[j].length; i++) {
+      const [a,b,c,d] = [made[j-1][i-1],made[j-1][i],made[j][i],made[j][i-1]];
+      tri(a.i,b.i,c.i,a.p,b.p,c.p,add(a.n,c.n));
+      tri(a.i,c.i,d.i,a.p,c.p,d.p,add(a.n,c.n));
+    }
+  }
+  // A closed section swept along stations; smooth along its length, and round it where soft.
+  function sweep(finish, stations, { soft = false, ends = true } = {}) {
+    const count = stations[0].length;
+    const middles = stations.map(s => mul(s.reduce(add),1/count));
+    const flat = (i, k) => {
+      const s = stations[i], before = stations[Math.max(0,i-1)], after = stations[Math.min(stations.length-1,i+1)], m = (k+1)%count;
+      let n = cross(sub(s[m],s[k]),sub(add(after[k],after[m]),add(before[k],before[m])));
+      if (Math.hypot(...n)<1e-12) n = sub(s[k],middles[i]);
+      if (Math.hypot(...n)<1e-12) return Y;
+      n = unit(n);
+      return dot(n,sub(mul(add(s[k],s[m]),.5),middles[i]))<0 ? mul(n,-1) : n;
+    };
+    const uv = () => [20,0];  // (off the skin: plain)
+    for (let k=0; k<count; k++) {
+      const m = (k+1)%count;
+      sheet(finish,stations.map((s,i) => {
+        const n = flat(i,k), blend = j => { const q = add(n,flat(i,j)); return Math.hypot(...q)<1e-6 ? n : unit(q); };
+        return [{ p: s[k], n: soft ? blend((k+count-1)%count) : n, uv: uv(s[k]) },{ p: s[m], n: soft ? blend(m) : n, uv: uv(s[m]) }];
+      }));
+    }
+    if (ends) for (const [i,j] of [[0,1],[stations.length-1,stations.length-2]]) face(finish,stations[i],sub(middles[i],middles[j]),0);
+  }
+
+  // The skin, each part's faces wound one way: whichever has it look outwards.
+  const { points, faces } = skinOf(car,3), normals = points.map(() => [0,0,0]);
+  const looks = { tail: [-1,0,0], nose: [1,0,0], top: Y, flank: Z }, turns = { tail: 0, nose: 0, top: 0, flank: 0 };
+  const across = ([a,b,c,d]) => cross(sub(points[c],points[a]),sub(points[d],points[b]));
+  for (const { quad, name } of faces) turns[name] += dot(across(quad),looks[name]);
+  for (const { quad, name } of faces) {
+    const n = across(quad), way = Math.sign(turns[name]);
+    for (const i of quad) for (let k=0; k<3; k++) normals[i][k] += n[k]*way;
+  }
+  points.forEach((p, i) => { if (central(p)) normals[i][2] = 0; });
+  for (const side of [1,-1]) {
+    const made = new Map();
+    for (const { quad, spots, name } of faces) {
+      const [a,b,c,d] = quad.map((i, k) => {
+        const id = 2*i+(name==="flank"), [nx,ny,nz] = normals[i];
+        if (!made.has(id)) made.set(id,vertex(at(points[i],side),unit([nx,ny,side*nz]),"pearl",...spots[k]));
+        return made.get(id);
+      });
+      indices.push(...turns[name]*side>0 ? [a,b,c,a,c,d] : [a,c,b,a,d,c]);
+    }
+  }
+
+  // Where the skin lies: half its width at a place on the flank, or how far back the tail reaches at a height and width.
+  const probe = (part, u, v, w) => {
+    const shapes = faces.filter(f => f.name===part).flatMap(({ quad: [i,j,k,l] }) => [[i,j,k],[i,k,l]]).map(corners => {
+      const [A,B,C] = corners.map(i => points[i]);
+      return { A, B, C, u0: Math.min(A[u],B[u],C[u]), u1: Math.max(A[u],B[u],C[u]), v0: Math.min(A[v],B[v],C[v]), v1: Math.max(A[v],B[v],C[v]) };
+    });
+    return (a, b) => {
+      let best = 0, near = Infinity;
+      for (const { A, B, C, u0, u1, v0, v1 } of shapes) {
+        const off = Math.max(u0-a,a-u1,v0-b,b-v1,0);
+        if (off>=near) continue;
+        const ux = B[u]-A[u], uy = B[v]-A[v], vx = C[u]-A[u], vy = C[v]-A[v], area = ux*vy-uy*vx;
+        const s = ((a-A[u])*vy-(b-A[v])*vx)/area, t = (ux*(b-A[v])-uy*(a-A[u]))/area, out = Math.max(-s,-t,s+t-1,0);
+        if (off+out*1e-3>=near) continue;
+        near = off+out*1e-3;
+        best = A[w]+s*(B[w]-A[w])+t*(C[w]-A[w]);
+        if (!near) break;
+      }
+      return best;
+    };
+  };
+  const flankAt = probe("flank",0,1,2), tailAt = probe("tail",2,1,0);
+
+  // The wheel wells, and round each opening a lip that stands a little proud.
+  const depth = .58, [lipFinish,broad] = car.arch;
+  for (const axle of [rearAxle,frontAxle]) {
+    const ring = range(36,t => {
+      const a = Math.PI*(1.15-1.30*t), c = Math.cos(a), s = Math.sin(a);
+      const place = r => [axle+(archRadius+r)*c,Math.max(foot+.007,wheelRadius+(archRadius+r)*s)];
+      const [x,y] = place(0), z = flankAt(x,y);
+      return { x, y, z, lip: [[-.004,-.07],[-.007,.006],[-.003,.013],[.006,.015],[.050,.013],[.060,.009],[.064,-.02]].map(([r,out]) => {
+        const [px,py] = place(r*broad);
+        return [px,py,Math.max(z-.03,flankAt(px,py))+(out>0 ? out*broad : out)];
+      }) };
+    });
+    for (const side of [-1,1]) {
+      const hub = at([axle,wheelRadius,depth],side);
+      ring.forEach(({ x, y, z },i) => {
+        const back = at([x,y,depth],side), last = ring[i-1];
+        if (!last) return;
+        const before = at([last.x,last.y,depth],side);
+        face("rubber",[at([last.x,last.y,last.z],side),at([x,y,z],side),back,before],sub(hub,back));
+        face("rubber",[hub,before,back],mul(Z,side));
+      });
+      sweep(lipFinish,ring.map(({ lip }) => lip.map(p => at(p,side))),{ ends: false });
+    }
+  }
+  // The sills between them.
+  const sill = range(12,t => {
+    const x = rearAxle+archRadius+.045+t*(frontAxle-rearAxle-2*archRadius-.09);
+    return [[foot+.001,-.07],[foot+.001,.012],[foot+.025,.024],[sillTop-.035,.020],[sillTop-.008,.010],[sillTop,-.03]].map(([y,out]) => [x,y,flankAt(x,y)+out]);
+  });
+  for (const side of [-1,1]) sweep("cladding",sill.map(s => s.map(p => at(p,side))));
+
+  // The diffuser's four fins, each with a satin edge.
+  for (const z of [-.47,-.17,.17,.47]) {
+    const outline = [[.147,.010],[.135,-.014],[.100,-.028],[.055,-.030],[.020,-.018],[-.010,.010]].map(([up,out]) => [tailAt(Math.abs(z),foot+Math.max(.007,up))+out,foot+up]);
+    const blade = (w, inset) => [...outline.map(([x,y]) => [x+inset,y,centre+z+w]),...[...outline].reverse().map(([,y]) => [.70,y,centre+z+w])];
+    sweep("cladding",[blade(-.0085,.006),blade(.0085,.006)]);
+    sweep("skid",outline.map(([x,y]) => [[x+.012,y,centre+z-.0055],[x,y,centre+z-.0045],[x,y,centre+z+.0045],[x+.012,y,centre+z+.0055]]));
+  }
+
+  // The door mirrors, each on a thin arm.
+  const [mx,my,mz] = car.mirror;
+  for (const side of [-1,1]) {
+    const curve = v => Math.sign(v)*Math.abs(v)**.72;  // rounder than a box, squarer than an oval
+    const oval = (x,y,z,w,h) => range(15,k => { const a = 2*Math.PI*k*15/16; return at([mx+x+w*curve(Math.cos(a)),my+y+h*curve(Math.sin(a)),mz+z],side); });
+    sweep("pearl",range(12,t => {
+      const r = Math.sqrt(Math.max(.0004,1-Math.abs(2*t-1)**3.4));
+      return oval(-.075*t*t,.016*t,.180*t,(.070-.018*t)*r,(.047+.010*t)*r);
+    }),{ soft: true, ends: false });
+    sweep("gloss",[oval(-.01,-.068,-.075,.045,.012),oval(-.02,-.040,.040,.035,.016)],{ soft: true });
+  }
+}
+
+// flat: the few flat faces that do for the shadow, the floor's reflection and Low.
+// Drawn for a tyre of wheelSize and scaled to the car's.
+export const wheelSize = .39;
+export function carWheels({ rearAxle, frontAxle, wheelRadius, track }, { vertex, face, indices, z: centre }, flat) {
+  const segments = flat ? 32 : 64, rim = .272, out = track, size = wheelRadius/wheelSize;
+  for (const axle of [rearAxle,frontAxle]) for (const side of [-1,1]) {
+    const outward = mul(Z,side);
+    const point = (a,r,d) => [axle+size*r*Math.cos(a),wheelRadius+side*size*r*Math.sin(a),centre+side*d];
+    // A profile of [radius, depth] turned about the axle, its edges crisp.
+    function lathe(finish, ...profile) {
+      for (let k=1; k<profile.length; k++) {
+        const [r,d] = profile[k-1], [s,e] = profile[k];
+        const ring = Array.from({ length: segments }, (_, i) => {
+          const a = 2*Math.PI*i/segments, n = unit([(e-d)*Math.cos(a),side*(e-d)*Math.sin(a),side*(r-s)]);
+          return [vertex(point(a,r,d),n,finish,r,d),vertex(point(a,s,e),n,finish,s,e)];
+        });
+        ring.forEach(([u,v],i) => {
+          const [p,q] = ring[(i+1)%segments];
+          indices.push(u,p,v,v,p,q);
+        });
+      }
+    }
+    const disc = (finish,r,d) => face(finish,Array.from({ length: segments }, (_, i) => point(2*Math.PI*i/segments,r,d)),outward);
+    // A flat piece, its UVs (radius, depth) as the lathe's are.
+    function plate(finish, points, normal) {
+      const n = unit(normal), at = points.map(p => vertex(p,n,finish,Math.hypot(p[0]-axle,p[1]-wheelRadius)/size,side*(p[2]-centre)));
+      const m = cross(sub(points[1],points[0]),sub(points[2],points[0]));
+      for (let i=2; i<at.length; i++) indices.push(...dot(m,n)<0 ? [at[0],at[i],at[i-1]] : [at[0],at[i-1],at[i]]);
+    }
+    if (flat) {
+      lathe("rubber",[wheelSize,.67],[wheelSize,out-.02]);
+      disc("rubber",wheelSize,out-.02);
+      lathe("alloy",[rim-.004,out-.016],[rim-.016,out-.016]);
+    } else {
+      // the tread with its grooves, the shoulder and a sidewall that bulges past the rim
+      const tread = [];
+      for (let i=0; i<3; i++) tread.push([wheelSize,.705+i*.07],[wheelSize,.758+i*.07],[wheelSize-.009,.759+i*.07],[wheelSize-.009,.771+i*.07]);
+      lathe("rubber",[0,.71],[.235,.71],[.265,.664],[.360,.66],[wheelSize-.006,.67],...tread,[wheelSize,.918]);  // (closed at the back)
+      lathe("rubber",[wheelSize,.918],[wheelSize-.004,.931],[wheelSize-.013,.943],[.355,.953],[.330,.959],[.306,.959],[.287,.954],[.276,.944]);
+      // the rim: a turned edge, then the painted barrel
+      lathe("alloy",[.276,.946],[.275,.953],[.269,.956],[.261,.953],[.259,.948]);
+      lathe("graphite",[.259,.948],[.251,.90],[.241,.76]);
+      lathe("graphite",[.241,.775],[.044,.775]);
+      lathe("skid",[.185,.795],[.185,.815],[.180,.818],[.103,.818]);  // the brake disc
+      lathe("graphite",[.103,.818],[.098,.85],[.070,.87],[.070,.905]);
+      lathe("alloy",[.045,.930],[.043,.936],[.037,.938]);  // the hub's cap, in a turned ring
+      lathe("gloss",[.037,.938],[.031,.940],[.0,.942]);
+      lathe("graphite",[.070,.903],[.065,.914],[.045,.930]);
+    }
+    // Five pairs of blades, each splitting on its way out and broadening to the rim: a face turned bright on the lathe,
+    // its edges cut back at a slant and painted, over deep painted sides.
+    const steps = flat ? 2 : 9;
+    for (let i=0; i<5; i++) for (const way of [-1,1]) {
+      const mid = i*2*Math.PI/5+.31;
+      const rows = range(steps,t => {
+        const r = .042+(rim-.009-.042)*t, apart = way*(.0105+.028*t+.047*t*t+.0175*t*t*t);  // metres from the pair's middle
+        const w = .0185-.0045*Math.sin(Math.PI*Math.min(1,t*1.15))+.0070*t*t;
+        return { r, a: mid+Math.atan2(apart,r)+way*.035*t, w: w/r, d: flat ? out-.014 : .905+.046*Math.sin(Math.min(1,.12+t*.95)*1.5708) };
+      });
+      for (let k=1; k<rows.length; k++) {
+        const [p,q] = [rows[k-1],rows[k]], on = (o,s,drop) => point(o.a+s*o.w,o.r,o.d-drop);
+        if (flat) { face("alloy",[on(p,-1,0),on(p,1,0),on(q,1,0),on(q,-1,0)],outward); continue; }
+        // which way the blade's face looks: it dishes towards the hub
+        const along = sub(on(q,0,0),on(p,0,0)), spin = unit(cross(outward,along)), up = unit(cross(along,spin));
+        const faced = dot(up,outward)<0 ? mul(up,-1) : up;
+        plate("alloy",[on(p,-.76,0),on(p,.76,0),on(q,.76,0),on(q,-.76,0)],faced);
+        for (const s of [-1,1]) {
+          const away = dot(sub(on(p,s,0),on(p,0,0)),spin)<0 ? mul(spin,-1) : spin;
+          plate("graphite",[on(p,.76*s,0),on(p,s,.009),on(q,s,.009),on(q,.76*s,0)],add(away,mul(faced,.7)));
+          plate("graphite",[on(p,s,.009),on(p,.86*s,.055),on(q,.86*s,.055),on(q,s,.009)],away);
+        }
+      }
+    }
+    // The bolts, set in the hub; the brake caliper, behind the blades.
+    if (!flat) {
+      for (let i=0; i<5; i++) {
+        const a = i*2*Math.PI/5+.31+Math.PI/5, c = point(a,.056,.921);
+        plate("skid",Array.from({ length: 6 }, (_, k) => add(c,[.0066*Math.cos(k*Math.PI/3),.0066*Math.sin(k*Math.PI/3),0])),outward);
+      }
+      const arc = range(10,t => {
+        const a = 2.1+1.24*t;
+        return [[.206,.785],[.206,.842],[.197,.852],[.141,.855],[.133,.845],[.131,.785]].map(([r,d]) => point(a,r,d));
+      });
+      for (let k=1; k<arc.length; k++) for (let j=0; j<5; j++) {
+        const quad = [arc[k-1][j],arc[k-1][j+1],arc[k][j+1],arc[k][j]];
+        const m = mul(add(quad[0],quad[2]),.5), hub = point(2.1+1.24*(k-.5)/10,.169,.80);
+        const u = cross(sub(quad[1],quad[0]),sub(quad[2],quad[0]));
+        plate("gloss",quad,dot(u,sub(m,hub))<0 ? mul(u,-1) : u);
+      }
+      for (const [k,s] of [[0,-1],[10,1]]) plate("gloss",arc[k],mul(sub(arc[1][0],arc[0][0]),s));
+    }
+  }
+}

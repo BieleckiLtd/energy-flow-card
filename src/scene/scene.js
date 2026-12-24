@@ -1,6 +1,8 @@
 import { houseMesh, firMesh, packFir, FIR_STRIDE, firBase, finishes, garageBay, shutterPose, packFront, packLineY, lineGap, chargerX, chargerY, bayWallZ, carZ, GLOW_STRIDE, GLOW_REACH, BOX_CROSS } from "./model.js";
 import { ARC, GHOSTS, screenVertex, environment, optics, shadowVertex, firShadowVertex, depthOnly, stillFragment, cableVertices, bulbCount, strandVertex, strandFragment } from "./shaders.js";
-import { vertex, surface, firVertex, firFragment, FIR_CARD, firCardVertex, firCardFragment, names, glowVertex, glowFragment, bloomVertex, bloomFragment } from "./surfaces.js";
+import { vertex, surface, firVertex, firFragment, FIR_CARD, firCardVertex, firCardFragment, names, glowVertex, glowFragment, bloomVertex, bloomFragment, SOLAR_PULSE, GRID_PULSE } from "./surfaces.js";
+import { cars } from "./cars.js";
+import { carSurface } from "./paintwork.js";
 import { catalogue, starView, starVertex, starFragment } from "./stars.js";
 import { onScreen, windPush, windStorm, WIND_EASE } from "../gpu-layer.js";
 import { RAIN_WIND } from "../skies.js";
@@ -169,6 +171,7 @@ export function flowAnimator() {
     values.homePulse = ease("home",direction(power[1]));
     values.evFlow = ease("ev",direction(values.ev));
     values.evColor = values.evTint.map((v,i) => ease("tint"+i,v));
+    values.gridTint = values.gridTints.map((v,i) => ease("grid"+i,v));
     const [lane,shared] = runs.evRun;
     // EV colour weight on even and odd beats of each battery line.
     values.evMix = [1,2].flatMap(i => [0,1].map(odd =>
@@ -195,6 +198,13 @@ function twilight(altitude, cover, wet) {
   return { dusk: hour*(1-.8*overcast), duskGlow: hour*(1-overcast) };
 }
 
+// The grid line's colour on each of 12 beats (what 1 to 4 sources taking turns repeat over): the pulses going out to the
+// street are their sources', as on the sources' own lines; those coming in, and with no source known, the grid's.
+export function gridTints(from, sources) {
+  const tints = from?.length ? from.map(name => sources[name]) : [GRID_PULSE];
+  return Array.from({ length: 12 },(_,beat) => tints[beat%tints.length]).flat();
+}
+
 export function uniforms(state) {
   const { weather, light, battery1, battery2, sky } = state;
   const [cover,visibility,wet] = looks[weather] ?? looks.cloudy;
@@ -202,6 +212,8 @@ export function uniforms(state) {
   const moon = sky?.moon ?? { altitude:-90, progress:0 };
   const solar = body(sun), lunar = body(moon);
   const level = pack => saturate((pack?.soc ?? 0)/100);
+  const evTint = state.ev == null || !state.evColor ? [.4,.98,.74] : state.evColor;
+  const packPulse = [[.48,.915,.634],[.436,.675,1]].map((tint,i) => state.packColours?.["pulse"+(i+1)] ?? tint);
   return {
     runs: houseRuns(state.fed),
     ...(sky?.horizon && starView(sky)),
@@ -214,7 +226,7 @@ export function uniforms(state) {
     lunar: lunar.direction, moon: [0,0,moon.illuminated ?? 0,radians(moon.tilt ?? 0)],
     bodies: [solar,lunar],  // placed on the arc for each frame's shape (frameValues)
     moonlight: visibility*(1-smooth(-8,0,sun.altitude))*smooth(-.27,2,moon.altitude),
-    light: +light, colours: names.flatMap(name => state.packColours?.[name] ??
+    light: +light, colours: names.flatMap(name => (name==="pearl" && state.carPaint) || state.packColours?.[name] ||
       [16,8,0].map(shift => ((finishes[name][+light]>>shift)&255)/255)),
     charge: [level(battery1),level(battery2)], storage: [battery1?.power ?? 0,battery2?.power ?? 0],
     power: [state.solar ?? 0,state.home ?? 0,state.grid ?? 0],
@@ -222,8 +234,10 @@ export function uniforms(state) {
     pack2: state.pack2===false ? 0 : 1,  // battery 2 on the wall, unless the card leaves it out
     panels: state.panels===false ? 0 : 1,  // solar panels and roof conduit, unless the card leaves them out
     evBox: state.evBox===false ? 0 : 1,  // wallbox, feed pipe and cable, unless EV is off
-    evTint: state.ev == null || !state.evColor ? [.4,.98,.74] : state.evColor,
-    packPulse: [[.48,.915,.634],[.436,.675,1]].flatMap((tint,i) => state.packColours?.["pulse"+(i+1)] ?? tint),
+    car: state.car==="suv" ? "suv" : "sedan",  // which one is in the garage (model.js)
+    satin: state.carSatin ? 1 : 0,  // its lacquer
+    evTint, packPulse: packPulse.flat(),
+    gridTints: gridTints(state.gridFrom,{ solar: SOLAR_PULSE, b1: packPulse[0], b2: packPulse[1], ev: evTint }),
   };
 }
 
@@ -309,7 +323,7 @@ export function sunShows(values) {
 
 // The car as a box (metres) for what it hides on the bay wall, and whether a box lies on the ray from a point
 // towards the camera (slab test).
-const CAR_BOXES = [[[.05,0,carZ-.98],[4.95,.98,carZ+.98]],[[.75,.98,carZ-.72],[3.9,1.42,carZ+.72]]];
+const carBoxes = car => (cars[car] ?? cars.sedan).boxes.map(([[x,y,out],[far,top]]) => [[x,y,carZ-out],[far,top,carZ+out]]);
 function blocks([lo,hi], from, eye) {
   let near = 0, far = Infinity;
   for (let i=0; i<3; i++) {
@@ -335,12 +349,12 @@ export function wallboxSlide(values) {
   const aspect = values.size[0]/values.size[1];
   const flat = ([x,y]) => [x*aspect,y];
   const doorway = [[-1,height],[1,height],[1,0],[-1,0]].map(([side,y]) => flat(project([0,y,centre+side*width/2],values)));
-  const front = bayWallZ+.171, margin = .012;
+  const front = bayWallZ+.171, margin = .012, boxes = carBoxes(values.car);
   // the share of nine points over its front that show
   const shows = (dx,dy) => [-1,0,1].flatMap(sx => [-1,0,1].map(sy => [sx,sy])).filter(([sx,sy]) => {
     const point = [chargerX+dx+sx*.105,chargerY+dy+sy*.146,front], [u,v] = project(point,values);
     return u>margin && u<1-margin && v>margin && v<1-margin && outside(flat([u,v]),doorway)< -margin
-      && !CAR_BOXES.some(box => blocks(box,point,values.eye));
+      && !boxes.some(box => blocks(box,point,values.eye));
   }).length/9;
   let best = null, most = 0;
   for (const place of WALLBOX_PLACES) {
@@ -426,18 +440,29 @@ export function windDrive({ push, storm, dir }, snow) {
   return { lean: dir*SNOW_DRIFT, carry: dir*gale*(SNOW_CARRY+BLIZZARD_CARRY*storm)*fall, fall, gale };
 }
 
+// Only sets the driver to work: it builds several programs at once, as long as none is asked how it went, which is left
+// to its first use.
 function program(gl, vs, fs) {
   const id = gl.createProgram();
-  for (const [kind,code] of [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]]) {
+  const shaders = [[gl.VERTEX_SHADER,vs],[gl.FRAGMENT_SHADER,fs]].map(([kind,code]) => {
     const shader = gl.createShader(kind);
     gl.shaderSource(shader, code);
     gl.compileShader(shader);
-    if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
     gl.attachShader(id,shader);
-    gl.deleteShader(shader);
-  }
+    return shader;
+  });
   gl.linkProgram(id);
-  if (!gl.getProgramParameter(id,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(id));
+  let setters;
+  return values => {
+    setters ??= programUniforms(gl,id,shaders);
+    gl.useProgram(id);
+    for (const set of setters) set(values);
+  };
+}
+function programUniforms(gl, id, shaders) {
+  if (!gl.getProgramParameter(id,gl.LINK_STATUS))
+    throw Error(shaders.map(shader => gl.getShaderInfoLog(shader)).find(log => log) || gl.getProgramInfoLog(id));
+  for (const shader of shaders) gl.deleteShader(shader);
   gl.useProgram(id);
   const setters = [];
   for (let i=0; i<gl.getProgramParameter(id,gl.ACTIVE_UNIFORMS); i++) {
@@ -454,10 +479,7 @@ function program(gl, vs, fs) {
       setters.push(uniformSetter(name,(v) => set.call(gl,loc,v)));
     }
   }
-  return values => {
-    gl.useProgram(id);
-    for (const set of setters) set(values);
-  };
+  return setters;
 }
 
 // A program keeps its uniforms between draws, so each is sent to the GPU only when its value has changed since it was
@@ -633,11 +655,11 @@ function renderer(gl, { lunar, stars }, routes) {
       overlay: program(gl,screenVertex,define(optics)),
     };
   }
+  const painted = {};  // each car's shader, made the first time it is in the garage
+  const carPaint = car => painted[car] ??= program(gl,vertex,carSurface(car));
   const starlight = program(gl,starVertex,starFragment);
   const shadow = program(gl,shadowVertex,depthOnly);
   const depthPass = program(gl,vertex,depthOnly);
-  const mesh = houseMesh(routes);
-  const all = mesh.indices.length, [from,to] = linesSpan(mesh), near = occluders(mesh);
   function vertexArray(vertices) {
     const array = gl.createVertexArray();
     gl.bindVertexArray(array);
@@ -649,9 +671,19 @@ function renderer(gl, { lunar, stars }, routes) {
     }
     return array;
   }
-  const vao = vertexArray(mesh.vertices);
-  gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,Uint16Array.from([...mesh.indices,...near]),gl.STATIC_DRAW);  // the occluders after
+  // The house with the car that is in its garage: each car's made the first time it is drawn, and kept.
+  const houses = {};
+  let mesh, vao, all, from, to, near;
+  function parkCar(car = "sedan") {
+    houses[car] ??= (() => {
+      const mesh = houseMesh(routes,car), near = occluders(mesh), vao = vertexArray(mesh.vertices);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,Uint16Array.from([...mesh.indices,...near]),gl.STATIC_DRAW);  // the occluders after
+      gl.bindVertexArray(null);
+      return { mesh, near, vao, all: mesh.indices.length, span: linesSpan(mesh) };
+    })();
+    ({ mesh, near, vao, all, span: [from,to] } = houses[car]);
+  }
   // The power lines' halos (glowVertex): their own ribbons, indices and program, made the first time one is drawn.
   let halo, haloProgram;
   // Only the lines carrying a pulse now: a house lane that is laid, battery 2 when it is there.
@@ -839,13 +871,14 @@ function renderer(gl, { lunar, stars }, routes) {
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,sunDepth,0);
   gl.drawBuffers([gl.NONE]);
   gl.readBuffer(gl.NONE);
-  let lastSun, lastShadowDoor, lastFir, lastPack2, lastPanels;
+  let lastSun, lastShadowDoor, lastFir, lastPack2, lastPanels, lastCar;
   function updateShadow(values) {
-    if (!values.sun || lastFir===values.festive && lastPack2===values.pack2 && lastPanels===values.panels
+    if (!values.sun || lastFir===values.festive && lastPack2===values.pack2 && lastPanels===values.panels && lastCar===values.car
       && lastShadowDoor===values.rollers && lastSun?.every((v,i) => v===values.source[i])) return;
     lastFir = values.festive;
     lastPack2 = values.pack2;
     lastPanels = values.panels;
+    lastCar = values.car;
     lastSun = values.source;
     lastShadowDoor = values.rollers;
     gl.bindFramebuffer(gl.FRAMEBUFFER,sunBuffer);
@@ -897,6 +930,13 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.disable(gl.CULL_FACE);
     gl.bindVertexArray(null);
     gl.disable(gl.DEPTH_TEST);
+  }
+  // The opaque house and its car, which has a shader of its own (model.js, paint), by their spans.
+  function drawSolid(shaders,values,pass,...spans) {
+    const start = mesh.paint;
+    drawHouse(shaders.house,values,pass,...spans.map(([a,b]) => [a,Math.min(b,start)]));
+    // (with the garage shut too, drawing nothing: its shader is then ready before the shutter first goes up)
+    drawHouse(carPaint(values.car),values,pass,...spans.map(([a,b]) => [Math.max(a,start),b]));
   }
   // The occluders' depth alone first, a little further off. The mesh lies some three deep where the arrays are, and
   // what they hide is then not worked out; the nearest surface still passes, and of equally near ones the first drawn,
@@ -968,11 +1008,13 @@ function renderer(gl, { lunar, stars }, routes) {
   // keep: hold on to the still part of this frame; reuse: take it from the last frame that did, instead of drawing it;
   // mirrored: draw the floor's mirror afresh, or leave it as it was last drawn.
   return (values, detail, { keep = false, reuse = false, mirrored = true } = {}) => {
+    parkCar(values.car);
     values.lineLag = mesh.lineLag;  // the pulses' wait in the meter box (surfaces.js, wirePulse)
     values.homeLag = mesh.homeLag;
     const [w,h] = values.size;
     const end = values.opening ? mesh.flatEnd : mesh.interior;
-    const shaders = programs(detail), { house, lines, sky, overlay } = shaders;
+    const shaders = programs(detail), { lines, sky, overlay } = shaders;
+    carPaint(values.car);  // under way with the rest
     const opaque = values.opening && detail.level<2 ? [[0,from],[to,mesh.wheels],[mesh.flatEnd,all]] : [[0,from],[to,end]];
     if (reuse && sw===w && sh===h) {
       gl.bindFramebuffer(gl.FRAMEBUFFER,null);
@@ -1001,7 +1043,7 @@ function renderer(gl, { lunar, stars }, routes) {
       gl.viewport(0,0,rw,rh);
       gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.BLEND);
-      drawHouse(house,values,-1,[0,from],[to,end]);
+      drawSolid(shaders,values,-1,[0,from],[to,end]);
       shadeFir(shaders,values,-1);
       drawHouse(lines,values,-1,[from,to]);
       if (strung(values.strandRun)) drawLights(values,rw);
@@ -1018,7 +1060,7 @@ function renderer(gl, { lunar, stars }, routes) {
     // the house.
     depthFirst(values,1);
     gl.disable(gl.BLEND);
-    drawHouse(house,values,1,...opaque);
+    drawSolid(shaders,values,1,...opaque);
     if (!flatFir) shadeFir(shaders,values,1);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
@@ -1204,7 +1246,7 @@ export function sceneEngine(canvas, post, init) {
     const cycle = state.cycleDistance || 1;
     if (!still || distance == null) distance = (now-offset-(state.beatStart ?? 0))*PULSE_SPEED/1000;
     const beat = distance % cycle;
-    values.pulseBeat = [beat, cycle, Math.floor(distance/cycle) % 2];
+    values.pulseBeat = [beat, cycle, Math.floor(distance/cycle) % 12];
     // With no EV meter, briefly trace the connection when the door opens.
     // An idle or unavailable configured meter always leaves the cable still.
     const tracing = previewCable(doorTime);

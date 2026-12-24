@@ -1,8 +1,12 @@
-import { finishes, firBase, trackDepth, bayWallZ, chargerX, chargerY, carZ, rearAxle, frontAxle, wheelRadius, archRadius, GLOW_REACH, meterBox, gridCut, garageBay } from "./model.js";
+import { finishes, firBase, trackDepth, bayWallZ, chargerX, chargerY, carZ, GLOW_REACH, meterBox, gridCut, garageBay } from "./model.js";
 import { common, atmosphere, moveShutter, firPlace, strandLit } from "./shaders.js";
 
 export const names = Object.keys(finishes);
-const materialNames = names.map((name,i) => `const int M_${name} = ${i};`).join("\n");
+export const materialNames = names.map((name,i) => `const int M_${name} = ${i};`).join("\n");
+
+// The pulses' own colours: solar's, and the grid's when power comes in from the street.
+export const SOLAR_PULSE = [1,.782,.24], GRID_PULSE = [.96,.98,1];
+const vec3 = (c) => `vec3(${c.map(v => v.toFixed(3)).join()})`;
 
 // A power line's pulse here, for its tube (surface, conduit) and its halo (glowFragment): its colour, lit to full by its
 // strongest channel and no further, so a colour stays itself (light added on top clipped both batteries' pulses to the
@@ -11,12 +15,13 @@ const materialNames = names.map((name,i) => `const int M_${name} = ${i};`).join(
 const pulseLight = `
 uniform vec4 flow; // signed intensities for solar, pack 1, pack 2 and grid
 uniform float homePulse;
-uniform vec3 pulseBeat; // distance since crossing, cycle distance, cycle parity
+uniform vec3 pulseBeat; // distance since crossing, cycle distance, the cycle's number modulo 12
 uniform vec4 evMix;
 uniform vec3 evColor;
 uniform vec3 packPulse[2]; // each battery's own colour (the card's, or the more colourful of its chosen finishes)
-const vec3 gold = vec3(1.,.782,.24);
-const vec3 white = vec3(.96,.98,1.);
+uniform vec3 gridTint[12]; // the grid line's colour on each of 12 beats: its exporters take turns (scene.js, gridTints)
+const vec3 gold = ${vec3(SOLAR_PULSE)};
+const vec3 white = ${vec3(GRID_PULSE)};
 uniform vec4 lineLag; // an outgoing pulse's wait in the meter box, as U: solar, pack 1, pack 2, grid (model.js, lags)
 uniform float homeLag; // and the house lanes'
 float boxLag() {
@@ -34,13 +39,14 @@ float pulseStrength() {
 // The colour of the pulse that is at u along this line.
 vec3 pulseColour(float u) {
   vec3 colour = mat==M_solar ? gold : mat==M_pack1 ? packPulse[0] : mat==M_pack2 ? packPulse[1] : white;
-  if (mat==M_home) {
+  // Colours that take turns go by the beat at the box when this pulse left. Its tail keeps
+  // the same colour even after the next pulse has started.
+  float launch = pulseBeat.z+floor((pulseBeat.x-u-boxLag())/pulseBeat.y);
+  if (mat==M_grid) colour = gridTint[int(mod(launch,12.))];
+  else if (mat==M_home) {
     if (uv.y<.5) colour = gold;
     else if (uv.y<2.5) {
       colour = packPulse[uv.y<1.5 ? 0 : 1];
-      // Select by the beat at the box when this pulse left. Its tail keeps
-      // the same colour even after the next pulse has started.
-      float launch = pulseBeat.z+floor((pulseBeat.x-u-homeLag)/pulseBeat.y);
       int beat = int(mod(launch,2.));
       colour = mix(colour,evColor,evMix[(uv.y<1.5 ? 0 : 2)+beat]);
     }
@@ -265,6 +271,26 @@ void main() {
                      -dot(p,eye)/22.,1.);
 }`;
 
+// Shared by the house's shader and the SUV's (below).
+export const gridLines = `// Analytically filter both the gaps between cells and the much finer busbars.
+float lines(vec2 cell, vec2 gap) {
+  vec2 footprint = max(fwidth(cell),vec2(.001));
+  vec2 d = abs(fract(cell+.5)-.5);
+  vec2 line = clamp((gap+.5*footprint-d)/footprint,0.,1.)*min(vec2(1.),2.*gap/footprint);
+  line = mix(line,2.*gap,smoothstep(.45,1.1,footprint));
+  return max(line.x,line.y);
+}
+`;
+const skyDome = `// Sample the surrounding sky dome at the hit point of the reflected ray.
+// The finite dome gives the moving cloud layer parallax even in dimetric view.
+vec3 environmentAt(vec3 ray) {
+  vec3 origin = world-vec3(4.,2.,-4.);
+  float b = dot(origin,ray);
+  float t = sqrt(b*b+24.*24.-dot(origin,origin))-b;
+  return sky(skyUV(normalize(origin+t*ray)),1.,false);
+}
+
+`;
 export const surface = `#version 300 es
 ${common}
 ${atmosphere}
@@ -287,15 +313,7 @@ float shadow(vec2 p,vec2 halfSize,float spread) {
   return exp(-length(dist)/spread);
 }
 
-// Analytically filter both the gaps between cells and the much finer busbars.
-float lines(vec2 cell, vec2 gap) {
-  vec2 footprint = max(fwidth(cell),vec2(.001));
-  vec2 d = abs(fract(cell+.5)-.5);
-  vec2 line = clamp((gap+.5*footprint-d)/footprint,0.,1.)*min(vec2(1.),2.*gap/footprint);
-  line = mix(line,2.*gap,smoothstep(.45,1.1,footprint));
-  return max(line.x,line.y);
-}
-// GGX lobe, Smith masking and Schlick Fresnel for the dielectric top sheet.
+${gridLines}// GGX lobe, Smith masking and Schlick Fresnel for the dielectric top sheet.
 float specular(vec3 n,vec3 view,vec3 lamp,float rough) {
   vec3 h = normalize(view+lamp);
   float nv = max(.001,dot(n,view)), nl = max(0.,dot(n,lamp));
@@ -305,16 +323,7 @@ float specular(vec3 n,vec3 view,vec3 lamp,float rough) {
   float F = .036+.964*pow(1.-clamp(dot(view,h),0.,1.),5.);
   return nl*D*G*F;
 }
-// Sample the surrounding sky dome at the hit point of the reflected ray.
-// The finite dome gives the moving cloud layer parallax even in dimetric view.
-vec3 environmentAt(vec3 ray) {
-  vec3 origin = world-vec3(4.,2.,-4.);
-  float b = dot(origin,ray);
-  float t = sqrt(b*b+24.*24.-dot(origin,origin))-b;
-  return sky(skyUV(normalize(origin+t*ray)),1.,false);
-}
-
-// The glass is seen from a lens a little way off rather than by the parallel camera, for its reflections only. The
+${skyDome}// The glass is seen from a lens a little way off rather than by the parallel camera, for its reflections only. The
 // mirrored direction then changes across the arrays, so the Sun's or the Moon's glint lands on whichever panels face
 // it, on either roof, and moves over them with the body; and the sky in the glass shades from panel to panel.
 const float LENS = 17.;
@@ -394,90 +403,6 @@ vec4 conduit(vec3 ambient, float fill, vec3 n, vec3 view) {
   return vec4(mix(tube,core,pulse),mix(mix(.78,.4,facing),1.,sqrt(pulse)));
 }
 
-// A signed edge in metres, filtered down to the small dashboard view.
-float carMask(float edge) {
-  float aa = max(.001,.5*fwidth(edge));
-  return 1.-smoothstep(-aa,aa,edge);
-}
-
-// The car's UVs are lateral distance from its centreline and height in metres.
-vec3 fastback(vec3 n, vec3 view) {
-  vec3 r = reflect(-view,n);
-  float z = abs(uv.x), y = uv.y, x = world.x;
-  float rim = pow(1.-clamp(dot(n,view),0.,1.),3.);
-  // Cool silver base coat beneath the broad ceiling reflection and the
-  // narrower highlight from the opening. Both move with the camera.
-  float ceiling = smoothstep(.12,.91,r.y);
-  float strip = exp(-sq((r.y-.69-.13*r.z)*7.));
-  float sill = exp(-sq((r.y+.28-.15*r.z)*5.));
-  vec3 paint = colours[M_silver]*(.65+.215*n.y-.145*n.z+.25*ceiling)
-    +vec3(1.,.995,.98)*(.22*strip+.08*sill+.145*rim);
-  // Diffuse bounce from the garage opening across the curved rear panel.
-  paint += vec3(.125,.13,.14)*glow(vec2(1.1*z,(y-.63)*9.))*(1.-smoothstep(.42,.68,x));
-  if (mat==M_canopy) {
-    // Tapered backlight, ceramic border and a separate panoramic roof pane.
-    vec2 q = vec2(z-.626+.205*(min(x,1.65)-.8),.816+.065*z*z-x);
-    float edge = length(max(q,0.))+min(max(q.x,q.y),0.)-.114;
-    float divider = abs(x-1.51+.27*z*z);
-    // Define the side windows in profile so they follow the curved roof
-    // instead of depending on a fixed distance from the centreline.
-    float top = 1.253-.151*sq(x-2.55);
-    float bottom = .995-.012*(x-1.4);
-    float side = max(.68-z,max(y-top,bottom-y));
-    if (side<edge) {
-      edge = side;
-      divider = abs(x-2.54+.12*(y-1.))-.023;
-    }
-    float inside = smoothstep(.018,.053,min(-edge,divider));
-    float reflection = glow(vec2((r.x-.42)*2.6,(r.z+.47)*3.3));
-    vec3 smoked = base*(.52+.48*inside)+vec3(.105,.135,.17)*(.4*strip+reflection+.54*rim);
-    float seat = 1.-smoothstep(.023,.052,length(max(vec2(abs(z-.372)-.102,y-1.09),0.)));
-    float heater = lines(vec2(26.*(y-.96),.5),vec2(.04,0.));
-    smoked += inside*(smoothstep(.97,1.28,y)*(.065-.049*seat)+.024*heater)*(1.-step(1.51,x))*(1.-step(.68,z));
-    smoked += .054*smoothstep(.53,.62,r.y+.32*r.z);
-    smoked *= 1.-.62*carMask(divider-.009);
-    return mix(paint,smoked,carMask(edge));
-  }
-  if (mat==M_tail && x<1.1) {
-    // Passive burgundy lenses behind smoked glass. No emission or halo.
-    float end = smoothstep(.52,.85,x);
-    float h = y-.79-.042*pow(z,4.)-.034*end;
-    float wing = smoothstep(.39,.78,z);
-    float surround = carMask(abs(h)-.036-.012*wing+.052*end);
-    float lens = carMask(abs(h-.006)-.009-.012*wing+.024*end);
-    vec3 trim = base+.042*strip+.036*rim;
-    float facets = lines(vec2(36.*(z-.7*h),.5),vec2(.068,0.))*wing;
-    trim = mix(trim,vec3(.29,.052,.062)*(.67+.31*wing+.28*strip-.2*facets),lens);
-    trim += vec3(.086,.062,.063)*carMask(abs(h-.016)-.003);
-    return mix(paint,trim,surround);
-  }
-  if (x>=1.1) {
-    // Door skins, flush handles and the narrow sill between the wheels.
-    float arch = min(abs(x-${rearAxle}),abs(x-${frontAxle}));
-    float door = min(abs(x-2.54+.06*(y-1.)),min(abs(x-1.31+.35*(y-.9)),abs(x-3.78-.1*(y-.9))));
-    float aa = max(.005,fwidth(x));
-    float seam = exp(-sq(door/aa))*min(1.,.006/aa)*smoothstep(.31,.38,y)*(1.-smoothstep(.89,.94,y));
-    float handle = length(vec2(max(abs(abs(x-2.07)-.61)-.059,0.),y-.841));
-    float visible = smoothstep(.025,.2,abs(dot(n,view)));
-    paint *= 1.-visible*(.35*seam+.42*carMask(handle-.012));
-    paint += (.07*exp(-sq((y-.792)*28.))-.075*exp(-sq((y-.425)*9.)))*smoothstep(.22,.72,arch);
-    paint = mix(colours[M_valance]*.79,paint,smoothstep(.26,.291,y));
-  } else if (mat==M_valance || y<.37) {
-    vec3 trim = colours[M_valance]*(.85+.26*n.y+.27*strip+.32*rim)+.02*sill;
-    if (mat==M_silver) {
-      float blade = carMask(z-.753-.35*(.34-y));
-      return mix(trim,paint+.035,blade);
-    }
-    float h = y+.025*pow(z,4.);
-    float reflector = carMask(length(vec2(max(abs(z-.636)-.108,0.),h-.414))-.01);
-    return mix(trim,vec3(.29,.047,.059),reflector);
-  }
-  float dx = min(abs(x-${rearAxle}),abs(x-${frontAxle}));
-  float arch = length(vec2(dx,max(0.,y-${wheelRadius})))-${archRadius};
-  paint *= 1.+.12*exp(-sq((arch-.023)/.021))-.21*carMask(arch-.006);
-  return paint;
-}
-
 #if LINES
 void main() {
   // Off grid, the grid's pipe stops either side of the cut (model.js, gridCut), at its caps.
@@ -547,12 +472,9 @@ void main() {
     } else if (mat==M_slab) {
       col = base*(.68+.32*pool)*(1.-.86*shadow(world.xz-vec2(2.72,${carZ}),vec2(2.12,.89),.3));
       col *= .63+.37*smoothstep(.0,.3,world.z-(${bayWallZ}));
-    } else if (mat>=M_silver && mat<=M_valance) {
-      col = fastback(n,view);
-    } else if (mat==M_alloy || mat==M_graphite) {
+    } else if (mat==M_graphite) {
       float glint = exp(-sq((reflect(-view,n).y+.26)*5.));
-      col = base*(.32+.45*world.y+.32*n.y-.32*n.x+.33*glint);
-      if (mat==M_graphite) col *= .68;
+      col = .68*base*(.32+.45*world.y+.32*n.y-.32*n.x+.33*glint);
     } else if (mat==M_rubber) {
       col = base*(1.+.57*n.y-.39*n.x);
     } else if (mat==M_charger) {

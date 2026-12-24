@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ANCHORS, arcFor, body, flowAnimator, houseRuns, orient, pace, project, RAIN_SLANT, skyPoint, SNOW_DRIFT, windAim, windDrive } from "../src/scene/scene.js";
+import { ANCHORS, arcFor, body, flowAnimator, gridTints, houseRuns, orient, pace, project, RAIN_SLANT, skyPoint, SNOW_DRIFT, windAim, windDrive } from "../src/scene/scene.js";
 import { windPush, windStorm } from "../src/gpu-layer.js";
 import { shadowVertex } from "../src/scene/shaders.js";
 import { finishes, firMesh, garageBay, houseMesh, panelHeight, shutterPose } from "../src/scene/model.js";
@@ -30,7 +30,7 @@ test("each battery stays at its input height, with EV pulses on the lower active
 test("runs fade in place, slide together and reverse through zero without restarting on polls", () => {
   const sample = flowAnimator();
   const v = {runs:houseRuns({b1:true,b2:true,grid:true}), power:[0,900,300],
-    storage:[300,300], ev:0, evTint:[1,0,1]};
+    storage:[300,300], ev:0, evTint:[1,0,1], gridTints:gridTints()};
   assert.equal(sample(v,0),false);
   const before = v.houseY.slice();
   v.runs = houseRuns({b1:true,grid:true});
@@ -101,6 +101,15 @@ test("the garage lining and adjoining house clear the full doorway", () => {
       triangle.every(v => vertices[v+axis] <= low+.001) ||
       triangle.every(v => vertices[v+axis] >= high-.001)), material+" intrudes into the bay");
   }
+});
+
+test("the grid's outgoing pulses take their sources' colours in turn, incoming ones the grid's", () => {
+  const sources = { solar: [1,0,0], b1: [0,1,0], b2: [0,0,1], ev: [1,1,0] };
+  const beats = (from) => { const t = gridTints(from,sources); return Array.from({ length: 12 },(_,i) => t.slice(3*i,3*i+3)); };
+  assert.ok(beats(["solar"]).every(c => c.join()==="1,0,0"));
+  assert.deepEqual(beats(["solar","b1","b2"]).slice(0,4), [sources.solar,sources.b1,sources.b2,sources.solar]);
+  assert.deepEqual(beats([]), beats(undefined));
+  assert.ok(beats([]).every(([r,g,b]) => r>.9 && g>.9 && b>.9));
 });
 
 // What the scene's uniforms say about a moment, as uniforms() in scene.js gives them: an overcast day, nothing flowing.

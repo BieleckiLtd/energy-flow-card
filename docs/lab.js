@@ -29,6 +29,8 @@
     ev: { show: false, name: "EV", color: "#9b7bea" },
     garage: "closed",
     car: "sedan",
+    car_color: "#3f5566",
+    car_finish: "gloss",
     offgrid: false,
     lights: "on",
   };
@@ -671,6 +673,20 @@
         for (const [value, text] of options) select.add(new Option(text, value));
         select.value = c[key];
         select.addEventListener("change", () => { c[key] = select.value; applyConfig(); });
+        const paint = document.createElement("input");
+        paint.type = "color";
+        paint.value = c.car_color;
+        paint.title = "Car colour (3D scene)";
+        paint.setAttribute("aria-label", "Car colour");
+        paint.addEventListener("input", () => { c.car_color = paint.value; card.setConfig(cardConfig()); render(); });
+        const satin = document.createElement("label");
+        satin.innerHTML = `<input type="checkbox"> Satin`;
+        satin.firstChild.checked = c.car_finish === "satin";
+        satin.firstChild.addEventListener("change", ({ target }) => {
+          c.car_finish = target.checked ? "satin" : "gloss";
+          applyConfig();
+        });
+        line.append(paint, satin);
         el.append(line);
       }
       el.classList.toggle("off", !on());
@@ -726,6 +742,8 @@
     else lines.push("battery2: false");
     if (c.garage === "open") lines.push("garage: on");
     if (c.ev.show && c.car === "suv") lines.push("car: suv");
+    if (c.ev.show && c.car_color !== d.car_color) lines.push(`car_color: ${q(c.car_color)}`);
+    if (c.ev.show && c.car_finish === "satin") lines.push("car_finish: satin");
     if (c.offgrid) lines.push("offgrid: yes");
     if (c.lights === "off") lines.push("lights: off");
     if (c.ev.show) {
