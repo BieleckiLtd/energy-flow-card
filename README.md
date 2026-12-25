@@ -39,7 +39,7 @@ home:
 battery1:
   power: sensor.battery_power          # + discharging, - charging
   soc: sensor.battery_level
-  name: Garage
+  name: Battery 1
   color: "#4dbd80"
   face: "#eeeeee"
 battery2:
