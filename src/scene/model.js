@@ -39,6 +39,7 @@ export const finishes = {
   trim:     [0x17171a, 0x52555e],
   metal:    [0x676973, 0x9d9fa7],
   nickel:   [0x999ba3, 0xb5bac1],
+  boxGlass: [0x676973, 0x9d9fa7],  // the meter box's round glass: the colour of its lid (metal)
   fir:      [0x395b49, 0x41674d],
   solar:    [0x48484c, 0x808493],
   home:     [0x48484c, 0x808493],
@@ -534,13 +535,23 @@ export function houseMesh(routes = {}, car = "sedan") {
     box("mark",[mx,.04+.003*i,gridCut.z],[.6,.04,.07],.016,[arm,Y,cross(arm,Y)]);
   });
   box("metal",[mx,my,.055],[2*halfWidth,2*halfHeight,.11],.009);
-  // Low domed push button, lit by the same environment as the fuse box.
-  const tip = vertex(point(my-.19,.137),Z,"nickel",0,0);
-  for (let i=0; i<20; i++) {
-    const a = i*Math.PI/10, dx = Math.cos(a), dy = Math.sin(a);
-    vertex([mx+dx*.052,my-.19+dy*.052,.111],unit([dx,dy,.82]),"nickel",0,0);
-    indices.push(tip,tip+1+i,tip+1+(i+1)%20);
-  }
+  // A flat round glass in the lid's own colour, flush with the fine metal rim that marks it out. Its UV runs from the
+  // middle to the rim (-1 to 1), for the reflection across it (surfaces.js).
+  const circle = (r,z) => Array.from({ length: 32 },(_,i) => {
+    const a = i*Math.PI/16;
+    return point(my-.19+r*Math.sin(a),z).map((v,axis) => axis ? v : v+r*Math.cos(a));
+  });
+  const rim = circle(.058,.1125), pane = circle(.052,.1125);
+  sides("nickel",circle(.059,.109),rim);
+  rim.forEach((p,i) => {
+    const j = (i+1)%rim.length;
+    face("nickel",[p,rim[j],pane[j],pane[i]],Z);
+  });
+  const middle = vertex(point(my-.19,.1125),Z,"boxGlass",0,0);
+  pane.forEach((p,i) => {
+    vertex(p,Z,"boxGlass",(p[0]-mx)/.052,(p[1]-my+.19)/.052);
+    indices.push(middle,middle+1+i,middle+1+(i+1)%pane.length);
+  });
 
   // Keep the corner centres fixed as the outline grows or shrinks.
   function roundedOutline(cx,cy,z,dx,dy,r) {

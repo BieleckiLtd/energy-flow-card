@@ -518,10 +518,16 @@ void main() {
     vec3 body = colours[mat==M_led1 ? M_body1 : M_body2];
     vec3 sheen = (.07+.055*n.y)*skyTint+.045*environmentAt(reflect(-view,n));
     col = mix(body*(skyTint*(.8+.08*n.y)+.12*key)+sheen*(1.-body),base*1.055,lit);
-  } else if (mat==M_metal || mat==M_nickel) {
+  } else if (mat==M_metal || mat==M_nickel || mat==M_boxGlass) {
     vec3 ray = reflect(-view,n);
     vec3 env = mix(vec3(.094),environmentAt(ray),smoothstep(-.55,.33,ray.y));
     col = mix(col,env,mat==M_nickel?.49:.14)+beam*specular(n,view,source,.32);
+    if (mat==M_boxGlass) {
+      // One straight-edged reflection over half of it, as on the packs' glass: a curved one made it look domed. It only
+      // adds light, so the glass is never darker than the lid round it.
+      float across = uv.x+.97*uv.y, aa = .75*fwidth(across);
+      col += .42*smoothstep(-aa,aa,across)*(.28*skyTint+.26*environmentAt(ray))*max(vec3(0.),1.-col);
+    }
   }
   if (strandRun.x<strandRun.y && mat==M_wall) {
     bool front = n.z>.9;
