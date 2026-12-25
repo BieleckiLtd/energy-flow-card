@@ -4,15 +4,15 @@ Animated 3D house card for Home Assistant showing solar, batteries, grid, home a
 
 **[Live demo](https://bieleckiltd.github.io/energy-flow-card/)**: test locations, dates, weather and presets, then copy the YAML.
 
-<a href="https://bieleckiltd.github.io/energy-flow-card/"><img src="https://raw.githubusercontent.com/BieleckiLtd/energy-flow-card/main/assets/screenshot.webp" width="486" alt="Energy Flow Card showing solar, two batteries, home and grid on a cloudy afternoon"></a>
+<a href="https://bieleckiltd.github.io/energy-flow-card/"><img src="https://raw.githubusercontent.com/BieleckiLtd/energy-flow-card/main/assets/screenshot.webp" width="800" alt="Energy Flow Card on a tablet: the 3D house at the left with solar running the home and charging two batteries, the daily charts at the right"></a>
 
 ## Weather and popups
 
-<img src="https://raw.githubusercontent.com/BieleckiLtd/energy-flow-card/main/assets/weather.webp" width="800" alt="Eight weather states: sunny noon, summer sunset, cloudy sunrise, partly cloudy, heavy rain, frosty morning, snowy night and starry night">
+<img src="https://raw.githubusercontent.com/BieleckiLtd/energy-flow-card/main/assets/weather.webp" width="800" alt="Eight skies over the 3D house, each with its day in charts: sunny noon, summer sunset, partly cloudy, foggy morning, heavy rain, frosty midday, snowy evening and moonlit night">
 
 The sun, moon phases and starfield follow your Home Assistant location, with pointer and device-tilt parallax. Add any `weather.*` entity for clouds, fog, rain, snow, storms, wind and frost (below 3 °C, full at -10 °C). Most installs already have `weather.forecast_home` from Met.no (no API key); otherwise add *Met.no* under Settings → Devices & services.
 
-<img src="https://raw.githubusercontent.com/BieleckiLtd/energy-flow-card/main/assets/popups.webp" width="800" alt="Details popups: solar today vs forecast, home use, battery power and charge, and weather with expected solar">
+<img src="https://raw.githubusercontent.com/BieleckiLtd/energy-flow-card/main/assets/popups.webp" width="800" alt="Details popups over the 3D house and charts: solar today vs forecast, home use, battery power and charge, and weather with expected solar">
 
 Tap a label for Day, Week, Month or Year charts, or tap the sky for weather and expected solar. Tap `...` in the top-right corner of a popup to open Home Assistant's entity dialog.
 
