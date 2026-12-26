@@ -1,10 +1,12 @@
 "use strict";
-// The lab: the real card, fed by hand. Scene (place, date, time, weather), cases, power readings, the parts and
-// their names/colours, and the YAML that carries the same look into Home Assistant.
+// The demo page: the real card over a pretend house (demo-hass.js). Its scenes play until someone takes hold of
+// anything; from then on what they see is theirs to change, and the YAML below carries the same look away.
 (() => {
-  const $ = (id) => document.getElementById(id);
-  const card = $("card");
-  const STORE = "energy-flow-lab";
+  const $ = (id) => document.getElementById(id), root = document.documentElement, { body } = document;
+  const card = $("card"), demo = window.EnergyFlowDemo, { SCENES, RealDate } = demo;
+  const STORE = "energy-flow-demo", PREFS = "energy-flow-card.prefs";
+  const clone = (o) => JSON.parse(JSON.stringify(o)), clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+  const calm = matchMedia("(prefers-reduced-motion: reduce)"), narrow = matchMedia("(max-width: 899px) and (orientation: portrait)");
 
   const PLACES = [
     ["london", "London", 51.5072, -0.1276, "Europe/London"],
@@ -16,798 +18,733 @@
     ["singapore", "Singapore", 1.3521, 103.8198, "Asia/Singapore"],
     ["capetown", "Cape Town", -33.9249, 18.4241, "Africa/Johannesburg"],
     ["reykjavik", "Reykjavík", 64.1466, -21.9426, "Atlantic/Reykjavik"],
-    ["tromso", "Tromsø (midnight sun)", 69.6492, 18.9553, "Europe/Oslo"],
+    ["tromso", "Tromsø", 69.6492, 18.9553, "Europe/Oslo"],
   ];
-  const WEATHER = [["clear", "Clear"], ["partly", "Partly"], ["cloudy", "Cloudy"], ["fog", "Fog"], ["drizzle", "Drizzle"],
-    ["rain", "Rain"], ["heavy", "Heavy rain"], ["snow", "Snow"], ["storm", "Storm"]];
-  const DEFAULT_CONFIG = {
-    solar: { show: true, name: "Solar", color: "#d6a62c" },
-    home: { name: "Home" },
-    grid: { name: "Grid", color: "#cfd3d6" },
-    battery1: { show: true, name: "Battery 1", color: "#4dbd80", face: "#eeeeee" },
-    battery2: { show: true, name: "Battery 2", color: "#4aa5f2", face: "#4b4e54" },
-    ev: { show: false, name: "EV", color: "#9b7bea" },
-    garage: "closed",
-    car: "sedan",
-    car_color: "#3f5566",
-    car_finish: "gloss",
-    offgrid: false,
-    lights: "on",
+  const WEATHER = { clear: "Clear", partly: "Partly cloudy", cloudy: "Cloudy", fog: "Fog", drizzle: "Drizzle", rain: "Rain", heavy: "Heavy rain", snow: "Snow", storm: "Storm" };
+  // The dock's six skies, each standing for its kind.
+  const SKIES = { clear: ["clear"], partly: ["partly", "cloudy"], fog: ["fog"], rain: ["rain", "drizzle", "heavy"], snow: ["snow"], storm: ["storm"] };
+  const LANGUAGES = ["en", "bg", "cs", "da", "de", "el", "es", "et", "fi", "fr", "hr", "hu", "it", "lt", "lv", "nb", "nl", "pl", "pt", "ro", "sk", "sl", "sv"];
+  const LOOK = {
+    solar: { name: "Solar", color: "#d6a62c" }, home: { name: "Home" }, grid: { name: "Grid", color: "#cfd3d6" },
+    battery1: { name: "Battery 1", color: "#4dbd80", face: "#eeeeee" }, battery2: { name: "Battery 2", color: "#4aa5f2", face: "#4b4e54" },
+    ev: { name: "EV", color: "#9b7bea" }, car: "sedan", car_color: "#3f5566", car_finish: "gloss",
   };
-  // Home's other loads in Try it, as shares of the home reading: they are part of it, so never add up to more.
-  const EXTRAS = [["Pool", 0.35], ["A/C", 0.5]];
-  const clone = (o) => JSON.parse(JSON.stringify(o));
-  const today = () => new Date().toISOString().slice(0, 10);
 
-  // A first visit opens on the 3D scene filling the page (the picture where the browser has no WebGL 2); a visitor's
-  // own choices are kept from then on.
   const state = {
-    place: "london", latitude: 51.5072, longitude: -0.1276, zone: "Europe/London",
-    date: today(), minute: 720, weather: "clear", temperature: 15, wind: 0, effects: "auto", theme: "auto", scene: "3d", max: true,
-    power: { solar: 2.2, b1: 0, b2: 0, grid: 0, home: 2.2, b1soc: 64, b2soc: 48, ev: 1.5, evsoc: 62 }, derive: "grid",
-    config: clone(DEFAULT_CONFIG),
+    scene: "", place: "london", latitude: 51.5072, longitude: -0.1276, zone: "Europe/London",
+    date: "2026-06-21", minute: 840, sky: [[0, "clear"]], temp: [14, 25], charge: null, wind: 0,
+    solar: true, battery2: true, ev: false, garage: "closed", lights: "on", offgrid: false,
+    look: clone(LOOK), theme: "", effects: "auto", language: "en", view: "page",
+    hand: null, derive: "grid",  // the readings set by hand (kW and %), and the one worked out from the rest
   };
+  // Only a visitor who changed something finds it again; anyone else sees the scenes play.
+  let mine = false;
   try {
     const saved = JSON.parse(localStorage.getItem(STORE) || "null");
-    if (saved) {
-      for (const k of ["place", "latitude", "longitude", "zone", "weather", "temperature", "wind", "derive", "effects", "theme", "scene", "max"]) if (k in saved) state[k] = saved[k];
-      if (state.derive !== "home") state.derive = "grid";
-      Object.assign(state.power, saved.power || {});
-      const fit = (k, lo, hi) => { state.power[k] = Math.min(hi, Math.max(lo, +state.power[k] || 0)); };
-      fit("solar", 0, 5); fit("b1", -5, 5); fit("b2", -5, 5); fit("ev", -3, 7);  // older saves allowed more
-      for (const part of Object.keys(DEFAULT_CONFIG)) {
-        if (typeof DEFAULT_CONFIG[part] === "string") { if (typeof saved.config?.[part] === "string") state.config[part] = saved.config[part]; }
-        else Object.assign(state.config[part], saved.config?.[part] || {});
+    if (saved?.look && Array.isArray(saved.sky)) {
+      for (const k of Object.keys(state)) if (k in saved && k !== "look") state[k] = saved[k];
+      for (const k of Object.keys(LOOK)) {
+        if (typeof LOOK[k] === "object") Object.assign(state.look[k], saved.look[k]);
+        else if (typeof saved.look[k] === "string") state.look[k] = saved.look[k];
       }
-      if (!state.config.battery1.show) state.config.battery2.show = false;
+      mine = true;
     }
   } catch { /* a private window: start fresh */ }
-  const save = () => {
-    try {
-      const { place, latitude, longitude, zone, weather, temperature, wind, derive, power, config, effects, theme, scene, max } = state;
-      localStorage.setItem(STORE, JSON.stringify({ place, latitude, longitude, zone, weather, temperature, wind, derive, power, config, effects, theme, scene, max }));
-    } catch { /* not kept, still works */ }
-  };
+  let saving = 0;
+  function save() {
+    if (!mine) return;
+    clearTimeout(saving);
+    saving = setTimeout(() => { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch { /* not kept, still works */ } }, 300);
+  }
 
-  // ---------- time zones: local wall time <-> instants, with daylight saving gaps and repeats ----------
-  const formatters = new Map();
+  // ---------- the moment: hours at the place <-> instants, daylight saving included ----------
+  const formats = new Map();
   function parts(zone, ms) {
-    let f = formatters.get(zone);
-    if (!f) {
-      f = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit",
-        day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-      formatters.set(zone, f);
-    }
+    let f = formats.get(zone);
+    if (!f) formats.set(zone, f = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit" }));
     const o = {};
-    for (const p of f.formatToParts(new Date(ms))) o[p.type] = +p.value;
+    for (const p of f.formatToParts(new RealDate(ms))) o[p.type] = +p.value;
     return o;
   }
-  const offset = (zone, ms) => {
+  const ahead = (zone, ms) => {
     const p = parts(zone, ms);
-    return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
+    return RealDate.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) - Math.floor(ms / 1000) * 1000;
   };
-  function localMidnight(zone, y, m, d) {
-    let t = Date.UTC(y, m - 1, d);
-    for (let i = 0; i < 3; i++) t = Date.UTC(y, m - 1, d) - offset(zone, t);
-    return t;
-  }
-  function dayRange() {
-    const [y, m, d] = state.date.split("-").map(Number);
-    const start = localMidnight(state.zone, y, m, d);
-    const next = new Date(Date.UTC(y, m - 1, d + 1));
-    const end = localMidnight(state.zone, next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate());
-    return { start, minutes: Math.max(1, Math.round((end - start) / 60000)) };
-  }
   const validZone = (zone) => { try { new Intl.DateTimeFormat("en", { timeZone: zone }); return true; } catch { return false; } };
-  function clockLabel(ms) {
-    return new Intl.DateTimeFormat("en-GB", { timeZone: state.zone, hour: "2-digit", minute: "2-digit", timeZoneName: "short" }).format(ms);
+  // The real instant it is `minute` minutes past midnight at the place, and the card's own clock for it (this device's
+  // time zone, see demo-hass.js).
+  function moment(minute = state.minute) {
+    const [y, m, d] = state.date.split("-").map(Number), wall = RealDate.UTC(y, m - 1, d, 0, minute);
+    let real = wall;
+    for (let i = 0; i < 3; i++) real = wall - ahead(state.zone, real);
+    return { real, clock: new RealDate(y, m - 1, d, 0, minute).getTime() };
   }
-  function setClock(hh, mm) {
-    const { start, minutes } = dayRange();
-    // The first minute of the day that shows this wall time.
-    for (let m = 0; m < minutes; m++) {
-      const p = parts(state.zone, start + m * 60000);
-      if (p.hour * 60 + p.minute >= hh * 60 + mm) { state.minute = m; return; }
+  const hour = () => state.minute / 60;
+  const sunUp = (ms) => Math.asin(demo.sunAt(ms / 1000, state.latitude, state.longitude).up) * 180 / Math.PI;  // degrees over the horizon
+  // Light by day and dark by night, as a dashboard on automatic would be, unless one of them was chosen.
+  const theme = () => state.theme || (sunUp(moment().real) > -3 ? "light" : "dark");
+  function setDate(ms) {
+    const p = parts(state.zone, ms), two = (n) => String(n).padStart(2, "0");
+    state.date = `${p.year}-${two(p.month)}-${two(p.day)}`;
+    state.minute = Math.floor((p.hour * 60 + p.minute) / 5) * 5;
+  }
+
+  // ---------- the house ----------
+  let behind = 0;
+  const house = demo.create({
+    setting: () => ({ latitude: state.latitude, longitude: state.longitude, behind, sky: state.sky, temp: state.temp, charge: state.charge,
+      wind: state.wind, solar: state.solar, battery2: state.battery2, ev: state.ev }),
+    byHand: () => {
+      if (!state.hand && !state.offgrid) return null;
+      const p = power(), w = (kw) => Math.round(kw * 1000);
+      return { solar: w(p.solar), home: w(p.home), grid: w(p.grid), b1: w(p.b1), b2: w(p.b2), ev: w(p.ev), soc1: p.soc1, soc2: p.soc2, evsoc: p.evsoc,
+        ...Object.fromEntries(extras(p).map((e) => [e.key, e.power])) };
+    },
+  });
+  card.hass = house.hass;
+
+  const tenth = (v) => Math.round(v * 10) / 10 || 0;
+  // The readings now, in kW. They always add up, as in a real house: what comes in (solar, the batteries and the car
+  // giving out, the grid importing) is what goes out. Set by hand, one is worked out from the rest: the grid, or the
+  // home once the grid was moved.
+  function power() {
+    const r = house.readings(), p = { ...r };
+    for (const k of ["solar", "home", "grid", "b1", "b2", "ev", "pool", "ac", "heat"]) p[k] = r[k] / 1000;
+    if (state.hand) Object.assign(p, state.hand);
+    if (!state.solar) p.solar = 0;
+    if (!state.battery2) p.b2 = 0;
+    if (!state.ev) p.ev = 0;
+    if (state.offgrid) {  // the batteries carry what the sun does not, and take what it has to spare
+      p.grid = 0;
+      if (state.hand) p.home = Math.max(0, tenth(p.solar + p.b1 + p.b2 - p.ev));
+      else {
+        p.ev = 0;
+        const give = p.home - p.solar, share = state.battery2 ? p.soc1 / Math.max(1, p.soc1 + p.soc2) : 1;
+        p.b1 = tenth(give * share); p.b2 = tenth(give - p.b1);
+      }
+    } else if (state.hand) {
+      const net = p.solar + p.b1 + p.b2 - p.ev;
+      if (state.derive === "grid") p.grid = tenth(p.home - net);
+      else {
+        p.home = Math.max(0, tenth(net + p.grid));
+        if (net + p.grid < 0) p.grid = tenth(-net);  // more than the home could take: the rest goes out to the street
+      }
     }
-    state.minute = minutes - 1;
+    return p;
+  }
+  // The home's other loads: part of its reading, so never more than it.
+  function extras(p) {
+    const list = house.extras(), sum = list.reduce((a, k) => a + p[k], 0), fit = sum ? Math.min(1, .85 * p.home / sum) : 1;
+    return list.map((key) => ({ key, name: demo.EXTRAS[key], entity: demo.SENSORS[key], power: Math.round(tenth(p[key] * fit) * 1000) }));
   }
 
   // ---------- the card ----------
-  const names = () => ({ b1: state.config.battery1.name, b2: state.config.battery2.name, solar: state.config.solar.name,
-    grid: state.config.grid.name, ev: state.config.ev.name });
-
-  // With pretend sensors (demo-hass.js), so a tap on a reading opens the details popover with its charts.
-  const withSensors = window.EnergyFlowDemoHass?.withSensors ?? ((c) => c);
+  // The page view needs the 3D scene, which the card's ⚙ menu can turn off on a device.
+  const view = () => narrow.matches ? "phone" : card.devicePrefs?.scene !== "2d" && state.view === "page" ? "page" : "card";
   function cardConfig() {
-    // the car is chosen with the EV: without it the garage holds the default saloon
-    return withSensors({ preview: true, ...clone(state.config), car: state.config.ev.show ? state.config.car : "sedan",
-      effects: state.effects, theme: state.theme, scene: state.scene, daily_charts: true, fill: !!state.max });
+    const named = (key) => {
+      const { name, ...rest } = state.look[key];
+      return name === LOOK[key].name && state.language !== "en" ? rest : { name, ...rest };  // else in the card's language
+    };
+    const { car, car_color, car_finish } = state.look, show = view();
+    return demo.withSensors({
+      preview: true, scene: "3d", effects: state.effects, theme: theme(), language: state.language,
+      fill: show === "page", daily_charts: show !== "card",
+      solar: { ...named("solar"), show: state.solar }, home: named("home"), grid: named("grid"),
+      battery1: { ...named("battery1"), show: true }, battery2: { ...named("battery2"), show: state.battery2 }, ev: { ...named("ev"), show: state.ev },
+      garage: state.garage, lights: state.lights, offgrid: state.offgrid, car: state.ev ? car : "sedan", car_color, car_finish,
+    }, state.latitude, house.extras());
   }
-  if (window.EnergyFlowDemoHass) {
-    card.hass = window.EnergyFlowDemoHass.create({
-      place: () => ({ latitude: state.latitude, longitude: state.longitude }),
-      live: () => {
-        const p = state.power, c = activeConfig(), w = (kw) => Math.round(kw * 1000), ev = evLive();
-        return { solar: w(p.solar), home: w(p.home), grid: w(p.grid), b1: w(p.b1), b2: c.battery2.show ? w(p.b2) : null,
-          soc1: p.b1soc, soc2: c.battery2.show ? p.b2soc : null, ev: ev ? w(p.ev) : null, evsoc: ev ? p.evsoc : null };
-      },
-    });
-  }
-
-  // The readings always add up, as in a real house: what comes in (solar, batteries giving out, the car giving out,
-  // the grid importing) is what goes out (home, batteries and the car charging, the grid exporting). One reading is
-  // worked out from the rest: the grid, always there to give or take, or home right after the grid is moved. The
-  // showcase sets its own.
-  // the car has a reading: its sensor switched on (the garage open or not)
-  const evLive = () => !!activeConfig().ev?.show;
-  function balance() {
-    const p = state.power, c = activeConfig();
-    if (!state.derive) return;
-    // net power from solar, the batteries and the car (the car takes + or gives −)
-    const net = (c.solar.show ? p.solar : 0) + (c.battery1.show ? p.b1 : 0) + (c.battery2.show ? p.b2 : 0) - (evLive() ? p.ev : 0);
-    if (c.offgrid) {
-      p.grid = 0;
-      p.home = Math.max(0, +net.toFixed(1));
-    } else if (state.derive === "grid") p.grid = +(p.home - net).toFixed(1);
-    else {
-      p.home = Math.max(0, +(net + p.grid).toFixed(1));
-      if (net + p.grid < 0) p.grid = +(-net).toFixed(1);  // more than home could take: the rest goes out to the street
-    }
-  }
-
+  let configured = "", skyKey = "", asking = 0;
   function render() {
-    balance();
-    const { start, minutes } = dayRange();
-    state.minute = Math.max(0, Math.min(state.minute, minutes - 1));
-    const instant = start + state.minute * 60000;
-    const minute = $("minute");
-    minute.max = minutes - 1;
-    minute.value = state.minute;
-    const label = clockLabel(instant);
-    $("clock").textContent = label;
-    minute.setAttribute("aria-valuetext", label);
-    const sky = EnergyFlowSky(state.latitude, state.longitude, instant);
-    const sun = sky.sun.altitude;
-    $("sky-status").textContent = show.timer ? "Showcase" : sun > 6 ? "Daylight" : sun > -0.27 ? "Low sun" : sun > -12 ? "Twilight" : "Night";
-    const w = (kw) => Math.round(kw * 1000);
-    const p = state.power;
+    const { real, clock } = moment();
+    behind = (real - clock) / 1000;
+    demo.setNow(clock);
+    // Another sky, place or day: the forecast is asked for again, once the slider rests.
+    const key = JSON.stringify([state.sky, state.temp, state.wind, state.latitude, state.longitude, state.date, state.solar]);
+    if (key !== skyKey) {
+      skyKey = key;
+      clearTimeout(asking);
+      asking = setTimeout(() => {
+        card.popup.resetWeather();
+        if (card.timeline) card.timeline.forecastAt = 0;
+        card.render();
+      }, configured ? 160 : 0);
+    }
+    layout();
+    // The day's charts are read again from the house, up to the moment pictured.
+    card.timeline?.cache.clear();
+    const p = power(), w = (kw) => Math.round(kw * 1000), kind = house.weatherAt(hour());
     card.preview({
-      solar: w(p.solar), home: w(p.home), grid: w(p.grid),
-      battery1: { power: w(p.b1), soc: p.b1soc }, battery2: { power: w(p.b2), soc: p.b2soc },
-      weather: state.weather, temperature: state.temperature, sky, time: instant,
-      wind: state.wind ? { speed: state.wind / 3.6, from: 270 } : null,
-      ev: evLive() ? w(p.ev) : null, evSoc: evLive() ? p.evsoc : null,
-      extras: (show.config ? SHOWCASE[show.index].extras || [] : EXTRAS)
-        .map(([name, share]) => ({ name, power: w(Math.round(p.home * share * 10) / 10) })),
+      solar: w(p.solar), home: w(p.home), grid: w(p.grid), battery1: { power: w(p.b1), soc: p.soc1 }, battery2: { power: w(p.b2), soc: p.soc2 },
+      ev: state.ev ? w(p.ev) : null, evSoc: state.ev ? p.evsoc : null, extras: extras(p), offgrid: state.offgrid,
+      weather: kind, temperature: Math.round(house.temperatureAt(hour())), wind: state.wind ? { speed: state.wind / 3.6, from: 270 } : null,
+      sky: window.EnergyFlowSky(state.latitude, state.longitude, real), time: clock,
     });
-    for (const b of $("weather").children) b.setAttribute("aria-pressed", b.dataset.key === state.weather);
-    for (const b of $("effects").children) b.setAttribute("aria-pressed", b.dataset.key === state.effects);
-    for (const b of $("theme").children) b.setAttribute("aria-pressed", b.dataset.key === state.theme);
-    for (const b of $("scene").children) b.setAttribute("aria-pressed", b.dataset.key === state.scene);
-    syncMax();
-    $("orbit").hidden = state.scene !== "3d";
-    $("temperature").value = state.temperature;
-    $("temperature-out").textContent = `${state.temperature} °C`;
-    $("wind").value = state.wind || 0;
-    $("wind-out").textContent = state.wind ? `${state.wind} km/h` : "Calm";
-    syncWeather();
-    syncPower();
-    $("yaml").textContent = yaml();
-    if (!show.timer) save();
+    sync(p, kind);
+    save();
+    sampleSoon();
+  }
+  function configure() {
+    const config = cardConfig(), key = JSON.stringify(config);
+    if (key === configured) return;
+    configured = key;
+    card.setConfig(config);
   }
 
-  // a tap on the shutter or the window in the picture
-  card.addEventListener("energy-flow-toggle", ({ detail: { part, on } }) => {
-    if (show.timer) return;
-    if (part === "garage") state.config.garage = on ? "open" : "closed";
-    if (part === "lights") state.config.lights = on ? "on" : "off";
-    applyConfig();
-  });
-  function applyConfig() {
-    card.setConfig(cardConfig());
-    buildPower();
-    buildCases();
+  // Where everything stands: the card fills the window between the bar and the dock, or is a card on a page.
+  function layout() {
+    const show = view(), foot = $("dock").offsetHeight + 2 * parseFloat(getComputedStyle(root).getPropertyValue("--gap"));
+    body.dataset.view = show;
+    root.style.setProperty("--foot", `${foot}px`);
+    const room = !$("panel").hidden && !narrow.matches && innerHeight > 560 ? "calc(var(--side) + var(--gap))" : "0px";
+    root.style.setProperty("--room", room);
+    card.style.setProperty("--efc-fill-room", room === "0px" ? "0px" : `${$("panel").offsetWidth + 16}px`);
+    card.style.setProperty("--efc-fill-foot", show === "page" ? `${foot}px` : "0px");
+    configure();
+    body.classList.toggle("charts", card.dailyEnabled());
+    // A card's charts at full height: the page scrolls, never the charts inside it.
+    if (card.timelineHost) card.timelineHost.style.height = show === "page" ? "" : state.ev ? "600px" : "510px";
+    card.syncFill();
+  }
+
+  // ---------- the page takes its colours from the scene ----------
+  let sampler = null, sampleTimer = 0;
+  const mix = (px) => [0, 1, 2].map((c) => { let s = 0; for (let i = c; i < px.length; i += 4) s += px[i]; return Math.round(s / (px.length / 4)); });
+  const bright = ([r, g, b]) => (.2126 * r + .7152 * g + .0722 * b) / 255;
+  let sky = null, far = null, ground = null, across = "", pale = true, tinted = false;
+  function sample() {
+    const scene = card.view?.scene, W = 16, H = 32;
+    if (!scene?.ready || document.hidden) return false;
+    sampler ??= Object.assign(document.createElement("canvas"), { width: W, height: H }).getContext("2d", { willReadFrequently: true });
+    if (!scene.capture(sampler, W, H)) return false;
+    const top = sampler.getImageData(0, 0, W, 2).data, foot = sampler.getImageData(0, H - 2, W, 2).data;
+    if (!top[3]) return false;
+    sky = mix(top);
+    const under = mix(foot);  // drifting clouds alone are no reason to repaint the page
+    if (!ground || under.some((c, i) => Math.abs(c - ground[i]) > 3)) ground = under;
+    // the bar above the picture on a phone goes on with the sky, brighter towards the sun
+    const bands = Array.from({ length: W }, (_, i) => mix(Array.from({ length: 8 }, (_, k) => top[(k < 4 ? 0 : W * 4) + i * 4 + k % 4])));
+    across = `linear-gradient(90deg, ${bands.map((c, i) => `rgb(${c.join(" ")}) ${((i + .5) / W * 100).toFixed(1)}%`).join(", ")})`;
+    bands.sort((a, b) => bright(a) - bright(b));
+    far = bands[0];
+    pale = bright(bands[W / 4]) > .55;  // the words over it stand clear of the sun
+    paint();
+    return true;
+  }
+  function paint() {
+    const light = !!card.light, tone = light ? "light" : "dark";
+    // from light to dark or back, what was read off the scene no longer goes with it
+    if (root.dataset.tone !== tone) { sky = ground = null; for (const k of ["--ground", "--sky", "--sky-top"]) root.style.removeProperty(k); }
+    root.dataset.tone = tone;
+    root.dataset.sky = view() === "card" || !sky ? tone : pale ? "light" : "dark";
+    // the ground's own colour, as light or as dark as the words on it need
+    const colour = (c) => `rgb(${c.join(" ")})`, at = ground && bright(ground);
+    const floor = ground && (light && at < .76 ? ground.map((c) => Math.round(c + (255 - c) * (.76 - at) / (1 - at))) : !light && at > .3 ? ground.map((c) => Math.round(c * .3 / at)) : ground);
+    if (floor) root.style.setProperty("--ground", colour(floor));
+    if (sky) { root.style.setProperty("--sky", across); root.style.setProperty("--sky-top", colour(far)); }
+    // on a phone the card has no edge: it stands on the page's ground
+    if (view() === "phone" && floor) {
+      tinted = true;
+      card.picture.style.background = colour(floor);
+      card.style.setProperty("--efc-background", colour(floor));
+    } else if (tinted) { tinted = false; card.light = null; card.applyTheme(); }
+    const old = document.querySelector("meta[name=theme-color]"), theme = view() === "card" || !sky ? (light ? "#eceef1" : "#111214") : colour(sky);
+    if (old.content !== theme) { const meta = old.cloneNode(); meta.content = theme; old.replaceWith(meta); }  // iOS misses a change in place
+  }
+  // A frame is asked for and comes a moment later, so each look takes two tries; quick after a change, then now and then.
+  let looks = [];
+  function sampleSoon() {
+    paint();
+    const at = performance.now();
+    looks = [150, 600, 1400, 2600].map((d) => at + d);
+    if (!sampleTimer) look();
+  }
+  function look() {
+    const at = performance.now(), due = !looks.length || at >= looks[0];
+    const done = due && sample();
+    if (done) while (looks.length && looks[0] <= performance.now()) looks.shift();
+    sampleTimer = setTimeout(look, done && !looks.length ? 5000 : 120);
+  }
+
+  // ---------- playing ----------
+  const play = { on: false };
+  function setScene(key) {
+    const s = SCENES.find((x) => x.key === key) || SCENES[0];
+    Object.assign(state, { scene: s.key, place: "london", latitude: 51.5072, longitude: -0.1276, zone: "Europe/London",
+      date: `2026-${String(s.month).padStart(2, "0")}-${String(s.day).padStart(2, "0")}`, minute: s.clock[0] * 60 + s.clock[1],
+      sky: s.sky, temp: s.temp, charge: s.charge, wind: s.wind, solar: true, battery2: s.battery2, ev: s.ev, garage: s.garage,
+      lights: "on", offgrid: false, hand: null });
+    showPlace();
+    buildParts();
     render();
   }
-
-  // ---------- scene ----------
-  const placeSelect = $("place");
-  for (const [key, label] of PLACES) placeSelect.add(new Option(label, key));
-  placeSelect.add(new Option("My location", "here"));
-  placeSelect.add(new Option("Custom…", "custom"));
-  for (const zone of ["UTC", ...(Intl.supportedValuesOf?.("timeZone") ?? [])]) $("zones").append(new Option(zone));
-
-  function showPlace() {
-    placeSelect.value = state.place;
-    $("custom-place").hidden = state.place !== "custom";
-    $("latitude").value = state.latitude;
-    $("longitude").value = state.longitude;
-    $("zone").value = state.zone;
+  function setPlay(on) {
+    play.on = on;
+    $("dock").classList.toggle("playing", on);
+    $("play").setAttribute("aria-pressed", on);
+    $("play").setAttribute("aria-label", on ? "Pause" : "Play the scenes");
+    $("play").title = on ? "Pause" : "Play the scenes";
   }
-  placeSelect.addEventListener("change", () => {
-    const key = placeSelect.value;
-    const place = PLACES.find((p) => p[0] === key);
+  // Someone took hold of the demo: it stops, and from here what is shown is theirs.
+  let told = false;
+  function take() {
+    if (play.on) setPlay(false);
+    mine = true;
+    if (told) return;
+    told = true;
+    toast("Tap a reading for its history, or the sky, the garage or the window.");
+  }
+  let toasting = 0;
+  function toast(text) {
+    clearTimeout(toasting);
+    $("toast").textContent = text;
+    $("toast").hidden = false;
+    toasting = setTimeout(() => { $("toast").hidden = true; }, 6000);
+  }
+  for (const s of SCENES) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.key = s.key;
+    b.title = s.note;
+    b.innerHTML = `<span class="long">${s.title}</span><span class="short">${{ summer: "Summer", snow: "Snow", rain: "Rain" }[s.key]}</span>`;
+    b.onclick = () => { setPlay(false); setScene(s.key); };
+    // the line under the scene's name is its clock
+    b.addEventListener("animationend", () => { if (play.on) setScene(SCENES[(SCENES.indexOf(s) + 1) % SCENES.length].key); });
+    $("scenes").append(b);
+  }
+  $("play").onclick = () => {
+    const on = !play.on;
+    setPlay(on);
+    if (on) setScene(state.scene || SCENES[0].key);
+  };
+  // It waits while the scene loads or is out of sight, and while someone looks into a chart.
+  let seen = true;
+  new IntersectionObserver((records) => { seen = records.at(-1).intersectionRatio > .3; }, { threshold: [0, .3, .6] }).observe($("top"));
+  setInterval(() => {
+    const t = card.timeline;
+    $("dock").classList.toggle("held", !seen || !!card.view?.loader || !!card.popup?.shown || !!card.menuOpen || !!(t?.active || t?.drag || t?.moving || t?.offset || t?.inspect != null));
+  }, 300);
+
+  // ---------- the dock ----------
+  const button = (box, key, label, press, html) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.key = key;
+    if (html) { b.className = "icon"; b.innerHTML = html; b.title = label; b.setAttribute("aria-label", label); } else b.textContent = label;
+    b.onclick = press;
+    box.append(b);
+    return b;
+  };
+  const press = (box, key) => { for (const b of box.children) b.setAttribute("aria-pressed", b.dataset.key === key); };
+  let frame = 0;
+  const soon = () => { frame ||= requestAnimationFrame(() => { frame = 0; render(); }); };  // sliders: once a frame
+
+  $("minute").addEventListener("input", () => {
+    take();
+    state.minute = +$("minute").value;
+    state.hand = null;  // the readings follow the day again
+    if (card.timeline?.offset) card.timeline.offset = 0;
+    soon();
+  });
+  function setWeather(kind) {
+    take();
+    // The temperature follows where it would make no sense: snow melts, rain freezes.
+    const now = house.temperatureAt(hour()), to = kind === "snow" && now > 1 ? -2 : ["drizzle", "rain", "heavy", "storm"].includes(kind) && now < 2 ? 8 : now;
+    state.sky = [[0, kind]];
+    state.temp = state.temp.map((t) => t + to - now);
+    render();
+  }
+  for (const key of Object.keys(SKIES)) button($("skies"), key, WEATHER[key], () => setWeather(key), `<svg><use href="#i-${key}"/></svg>`);
+  for (const [key, label] of Object.entries(WEATHER)) button($("weather"), key, label, () => setWeather(key));
+  for (const b of $("views").children) {
+    b.dataset.key = b.dataset.view;
+    b.removeAttribute("data-view");
+    b.onclick = () => {
+      state.view = b.dataset.key;
+      // the card's ⚙ menu may have the 3D scene off on this device: the page needs it
+      if (state.view === "page" && card.effectiveScene() !== "3d") devicePref("scene");
+      render();
+    };
+  }
+  function devicePref(name) {
+    try {
+      const prefs = JSON.parse(localStorage.getItem(PREFS) || "{}");
+      delete prefs[name];
+      localStorage.setItem(PREFS, JSON.stringify(prefs));
+    } catch { /* nothing kept */ }
+    window.dispatchEvent(new Event(PREFS));  // the card reads them again
+  }
+  window.addEventListener(PREFS, () => requestAnimationFrame(render));
+
+  // ---------- customise ----------
+  const TABS = ["scene", "energy", "look"];
+  function tab(name) {
+    for (const t of TABS) {
+      $(`tab-${t}`).setAttribute("aria-selected", t === name);
+      $(`tab-${t}`).tabIndex = t === name ? 0 : -1;
+      $(`pane-${t}`).hidden = t !== name;
+    }
+  }
+  for (const [i, t] of TABS.entries()) {
+    $(`tab-${t}`).onclick = () => tab(t);
+    $(`tab-${t}`).onkeydown = (e) => {
+      const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key];
+      if (step) { const next = TABS[(i + step + 3) % 3]; tab(next); $(`tab-${next}`).focus(); }
+    };
+  }
+  function openPanel(open) {
+    if (open === !$("panel").hidden) return;
+    $("panel").hidden = !open;
+    body.classList.toggle("open", open);
+    $("customise").setAttribute("aria-expanded", open);
+    if (open) {
+      setPlay(false);
+      // on a phone the readings stay in sight above the sheet
+      if (narrow.matches) {
+        const box = card.getBoundingClientRect(), readings = box.top + scrollY + box.width * 1408 / 1170 * .9;
+        window.scrollTo({ top: Math.max(0, Math.min(box.top + scrollY, readings - innerHeight * .46)), behavior: calm.matches ? "auto" : "smooth" });
+      }
+      $("close").focus({ preventScroll: true });
+    } else $("customise").focus({ preventScroll: true });
+    render();
+  }
+  $("customise").onclick = () => openPanel($("panel").hidden);
+  $("close").onclick = () => openPanel(false);
+  $("panel").addEventListener("keydown", (e) => { if (e.key === "Escape") openPanel(false); });
+  document.querySelector(".top nav [href='#install']").addEventListener("click", () => openPanel(false));
+
+  // place, date, temperature, wind
+  for (const [key, label] of PLACES) $("place").add(new Option(label, key));
+  $("place").add(new Option("My location", "here"));
+  $("place").add(new Option("Another place…", "custom"));
+  for (const zone of ["UTC", ...(Intl.supportedValuesOf?.("timeZone") ?? [])]) $("zones").append(new Option(zone));
+  function showPlace() {
+    $("place").value = state.place;
+    $("custom-place").hidden = state.place !== "custom";
+    for (const k of ["latitude", "longitude", "zone"]) $(k).value = state[k];
+  }
+  $("place").addEventListener("change", () => {
+    take();
+    state.place = $("place").value;
+    const place = PLACES.find(([key]) => key === state.place);
     if (place) [, , state.latitude, state.longitude, state.zone] = place;
-    if (key === "here") {
-      navigator.geolocation?.getCurrentPosition((pos) => {
-        state.latitude = +pos.coords.latitude.toFixed(4);
-        state.longitude = +pos.coords.longitude.toFixed(4);
+    if (state.place === "here") {
+      navigator.geolocation?.getCurrentPosition(({ coords }) => {
+        state.latitude = +coords.latitude.toFixed(2);
+        state.longitude = +coords.longitude.toFixed(2);
         state.zone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
         showPlace();
         render();
-      }, () => { $("sky-status").textContent = "Location not shared"; });
+      }, () => { state.place = "custom"; showPlace(); toast("Your location was not shared. Set it here instead."); });
     }
-    state.place = key;
     showPlace();
     render();
   });
-  for (const id of ["latitude", "longitude"]) {
+  for (const [id, limit] of [["latitude", 90], ["longitude", 180]]) {
     $(id).addEventListener("change", () => {
-      const v = Number($(id).value), limit = id === "latitude" ? 90 : 180;
-      if (Number.isFinite(v) && Math.abs(v) <= limit) { state[id] = v; render(); } else showPlace();
+      const v = parseFloat($(id).value);
+      if (Math.abs(v) <= limit) { state[id] = v; render(); } else showPlace();
     });
   }
-  $("zone").addEventListener("change", () => {
-    const zone = $("zone").value.trim();
-    if (validZone(zone)) { state.zone = zone; render(); } else showPlace();
+  $("zone").addEventListener("change", () => { const z = $("zone").value.trim(); if (z && validZone(z)) { state.zone = z; render(); } else showPlace(); });
+  $("date").addEventListener("change", () => { if ($("date").value) { take(); state.date = $("date").value; state.charge = null; render(); } });
+  $("now").onclick = () => { take(); setDate(RealDate.now()); state.charge = null; state.hand = null; render(); };
+  $("temperature").addEventListener("input", () => {
+    take();
+    const by = +$("temperature").value - Math.round(house.temperatureAt(hour()));
+    state.temp = state.temp.map((t) => t + by);
+    soon();
   });
+  $("wind").addEventListener("input", () => { take(); state.wind = +$("wind").value; soon(); });
 
-  for (const [key, label] of WEATHER) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.textContent = label;
-    b.dataset.key = key;
-    b.onclick = () => { state.weather = key; render(); };
-    $("weather").append(b);
-  }
-  for (const [key, label] of [["auto", "Auto"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]]) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.textContent = label;
-    b.dataset.key = key;
-    b.onclick = () => { state.effects = key; card.setConfig(cardConfig()); render(); };
-    $("effects").append(b);
-  }
-  for (const [key, label] of [["auto", "Auto"], ["dark", "Dark"], ["light", "Light"]]) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.textContent = label;
-    b.dataset.key = key;
-    b.onclick = () => { state.theme = key; card.setConfig(cardConfig()); render(); };
-    $("theme").append(b);
-  }
-  // The scene chips set the card's `scene`; a device's own choice in the ⚙ menu outranks it, so it is dropped here.
-  for (const [key, label] of [["2d", "Picture"], ["3d", "3D (beta)"]]) {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.textContent = label;
-    b.dataset.key = key;
-    b.onclick = () => {
-      state.scene = key;
-      try {
-        const prefs = JSON.parse(localStorage.getItem(DEVICE_PREFS) || "{}");
-        if ("scene" in prefs) {
-          delete prefs.scene;
-          localStorage.setItem(DEVICE_PREFS, JSON.stringify(prefs));
-          window.dispatchEvent(new Event(DEVICE_PREFS));
-        }
-      } catch { /* nothing kept */ }
-      card.setConfig(cardConfig());
-      render();
-    };
-    $("scene").append(b);
-  }
-  // Turn and tilt the 3D house past the pointer's parallax; not kept, so the card starts at rest next time.
-  function orbit() {
-    const turn = +$("turn").value, tilt = +$("tilt").value;
-    $("turn-out").textContent = `Turn ${turn}°`;
-    $("tilt-out").textContent = `Tilt ${tilt}°`;
-    card.view?.orbit?.(turn || tilt ? turn : null, tilt);
-  }
-  for (const id of ["turn", "tilt"]) $(id).addEventListener("input", orbit);
-  $("orbit-reset").addEventListener("click", () => { $("turn").value = $("tilt").value = 0; orbit(); });
-  // Fill the page, as Home does on a dashboard (lab.css): the card across the window behind the controls, its box at
-  // the left beside them and the 3D scene on all round (the card's own fill). Only with the 3D scene: the picture has
-  // nothing to fill with, so the button goes away while it shows, and the choice waits for the scene. Which one shows
-  // is the device's choice in the card's ⚙ menu if it made one, so the page follows that too.
-  function syncMax() {
-    const scene = (card.effectiveScene?.() ?? state.scene) === "3d", on = scene && !!state.max, button = $("maximise");
-    button.hidden = !scene;
-    document.body.classList.toggle("maximised", on);
-    document.body.classList.toggle("daily", card.dailyEnabled());
-    button.setAttribute("aria-pressed", on);
-    button.title = on ? "Back to the card" : "Fill the page";
-    button.setAttribute("aria-label", button.title);
-    placePhone();
-  }
-  // On a phone the scene goes on under a bar of the title and the mode switch (the card keeps it: --efc-fill-top), its
-  // box across the screen just below; the controls start a little under the box's readings, the last row of which ends
-  // at .88 of its height (the picture's own layout), over the ground below.
-  const phone = matchMedia("(max-width: 860px)");
-  function placePhone() {
-    const body = document.body, on = body.classList.contains("maximised") && phone.matches;
-    const was = card.style.getPropertyValue("--efc-fill-top");
-    if (!on) {
-      card.style.removeProperty("--efc-fill-top");
-      for (const name of ["--lab-bar", "--lab-under"]) body.style.removeProperty(name);
-    } else {
-      const mode = document.querySelector(".mode").getBoundingClientRect().bottom + scrollY, bar = Math.round(mode + 10);
-      card.style.setProperty("--efc-fill-top", `${bar}px`);
-      body.style.setProperty("--lab-bar", `${bar}px`);
-      card.syncFill?.();
-      // the box as the card has laid it out (a little in from the left, so a little less tall than the screen is wide)
-      const box = parseFloat(card.style.getPropertyValue("--efc-box-h")) || card.clientWidth * 1408 / 1170;
-      const gap = parseFloat(getComputedStyle(document.querySelector(".lab")).rowGap) || 0;
-      const bottom = card.dailyEnabled() ? card.offsetHeight : bar + box * .88;
-      body.style.setProperty("--lab-under", `${Math.max(0, Math.round(bottom + 18 - mode - gap))}px`);
-    }
-    if (!on && was) card.syncFill?.();
-  }
-  phone.addEventListener("change", placePhone);
-  window.addEventListener("resize", placePhone);
-  function maximise(on) {
-    state.max = on;
-    syncMax();
-    card.setConfig(show.config ? showcaseConfig() : cardConfig());
-    render();
-  }
-  $("maximise").addEventListener("click", () => maximise(!state.max));
-  window.addEventListener("energy-flow-card.prefs", () => requestAnimationFrame(() => {
-    syncMax();
-    $("yaml").textContent = yaml();
-  }));
-  // Weather on or off: the device's own choice, the one the card's ⚙ menu makes with its Weather switch, so the switch
-  // on the Weather heading and that one stay the same. Off, the card shows a clear sky without temperature or wind, so
-  // the weather's controls rest.
-  const DEVICE_PREFS = "energy-flow-card.prefs";
-  function syncWeather() {
-    const on = card.effectiveWeatherEnabled?.() ?? true;
-    $("weather-on").checked = on;
-    $("weather-group").classList.toggle("off", !on);
-    for (const el of $("weather-group").querySelectorAll("button, input")) el.disabled = !on;
-  }
-  // a click on the switch is not one on its heading, which would open or close the panel
-  $("weather-on").addEventListener("click", (e) => e.stopPropagation());
-  $("weather-on").addEventListener("change", () => {
-    try {
-      const prefs = JSON.parse(localStorage.getItem(DEVICE_PREFS) || "{}");
-      prefs.weather = $("weather-on").checked;
-      localStorage.setItem(DEVICE_PREFS, JSON.stringify(prefs));
-    } catch { /* nothing kept */ }
-    window.dispatchEvent(new Event(DEVICE_PREFS));  // the card reads it again
-    syncWeather();
-  });
-  window.addEventListener(DEVICE_PREFS, () => requestAnimationFrame(syncWeather));
-  $("temperature").addEventListener("input", () => { state.temperature = +$("temperature").value; render(); });
-  $("wind").addEventListener("input", () => { state.wind = +$("wind").value; render(); });
-
-  $("date").value = state.date;
-  $("date").addEventListener("change", () => {
-    if (!$("date").value) return;
-    const p = parts(state.zone, dayRange().start + state.minute * 60000);
-    state.date = $("date").value;
-    setClock(p.hour, p.minute);
-    render();
-  });
-  $("minute").addEventListener("input", () => { state.minute = +$("minute").value; render(); });
-  $("now").addEventListener("click", () => {
-    const p = parts(state.zone, Date.now());
-    state.date = `${p.year}-${String(p.month).padStart(2, "0")}-${String(p.day).padStart(2, "0")}`;
-    $("date").value = state.date;
-    setClock(p.hour, p.minute);
-    render();
-  });
-
-  // ---------- showcase: three looped scenes that show what the card can be made to look like ----------
-  // Plays on its own like a shop display. It borrows the scene and the card's config while it runs and gives back
-  // the visitor's own when stopped; anything in the sidebar or on the timeline stops it.
-  const SHOWCASE = [
-    {
-      title: "Out of the box", note: "summer afternoon, solar charging both batteries and exporting",
-      config: DEFAULT_CONFIG, date: "2026-06-21", clock: [14, 0], weather: "clear", temperature: 24, wind: 0,
-      power: { solar: 4.8, b1: -1.4, b2: -1.0, grid: -0.2, home: 2.2, b1soc: 72, b2soc: 85 },
-      extras: EXTRAS,  // pool 0.8 and A/C 1.1 of home's 2.2 kW
-    },
-    {
-      title: "Your colours", note: "a December evening in the snow under a waxing crescent, decorations up",
-      config: {
-        solar: { show: true, name: "Solar", color: "#e0a030" }, home: { name: "Home" },
-        grid: { name: "Grid", color: "#aab3bc" },
-        battery1: { show: true, name: "Battery 1", color: "#3fa796", face: "#3a3d42" },
-        battery2: { show: true, name: "Battery 2", color: "#5b8def", face: "#c9ccd1" },
-      },
-      date: "2026-01-23", clock: [17, 30], weather: "snow", temperature: -3, wind: 0,
-      power: { solar: 0, b1: 1.6, b2: 0.6, grid: 0.4, home: 2.6, b1soc: 58, b2soc: 41 },
-    },
-    {
-      title: "Just one battery", note: "a rainy night, cheap-rate grid power filling the battery and charging the car",
-      config: {
-        ...DEFAULT_CONFIG,
-        battery1: { show: true, name: "Battery 1", color: "#4f9fe0", face: "#d9dde2" },
-        battery2: { ...DEFAULT_CONFIG.battery2, show: false },
-        ev: { ...DEFAULT_CONFIG.ev, show: true },
-        garage: "open",
-      },
-      date: "2026-10-24", clock: [2, 30], weather: "rain", temperature: 9, wind: 20,
-      power: { solar: 0, b1: -3.0, b2: 0, grid: 7.1, home: 0.4, b1soc: 34, b2soc: 0, ev: 3.7, evsoc: 48 },  // grid: battery 3.0 + home 0.4 + car 3.7
-    },
+  // ---------- energy ----------
+  // Each a moment that makes sense: [label, hour, readings in kW, more]. Without readings the house runs as it would.
+  const CASES = [
+    ["Sun runs the home", 11, { solar: 2.2, home: 2.2, b1: 0, b2: 0 }],
+    ["Sun fills the batteries", 12, { solar: 4.8, home: 1.2, b1: -1.8, b2: -1.8, soc1: 46, soc2: 52 }],
+    ["Exporting to the grid", 14, { solar: 5, home: 1.1, b1: 0, b2: 0, soc1: 100, soc2: 100 }],
+    ["Batteries at night", 21, { solar: 0, home: 1.8, b1: 1, b2: .8, soc1: 68, soc2: 61 }],
+    ["Cheap night power", 2, { solar: 0, home: .4, b1: -3, b2: -3, soc1: 42, soc2: 38 }],
+    ["Grid only", 22, { solar: 0, home: 1.6, b1: 0, b2: 0, soc1: 10, soc2: 10 }],
+    ["Power cut", 19.5, { solar: 0, home: 1.4, b1: .8, b2: .6, soc1: 74, soc2: 69 }, { offgrid: true }],
+    ["Car charging", 1, { solar: 0, home: .4, b1: 0, b2: 0, ev: 7, evsoc: 48, soc1: 90, soc2: 90 }, { ev: true, garage: "open" }],
+    ["Car runs the home", 20, { solar: 0, home: 1.9, b1: 0, b2: 0, ev: -1.9, evsoc: 71, soc1: 12, soc2: 12 }, { ev: true, garage: "open" }],
   ];
-  const SHOW_FOR = 9000;  // ms per scene
-  const show = { timer: null, index: 0, saved: null, config: null };
-  const activeConfig = () => show.config || state.config;
-  const showcaseConfig = () => withSensors({ preview: true, ...clone(show.config), scene: state.scene,
-    daily_charts: true, fill: !!state.max });
-
-  function showScene(i) {
-    show.index = i % SHOWCASE.length;
-    const scene = SHOWCASE[show.index];
-    show.config = clone(scene.config);
-    card.setConfig(showcaseConfig());
-    state.date = scene.date;
-    $("date").value = state.date;
-    state.weather = scene.weather;
-    state.temperature = scene.temperature;
-    state.wind = scene.wind;
-    Object.assign(state.power, scene.power);
-    state.derive = null;
-    setClock(...scene.clock);
-    render();
-  }
-
-  function startShowcase() {
-    if (show.timer) return;
-    const { place, latitude, longitude, zone, date, minute, weather, temperature, wind, derive, power } = state;
-    show.saved = clone({ place, latitude, longitude, zone, date, minute, weather, temperature, wind, derive, power });
-    Object.assign(state, { place: "london", latitude: 51.5072, longitude: -0.1276, zone: "Europe/London" });
-    showScene(0);
-    show.timer = setInterval(() => {
-      const daily = card.timeline;
-      if (!card.popup?.shown && !daily?.active && !daily?.drag && !daily?.moving && !daily?.offset) showScene(show.index + 1);
-    }, SHOW_FOR);
-    document.body.classList.add("showcase");
-    showMode();
-  }
-
-  function stopShowcase() {
-    if (!show.timer) return;
-    clearInterval(show.timer);
-    show.timer = null;
-    show.config = null;
-    Object.assign(state, show.saved);
-    $("date").value = state.date;
-    document.body.classList.remove("showcase");
-    showMode();
-    showPlace();
-    applyConfig();
-  }
-
-  // Either the demo or every control is on screen, never a mix.
-  $("mode-demo").addEventListener("click", startShowcase);
-  $("mode-try").addEventListener("click", stopShowcase);
-  function showMode() {
-    $("mode-demo").setAttribute("aria-checked", !!show.timer);
-    $("mode-try").setAttribute("aria-checked", !show.timer);
-  }
-  for (const el of [document.querySelector(".sidebar"), document.querySelector(".clock")]) {
-    for (const type of ["pointerdown", "keydown"]) {
-      el.addEventListener(type, (e) => {
-        // A click on a section heading only opens or closes it.
-        if (e.isTrusted && !e.target.closest("summary")) stopShowcase();
-      }, true);
-    }
-  }
-
-  // ---------- cases ----------
-  // [label, solar, battery 1, battery 2, grid, time, needs, car (0 if left out: − gives power out)]
-  function cases() {
-    const n = names();
-    return [
-      ["Idle", 0, 0, 0, 0, "23:00", []],
-      [`Night: ${n.b1}`, 0, 1.4, 0, 0, "23:00", ["b1"]],
-      ["Night: both batteries", 0, 1.2, 0.6, 0, "23:00", ["b1", "b2"]],
-      [`Night: ${n.b2} only`, 0, 0, 0.8, 0, "23:00", ["b2"]],
-      [`Night: ${n.b2} + ${n.grid}`, 0, 0, 0.5, 0.9, "23:00", ["b2"]],
-      [`Night: ${n.grid} only`, 0, 0, 0, 1.6, "23:00", []],
-      [`${n.grid} charges ${n.b1}`, 0, -3, 0, 4, "02:00", ["b1"]],
-      [`${n.grid} charges ${n.b2}`, 0, 0, -2.5, 3.5, "02:00", ["b2"]],
-      [`${n.grid} charges both`, 0, -2.5, -1.5, 5, "02:00", ["b1", "b2"]],
-      [`Day: ${n.solar} only`, 2.2, 0, 0, 0, "12:00", ["solar"]],
-      [`${n.solar} + ${n.b1}`, 1.1, 0.9, 0, 0, "15:00", ["solar", "b1"]],
-      [`${n.solar} + both`, 1.1, 0.9, 0.6, 0, "15:00", ["solar", "b1", "b2"]],
-      [`${n.solar} + ${n.b2}`, 1.0, 0, 0.7, 0, "15:00", ["solar", "b2"]],
-      [`${n.solar} charges both`, 5, -3, -1.5, 0, "11:00", ["solar", "b1", "b2"]],
-      [`${n.solar} exports`, 5, 0, 0, -3.3, "13:00", ["solar"]],
-      [`${n.b1} exports`, 0, 5, 0, -3.6, "19:00", ["b1"]],
-      ["All four feed", 1, 1, 0.5, 0.8, "14:30", ["solar", "b1", "b2"]],
-      [`${n.ev} powers the house`, 0, 0, 0, 0, "21:00", ["ev"], -1.8],
-      ["All five feed", 1.2, 0.8, 0.6, 0.5, "18:00", ["solar", "b1", "b2", "ev"], -0.9],
-      [`${n.ev}, ${n.solar} + ${n.b1} export`, 3, 1.5, 0, -4, "16:00", ["solar", "b1", "ev"], -2],
-    ];
-  }
-  function buildCases() {
-    const box = $("cases");
-    box.replaceChildren();
-    const c = state.config, have = { solar: c.solar.show, b1: c.battery1.show, b2: c.battery2.show, ev: c.ev.show };
-    const n = names(), missing = (k) => n[k];
-    for (const [label, solar, b1, b2, grid, time, needs, ev = 0] of cases()) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = label;
-      // every case is listed; one needing a part that is switched off waits for it
-      const off = needs.filter((k) => !have[k]);
-      if (off.length) { b.disabled = true; b.title = `Needs ${off.map(missing).join(" and ")}`; }
-      b.onclick = () => {
-        Object.assign(state.power, { solar, b1, b2, grid, ev });  // the car idle unless the case says, so home is what the rest gives
-        state.derive = "home";
-        const [hh, mm] = time.split(":").map(Number);
-        setClock(hh, mm);
-        render();
-      };
-      box.append(b);
-    }
-  }
-
-  // Panels open and close smoothly: the height runs from where it is to where it is going.
-  const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-  for (const d of document.querySelectorAll(".sidebar details")) {
-    d.querySelector("summary").addEventListener("click", (e) => {
-      if (calm()) return;
-      e.preventDefault();
-      const from = d.offsetHeight, opening = !(d.open && !d.closing);
-      d.anim?.cancel();
-      d.open = true;
-      d.closing = false;
-      const to = opening ? d.offsetHeight : d.querySelector("summary").offsetHeight + (d.offsetHeight - d.clientHeight);
-      d.closing = !opening;
-      d.style.overflow = "hidden";
-      d.anim = d.animate({ height: [`${from}px`, `${to}px`] }, { duration: 320, easing: "cubic-bezier(.3,.7,.2,1)" });
-      d.anim.onfinish = () => { d.open = opening; d.closing = false; d.style.overflow = ""; d.anim = null; };
-    });
-  }
-
-  // ---------- power ----------
-  const sliders = {};
-  // A slider whose value rides on its thumb.
-  function slider(key, min, max, step, unit = "kW") {
-    const track = document.createElement("div");
-    track.className = "track";
-    track.innerHTML = `<input type="range"><output></output>`;
-    const input = track.querySelector("input");
-    Object.assign(input, { min, max, step });
-    input.addEventListener("input", () => {
-      state.power[key] = +input.value;
-      // the reading moved stays as set: home moved, the grid makes up the difference; the grid moved, home does
-      if (key === "home") state.derive = "grid";
-      else if (key === "grid") state.derive = "home";
-      else state.derive = "grid";
+  for (const [label, at, hand, more] of CASES) {
+    button($("cases"), label, label, () => {
+      take();
+      Object.assign(state, { minute: at * 60, offgrid: false, solar: true, battery2: true, derive: "grid" }, more);
+      // this much sun wants a summer's day (where it is one) and no clouds
+      if (hand.solar > 1) { state.date = state.date.slice(0, 5) + (state.latitude < 0 ? "12-21" : "06-21"); state.sky = [[0, "clear"]]; state.temp = [14, 25]; }
+      state.hand = { ev: 0, evsoc: 62, soc1: 64, soc2: 48, ...hand };
+      buildParts();
       render();
     });
-    sliders[key] = { input, output: track.querySelector("output"), unit, track };
-    return track;
   }
+  $("follow").onclick = () => { state.hand = null; render(); };
 
-  const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
-
-  // Power: one row per part, as it reads on the card. A switch before the name for the parts that can be left out,
-  // the name to rename in place, its colours after it, then its sliders.
   const ROWS = [
-    { key: "solar", sliders: [["solar", 0, 5]], show: "show", colors: [["color", "Flow"]] },
-    { key: "battery1", sliders: [["b1", -5, 5], ["b1soc", 0, 100, "Charge"]], show: "show", colors: [["color", "Flow"], ["face", "Glass"]] },
-    { key: "battery2", sliders: [["b2", -5, 5], ["b2soc", 0, 100, "Charge"]], show: "show", colors: [["color", "Flow"], ["face", "Glass"]] },
-    { key: "grid", sliders: [["grid", -20, 30]], colors: [["color", "Flow"]], toggle: ["offgrid", "Off-grid", true, false] },
-    { key: "home", sliders: [["home", 0, 12]], colors: [], toggle: ["lights", "Lights", "on", "off"] },
-    { key: "ev", sliders: [["ev", -3, 7], ["evsoc", 0, 100, "Charge"]], show: "show", toggle: ["garage", "Garage", "open", "closed"], choice: ["car", "Car", [["sedan", "Saloon"], ["suv", "SUV"]]], colors: [["color", "Flow"]] },
+    { key: "solar", on: "solar", power: ["solar", 0, 6] },
+    { key: "home", power: ["home", 0, 12], toggle: ["lights", "Lights", "on", "off"] },
+    { key: "battery1", power: ["b1", -5, 5], charge: "soc1" },
+    { key: "battery2", on: "battery2", power: ["b2", -5, 5], charge: "soc2" },
+    { key: "grid", power: ["grid", -15, 20], toggle: ["offgrid", "Power cut", true, false] },
+    { key: "ev", on: "ev", power: ["ev", -3, 7], charge: "evsoc", toggle: ["garage", "Garage open", "open", "closed"] },
   ];
-  function buildPower() {
-    const box = $("power"), c = state.config;
+  const sliders = {};
+  const range = (min, max, step, label, input) => {
+    const el = Object.assign(document.createElement("input"), { type: "range", min, max, step });
+    el.setAttribute("aria-label", label);
+    el.addEventListener("input", input);
+    return el;
+  };
+  function byHand(key, value) {
+    take();
+    if (!state.hand) {  // from the readings as they stand
+      const p = power();
+      state.hand = Object.fromEntries(["solar", "home", "grid", "b1", "b2", "ev", "soc1", "soc2", "evsoc"].map((k) => [k, p[k]]));
+    }
+    // The reading moved stays as set: the grid makes up the difference; once the grid is moved, the home does.
+    if (!key.includes("soc")) state.derive = key === "grid" ? "home" : "grid";
+    else Object.assign(state.hand, { home: power().home, grid: power().grid });
+    state.hand[key] = value;
+    soon();
+  }
+  function buildParts() {
+    const box = $("parts");
     box.replaceChildren();
     for (const k of Object.keys(sliders)) delete sliders[k];
     for (const row of ROWS) {
-      const part = c[row.key];
-      const on = () => !row.show || part.show;
-      const el = document.createElement("div");
-      el.className = "prow";
-      el.innerHTML = `<div class="prow-head"><input class="pname" type="text" maxlength="24" spellcheck="false"><span class="dots"></span></div>`;
-      const head = el.querySelector(".prow-head");
-      if (row.show) {
-        const sw = document.createElement("label");
-        sw.className = "switch";
-        sw.innerHTML = `<input type="checkbox" role="switch"><span></span>`;
-        const input = sw.querySelector("input");
-        input.checked = on();
-        // battery 2 only alongside battery 1
-        if (row.key === "battery2" && !c.battery1.show) { input.disabled = true; sw.title = `Needs ${c.battery1.name}`; }
-        input.setAttribute("aria-label", `Show ${part.name}`);
-        input.addEventListener("change", () => {
-          part.show = input.checked;
-          if (row.key === "battery1" && !input.checked) c.battery2.show = false;
-          el.classList.toggle("off", !on());
-          applyConfig();
-        });
-        head.prepend(sw);
+      const { name } = state.look[row.key], on = !row.on || state[row.on], el = document.createElement("div"), head = document.createElement("div");
+      el.className = "part";
+      head.className = "part-head";
+      if (row.on) {
+        const s = Object.assign(document.createElement("input"), { type: "checkbox", className: "switch", checked: on });
+        s.setAttribute("role", "switch");
+        s.setAttribute("aria-label", `Show ${name}`);
+        s.onchange = () => {
+          take();
+          state[row.on] = s.checked;
+          if (row.key === "ev" && s.checked) state.garage = "open";
+          buildParts();
+          render();
+          box.querySelector(`[aria-label="Show ${CSS.escape(name)}"]`)?.focus();
+        };
+        head.append(s);
       }
-      if (row.toggle) {
-        // the garage (before the car's own switch) and the house lights: a tap on the shutter or window does it too
-        const [key, label, yes, no] = row.toggle;
-        const g = document.createElement("label");
-        g.className = "switch-text";
-        g.innerHTML = `<span class="switch"><input type="checkbox" role="switch" aria-label="${label}"><span></span></span>${label}`;
-        const input = g.querySelector("input");
-        input.checked = c[key] === yes;
-        input.addEventListener("change", () => { c[key] = input.checked ? yes : no; applyConfig(); });
-        head.prepend(g);
+      head.append(Object.assign(document.createElement("b"), { textContent: name }));
+      const values = Object.assign(document.createElement("span"), { className: "values" });
+      if (on) head.append(values);
+      if (row.toggle && on) {
+        const [key, label, yes, no] = row.toggle, t = Object.assign(document.createElement("label"), { className: "toggle", textContent: label });
+        const s = Object.assign(document.createElement("input"), { type: "checkbox", className: "switch", checked: state[key] === yes });
+        s.setAttribute("role", "switch");
+        s.onchange = () => { take(); state[key] = s.checked ? yes : no; buildParts(); render(); };
+        t.append(s);
+        head.append(t);
       }
-      const name = el.querySelector(".pname");
-      name.value = part.name;
-      name.setAttribute("aria-label", `Name of ${part.name}`);
-      name.addEventListener("input", () => { part.name = name.value; card.setConfig(cardConfig()); render(); });
-      name.addEventListener("change", () => { buildCases(); render(); });
-      const dots = el.querySelector(".dots");
-      for (const [prop, label] of row.colors) {
-        const dot = document.createElement("input");
-        dot.type = "color";
-        dot.value = part[prop];
-        dot.title = `${label} colour`;
-        dot.setAttribute("aria-label", `${part.name} ${label.toLowerCase()} colour`);
-        dot.addEventListener("input", () => { part[prop] = dot.value; card.setConfig(cardConfig()); render(); });
-        dots.append(dot);
+      el.append(head);
+      if (on) {
+        const [key, min, max] = row.power, input = range(min, max, .1, `${name} power`, () => byHand(key, +input.value));
+        input.disabled = state.offgrid && (key === "grid" || key === "home");
+        sliders[key] = { input, values };
+        el.append(input);
+        if (row.charge) {
+          const sub = Object.assign(document.createElement("label"), { className: "sub", textContent: "Charge" });
+          const level = range(0, 100, 1, `${name} charge`, () => byHand(row.charge, +level.value));
+          sliders[row.charge] = { input: level };
+          sub.append(level);
+          el.append(sub);
+        }
       }
-      for (const [key, min, max, sub] of row.sliders) {
-        const track = slider(key, min, max, sub ? 1 : 0.1, sub ? "%" : "kW");
-        if (c.offgrid && (key === "grid" || key === "home")) sliders[key].input.disabled = true;
-        if (sub) {
-          const line = document.createElement("div");
-          line.className = "prow-sub";
-          line.innerHTML = `<span>${sub}</span>`;
-          line.append(track);
-          el.append(line);
-        } else el.append(track);
-      }
-      if (row.choice && on()) {
-        // which car is in the garage: offered only while the EV is on (the rows are built again when it switches)
-        const [key, label, options] = row.choice;
-        const line = document.createElement("div");
-        line.className = "prow-sub";
-        line.innerHTML = `<span>${label}</span><select aria-label="${label}"></select>`;
-        const select = line.querySelector("select");
-        for (const [value, text] of options) select.add(new Option(text, value));
-        select.value = c[key];
-        select.addEventListener("change", () => { c[key] = select.value; applyConfig(); });
-        const paint = document.createElement("input");
-        paint.type = "color";
-        paint.value = c.car_color;
-        paint.title = "Car colour (3D scene)";
-        paint.setAttribute("aria-label", "Car colour");
-        paint.addEventListener("input", () => { c.car_color = paint.value; card.setConfig(cardConfig()); render(); });
-        const satin = document.createElement("label");
-        satin.innerHTML = `<input type="checkbox"> Satin`;
-        satin.firstChild.checked = c.car_finish === "satin";
-        satin.firstChild.addEventListener("change", ({ target }) => {
-          c.car_finish = target.checked ? "satin" : "gloss";
-          applyConfig();
-        });
-        line.append(paint, satin);
-        el.append(line);
-      }
-      el.classList.toggle("off", !on());
       box.append(el);
     }
-    const reset = document.createElement("button");
-    reset.type = "button";
-    reset.className = "button ghost";
-    reset.textContent = "Reset names and colours";
-    reset.onclick = () => {
-      for (const k of Object.keys(DEFAULT_CONFIG)) state.config[k] = clone(DEFAULT_CONFIG[k]);
-      applyConfig();
-    };
-    box.append(reset);
   }
-  function syncPower() {
-    for (const [key, s] of Object.entries(sliders)) {
-      const v = +state.power[key];
-      s.input.value = v;
-      s.output.textContent = s.unit === "%" ? `${v}%` : `${v.toFixed(1)} kW`;
-      s.track.style.setProperty("--pct", (v - s.input.min) / (s.input.max - s.input.min));
-    }
+  // A slider's line runs from zero to the reading.
+  function fill(input) {
+    const at = (v) => clamp((v - input.min) / (input.max - input.min), 0, 1) * 100, zero = clamp(0, +input.min, +input.max), v = +input.value;
+    input.style.setProperty("--a", `${at(Math.min(zero, v))}%`);
+    input.style.setProperty("--b", `${at(Math.max(zero, v))}%`);
   }
-  $("reset-all").addEventListener("click", () => {
-    try { localStorage.removeItem(STORE); } catch { /* nothing kept */ }
+  const moving = { b1: ["charging", "discharging"], b2: ["charging", "discharging"], ev: ["giving", "charging"], grid: ["export", "import"] };
+
+  // ---------- look ----------
+  const colour = (value, label, set) => {
+    const c = Object.assign(document.createElement("input"), { type: "color", value, title: label });
+    c.setAttribute("aria-label", label);
+    c.addEventListener("input", () => { take(); set(c.value); soon(); });
+    return c;
+  };
+  function buildLook() {
+    $("names").replaceChildren(...["solar", "home", "battery1", "battery2", "grid", "ev"].map((key) => {
+      const part = state.look[key], row = document.createElement("div");
+      const name = Object.assign(document.createElement("input"), { type: "text", value: part.name, maxLength: 24, spellcheck: false });
+      name.setAttribute("aria-label", `Name of ${LOOK[key].name}`);
+      name.addEventListener("input", () => { take(); part.name = name.value; soon(); });
+      name.addEventListener("change", () => { if (!name.value.trim()) { name.value = part.name = LOOK[key].name; render(); } buildParts(); sync(power()); });
+      row.append(name);
+      if (part.color) row.append(colour(part.color, `${LOOK[key].name}: flow`, (v) => { part.color = v; }));
+      if (part.face) row.append(colour(part.face, `${LOOK[key].name}: glass`, (v) => { part.face = v; }));
+      return row;
+    }));
+    const body = Object.assign(document.createElement("select"), {}), satin = Object.assign(document.createElement("label"), { className: "toggle", textContent: "Satin" });
+    body.setAttribute("aria-label", "Car");
+    for (const [value, label] of [["sedan", "Saloon"], ["suv", "SUV"]]) body.add(new Option(label, value));
+    body.value = state.look.car;
+    // a car is seen with its garage open
+    const show = () => { take(); state.ev = true; state.garage = "open"; buildParts(); };
+    body.onchange = () => { show(); state.look.car = body.value; render(); };
+    const s = Object.assign(document.createElement("input"), { type: "checkbox", className: "switch", checked: state.look.car_finish === "satin" });
+    s.setAttribute("role", "switch");
+    s.onchange = () => { show(); state.look.car_finish = s.checked ? "satin" : "gloss"; render(); };
+    satin.append(s);
+    $("car").replaceChildren(body, colour(state.look.car_color, "Paint", (v) => { if (!state.ev || state.garage !== "open") show(); state.look.car_color = v; }), satin);
+  }
+  for (const [key, label] of [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]]) button($("theme"), key, label, () => { take(); devicePref("theme"); state.theme = key === "auto" ? "" : key; render(); });
+  for (const [key, label] of [["auto", "Auto"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]]) button($("effects"), key, label, () => { mine = true; devicePref("effects"); state.effects = key; render(); });
+  for (const code of LANGUAGES) {
+    const name = new Intl.DisplayNames(code, { type: "language" }).of(code);
+    $("language").add(new Option(name[0].toLocaleUpperCase(code) + name.slice(1), code));
+  }
+  $("language").onchange = () => { take(); state.language = $("language").value; render(); };
+  function orbit() {
+    const turn = +$("turn").value, tilt = +$("tilt").value;
+    for (const id of ["turn", "tilt"]) { $(`${id}-out`).textContent = `${$(id).value}°`; fill($(id)); }
+    card.view?.orbit?.(turn || tilt ? turn : null, tilt);
+  }
+  for (const id of ["turn", "tilt"]) $(id).addEventListener("input", () => { setPlay(false); orbit(); });
+
+  $("reset").onclick = () => {
+    clearTimeout(saving);
+    try { localStorage.removeItem(STORE); localStorage.removeItem(PREFS); } catch { /* nothing kept */ }
+    document.cookie = "energy_flow_card_prefs=; max-age=0; path=/";
     location.reload();
+  };
+
+  // a tap on the shutter or the window in the picture
+  card.addEventListener("energy-flow-toggle", ({ detail: { part, on } }) => {
+    take();
+    if (part === "garage") state.garage = on ? "open" : "closed"; else state.lights = on ? "on" : "off";
+    buildParts();
+    render();
   });
 
+  // ---------- everything on the page as it stands ----------
+  let dayKey = "";
+  function sync(p, kind = house.weatherAt(hour())) {
+    for (const b of $("scenes").children) b.setAttribute("aria-pressed", b.dataset.key === state.scene);
+    const minute = $("minute"), at = moment();
+    minute.value = state.minute;
+    const label = new Intl.DateTimeFormat("en-GB", { hour: "numeric", minute: "2-digit", hour12: card.popup.hour12(), timeZone: "UTC" })
+      .format(state.minute * 60000).replace(/ ?([ap]m)/i, (_, half) => ` ${half.toUpperCase()}`);
+    $("clock").textContent = label;
+    minute.setAttribute("aria-valuetext", label);
+    minute.classList.toggle("night", sunUp(at.real) < -1);
+    const key = [state.date, state.latitude, state.longitude, state.zone].join();
+    if (key !== dayKey) {
+      dayKey = key;
+      const start = moment(0).real, tone = (h) => h > 12 ? "#7dbdf2" : h > 4 ? "#a9d0ee" : h > -.5 ? "#f7c37b" : h > -5 ? "#c9809a" : h > -11 ? "#4b4a7c" : "#1d2543";
+      minute.style.setProperty("--day", `linear-gradient(90deg, ${Array.from({ length: 73 }, (_, i) => `${tone(sunUp(start + i * 1200000))} ${(i / .72).toFixed(1)}%`).join(", ")})`);
+    }
+    press($("skies"), Object.keys(SKIES).find((k) => SKIES[k].includes(kind)));
+    press($("weather"), kind);
+    press($("views"), view() === "phone" ? state.view : view());
+    press($("theme"), card.devicePrefs?.theme || state.theme || "auto");
+    press($("effects"), card.effectiveEffectsMode());
+    body.classList.toggle("clear-sky", !card.effectiveWeatherEnabled());
+    $("date").value = state.date;
+    const degrees = Math.round(house.temperatureAt(hour()));
+    $("temperature").value = degrees;
+    $("temperature-out").textContent = `${degrees} °C`.replace("-", "−");
+    $("wind").value = state.wind;
+    $("wind-out").textContent = state.wind ? `${state.wind} km/h` : "Calm";
+    for (const id of ["temperature", "wind"]) fill($(id));
+    $("language").value = state.language;
+    $("follow").hidden = !state.hand;
+    $("follow-note").textContent = state.hand ? "Set by hand. The rest adds up around it." : "The readings follow the time of day. Move any of them to set it by hand.";
+    for (const [k, { input, values }] of Object.entries(sliders)) {
+      input.value = p[k];
+      fill(input);
+      if (!values) continue;
+      const v = p[k], way = moving[k] && v ? ` ${moving[k][+(v > 0)]}` : "", soc = { b1: "soc1", b2: "soc2", ev: "evsoc" }[k];
+      values.textContent = `${Math.abs(v).toFixed(1)} kW${way}${soc ? ` · ${p[soc]}%` : ""}`;
+    }
+    $("yaml").textContent = yaml();
+  }
+
   // ---------- Home Assistant YAML ----------
-  const q = (s) => (/^[\w .-]+$/.test(s) && !/^(yes|no|true|false|on|off|null)$/i.test(s.trim()) && s.trim() === s ? s : JSON.stringify(s));
+  const q = (s) => (/^[\w .-]+$/.test(s) && !/^(yes|no|true|false|on|off|null)$/i.test(s.trim()) && s.trim() === s && !/^[\d.-]/.test(s) ? s : JSON.stringify(s));
   function yaml() {
-    const c = state.config, d = DEFAULT_CONFIG;
-    const lines = ["type: custom:energy-flow-card", "weather: weather.forecast_home"];
+    const lines = ["type: custom:energy-flow-card", "scene: 3d", "weather: weather.forecast_home"];
+    if (view() !== "card" || card.dailyEnabled()) lines.push("daily_charts: true");
+    if (state.theme) lines.push(`theme: ${state.theme}`);
     if (state.effects !== "auto") lines.push(`effects: ${state.effects}`);
-    if (state.theme !== "auto") lines.push(`theme: ${state.theme}`);
-    if (card.effectiveScene() === "3d") lines.push("scene: 3d");
-    if (card.dailyEnabled()) lines.push("daily_charts: true");
-    const block = (key, entities) => {
-      const out = [`${key}:`, ...entities.map(([k, v]) => `  ${k}: ${v}`)];
-      for (const prop of ["name", "color", "face"]) {
-        if (c[key][prop] !== undefined && c[key][prop] !== d[key][prop]) out.push(`  ${prop}: ${q(c[key][prop])}`);
-      }
-      lines.push(...out);
+    if (state.language !== "en") lines.push(`language: ${state.language}`);
+    const part = (key, entities) => {
+      lines.push(`${key}:`, ...entities.map(([k, v]) => `  ${k}: ${v}`));
+      for (const prop of ["name", "color", "face"]) if (state.look[key][prop] !== LOOK[key][prop]) lines.push(`  ${prop}: ${q(state.look[key][prop])}`);
     };
-    if (card.dailyEnabled()) lines.push("prices:", "  source: entity", "  entity: sensor.electricity_price");
-    if (c.solar.show) block("solar", [["entity", "sensor.solar_power"]]);
-    block("grid", [["entity", "sensor.grid_power"]]);
-    block("home", [["entity", "sensor.home_power"]]);
-    lines.push("  extras:", ...EXTRAS.map(([name]) => `    - { name: ${q(name)}, entity: sensor.${name.toLowerCase().replace(/\W+/g, "_")}_power }`));
-    // The batteries are on by default, so one switched off is written out.
-    if (c.battery1.show) block("battery1", [["power", "sensor.battery_1_power"], ["soc", "sensor.battery_1_charge"]]);
-    else lines.push("battery1: false");
-    if (c.battery2.show) block("battery2", [["power", "sensor.battery_2_power"], ["soc", "sensor.battery_2_charge"]]);
+    if (state.solar) part("solar", [["entity", "sensor.solar_power"]]);
+    part("grid", [["entity", "sensor.grid_power          # + import, - export"]]);
+    part("home", [["entity", "sensor.home_power"]]);
+    part("battery1", [["power", "sensor.battery_1_power      # + discharging, - charging"], ["soc", "sensor.battery_1_level"]]);
+    if (state.battery2) part("battery2", [["power", "sensor.battery_2_power"], ["soc", "sensor.battery_2_level"]]);
     else lines.push("battery2: false");
-    if (c.garage === "open") lines.push("garage: on");
-    if (c.ev.show && c.car === "suv") lines.push("car: suv");
-    if (c.ev.show && c.car_color !== d.car_color) lines.push(`car_color: ${q(c.car_color)}`);
-    if (c.ev.show && c.car_finish === "satin") lines.push("car_finish: satin");
-    if (c.offgrid) lines.push("offgrid: yes");
-    if (c.lights === "off") lines.push("lights: off");
-    if (c.ev.show) {
-      lines.push("ev:", "  entity: sensor.ev_charger_power", "  soc: sensor.ev_battery_level");
-      for (const prop of ["name", "color"]) if (c.ev[prop] !== d.ev[prop]) lines.push(`  ${prop}: ${q(c.ev[prop])}`);
+    if (state.ev) {
+      part("ev", [["entity", "sensor.ev_charger_power"], ["soc", "sensor.ev_battery_level"]]);
+      if (state.look.car !== LOOK.car) lines.push(`car: ${state.look.car}`);
+      if (state.look.car_color !== LOOK.car_color) lines.push(`car_color: ${q(state.look.car_color)}`);
+      if (state.look.car_finish !== LOOK.car_finish) lines.push(`car_finish: ${state.look.car_finish}`);
+      lines.push("garage: cover.garage_door    # tap the shutter to open it");
     }
     return lines.join("\n") + "\n";
   }
-  $("copy").addEventListener("click", async () => {
-    const button = $("copy");
-    try {
-      await navigator.clipboard.writeText(yaml());
-      button.textContent = "Copied";
-    } catch {
-      getSelection().selectAllChildren($("yaml"));
-      button.textContent = "Press Ctrl+C";
-    }
-    setTimeout(() => { button.textContent = "Copy YAML"; }, 1600);
-  });
-  document.querySelector("[data-open=install]").addEventListener("click", () => { stopShowcase(); $("install").open = true; });
+  for (const b of document.querySelectorAll("[data-copy]")) {
+    b.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(yaml());
+        b.textContent = "Copied";
+      } catch {
+        getSelection().selectAllChildren($("yaml"));
+        b.textContent = "Press Ctrl+C";
+      }
+      setTimeout(() => { b.textContent = "Copy YAML"; }, 1600);
+    };
+  }
 
-
-  // ---------- pinch to zoom: only the picture (a wrapper clips it); the sidebar and page never zoom ----------
+  // ---------- pinch to zoom: only the picture (a wrapper clips it), never the page ----------
   (() => {
     const frame = document.createElement("div");
     frame.className = "zoom";
     card.before(frame);
     frame.append(card);
     let s = 1, tx = 0, ty = 0;
-    const MAX = 5;
     const apply = () => {
-      const r = frame.getBoundingClientRect();
-      const lx = (s - 1) * r.width / 2, ly = (s - 1) * r.height / 2;  // how far the picture may travel and still fill the frame
-      tx = Math.max(-lx, Math.min(lx, tx));
-      ty = Math.max(-ly, Math.min(ly, ty));
+      const r = frame.getBoundingClientRect(), lx = (s - 1) * r.width / 2, ly = (s - 1) * r.height / 2;  // how far it may travel and still fill the frame
+      tx = clamp(tx, -lx, lx);
+      ty = clamp(ty, -ly, ly);
       if (s <= 1.001) { s = 1; tx = ty = 0; }
       card.style.transform = s === 1 ? "" : `translate(${tx}px, ${ty}px) scale(${s})`;
       frame.classList.toggle("zoomed", s > 1);
     };
-    // zoom to scale `next`, keeping the picture point under (cx, cy) (client coordinates) where it is
+    // to scale `next`, keeping the picture's point under (cx, cy) where it is
     const zoomAt = (next, cx, cy) => {
-      next = Math.max(1, Math.min(MAX, next));
-      const r = frame.getBoundingClientRect();
-      const fx = cx - (r.left + r.width / 2), fy = cy - (r.top + r.height / 2);
-      // the frame's centre does not move with the transform, so tx/ty are offsets from it
+      next = clamp(next, 1, 5);
+      const r = frame.getBoundingClientRect(), fx = cx - (r.left + r.width / 2), fy = cy - (r.top + r.height / 2);
       tx = fx - (fx - tx) * next / s;
       ty = fy - (fy - ty) * next / s;
       s = next;
       apply();
     };
-    // trackpad pinch (and ctrl + wheel) on desktop
-    frame.addEventListener("wheel", (e) => {
+    frame.addEventListener("wheel", (e) => {  // a trackpad's pinch, or ctrl + wheel
       if (!e.ctrlKey) return;
       e.preventDefault();
       zoomAt(s * Math.exp(-e.deltaY * (e.deltaMode ? .05 : .01)), e.clientX, e.clientY);
     }, { passive: false });
-    // two fingers (and one to move the zoomed picture)
     const pointers = new Map();
     let last = null;
-    const pinch = () => {
-      const [a, b] = [...pointers.values()];
-      return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-    };
+    const pinch = () => { const [a, b] = [...pointers.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
     frame.addEventListener("pointerdown", (e) => {
       if (e.pointerType === "mouse" && s === 1) return;
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -820,30 +757,37 @@
       p.x = e.clientX; p.y = e.clientY;
       if (pointers.size === 2) {
         const now = pinch();
-        if (last && last.d) { tx += now.x - last.x; ty += now.y - last.y; zoomAt(s * now.d / last.d, now.x, now.y); }
+        if (last?.d) { tx += now.x - last.x; ty += now.y - last.y; zoomAt(s * now.d / last.d, now.x, now.y); }
         last = now;
-      } else if (pointers.size === 1 && s > 1) {
-        tx += dx; ty += dy; apply();
-      }
+      } else if (pointers.size === 1 && s > 1) { tx += dx; ty += dy; apply(); }
     });
     const lift = (e) => { pointers.delete(e.pointerId); last = pointers.size === 2 ? pinch() : null; };
     frame.addEventListener("pointerup", lift);
     frame.addEventListener("pointercancel", lift);
-    // Safari (iOS) reports pinches as gesture events and would zoom the whole page
+    // Safari on iOS reports pinches as gestures and would zoom the whole page
     let base = 1;
     frame.addEventListener("gesturestart", (e) => { e.preventDefault(); base = s; });
     frame.addEventListener("gesturechange", (e) => { e.preventDefault(); zoomAt(base * e.scale, e.clientX, e.clientY); });
     frame.addEventListener("gestureend", (e) => e.preventDefault());
-    // back to the whole picture
     frame.addEventListener("dblclick", () => { if (s > 1) { s = 1; apply(); } });
     window.addEventListener("resize", apply);
   })();
 
   // ---------- start ----------
-  showPlace();
-  setClock(12, 0);
-  applyConfig();
-  // Like a shop display: it plays on its own until someone takes hold of it.
-  if (!matchMedia("(prefers-reduced-motion: reduce)").matches) startShowcase();
-  showMode();
+  narrow.addEventListener("change", render);
+  window.addEventListener("resize", () => { layout(); paint(); });
+  matchMedia("(prefers-color-scheme: light)").addEventListener("change", () => requestAnimationFrame(paint));
+  tab("scene");
+  buildLook();
+  orbit();
+  setPlay(false);
+  if (mine) {
+    told = true;
+    showPlace();
+    buildParts();
+    render();
+  } else {
+    setScene(SCENES[0].key);
+    if (!calm.matches) setPlay(true);
+  }
 })();

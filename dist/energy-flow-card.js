@@ -14132,12 +14132,17 @@ header { display:flex; align-items:center; margin:0 0 .5em -.6em; height:var(--h
 /* readings: the page lays a reading of its own over the header's right, "cog" with a settings button after it */
 @container (width < 345px) { :host([readings]) .day time { display:none } }
 @container (width < 390px) { :host([readings="cog"]) .day time { display:none } }
+/* spread: nothing beside the day, so it stands in the middle with its arrows at the charts' edges */
+:host([spread]) header { justify-content:space-between; margin-left:0 }
+:host([spread]) .step:first-child { justify-items:start; padding-left:.2em }
+:host([spread]) .step:last-child { justify-items:end; padding-right:.2em }
 .calendar {
   position:absolute; z-index:5; top:calc(var(--head,2.7em) + 2px); left:0; width:min(19em,100%);
   max-height:calc(100cqh - var(--head,2.7em) - 6px); overflow:auto; overscroll-behavior:contain; padding:.7em; border-radius:14px;
   font-size:clamp(13px,2.5cqw,15px); touch-action:pan-y; background:var(--panel); border:1px solid var(--rule);
   box-shadow:0 12px 34px rgba(0,0,0,.34); transform-origin:3em 0;
 }
+:host([spread]) .calendar { right:0; margin-inline:auto; transform-origin:50% 0 }
 .months { display:flex; align-items:center }
 .months b { flex:1; text-align:center; font-weight:640 }
 .months .step { height:2.4em }
@@ -14959,9 +14964,11 @@ class DailyTimeline {
     const left = dailyClamp(pos * w, width, w - width);
     stamp.style.left = left + "px";
     stamp.textContent = text;
-    for (const tick of axis.querySelectorAll("span")) {
+    const ticks = [...axis.querySelectorAll("span")], gap = page.em * .45;
+    for (const [i, tick] of ticks.entries()) {
       const own = half(tick.textContent), x = dailyClamp(parseFloat(tick.style.left) / 100 * w, own, w - own);
-      tick.hidden = show && Math.abs(x - left) < width + own + page.em * .45;
+      // a chart too narrow for 6 AM beside midnight goes without it
+      tick.hidden = show && Math.abs(x - left) < width + own + gap || i % 2 === 1 && w / 4 < 2 * half(ticks[0].textContent) + own + gap;
     }
     for (const row of page.rows) {
       const { spec, dot, points } = row;
@@ -15392,10 +15399,14 @@ class EnergyFlowCard extends HTMLElement {
         .card { display: block; }
         .picture { position: relative; contain: layout style paint; touch-action: manipulation; }
         .stage { position: relative; }
-        .timeline { position:relative; margin:0 16px 10px; height:clamp(350px,52vh,560px); font-family:system-ui,sans-serif }
+        /* Under the picture the charts start on its empty foot, close below the readings, and the scene fades into the
+           card's background behind them. */
+        .timeline { position:relative; isolation:isolate; margin:-11% 16px 10px; height:clamp(350px,52vh,560px); font-family:system-ui,sans-serif }
+        .timeline::before { content:""; position:absolute; z-index:-1; inset:0 -16px auto; padding-top:calc(11% + 5px); background:linear-gradient(transparent, var(--efc-background, #17181a) 92%); pointer-events:none }
+        :host(.efc-fill) .timeline::before { display:none }
         :host(.efc-fill) .timeline { position:absolute; margin:0; inset:calc(var(--efc-fill-top, 0px) + 4px)
-          calc(var(--efc-fill-room, 0px) + 24px) 18px calc(var(--efc-lead) + var(--efc-box) + 18px); height:auto }
-        :host(.efc-fill.efc-stack) .timeline { inset:calc(var(--efc-top) + var(--efc-box-h)) calc(var(--efc-fill-room, 0px) + 16px) 10px 16px }
+          calc(var(--efc-fill-room, 0px) + 24px) calc(var(--efc-fill-foot, 0px) + 18px) calc(var(--efc-lead) + var(--efc-box) + 18px); height:auto }
+        :host(.efc-fill.efc-stack) .timeline { inset:calc(var(--efc-top) + var(--efc-box-h) * .91) calc(var(--efc-fill-room, 0px) + 16px) calc(var(--efc-fill-foot, 0px) + 10px) 16px }
         .title { margin: 0; padding: 14px 16px 0; font: 500 16px/1.3 var(--paper-font-body1_-_font-family, system-ui, sans-serif); color: #f1f1f1; }
         .light .title { color: #1d1e20; }
         /* Not an icon: back to SVG's own defaults, whatever the page around it inherits. */
@@ -16072,7 +16083,8 @@ class EnergyFlowCard extends HTMLElement {
   // --efc-fill-room (CSS pixels): the box then stands as tall as fits left of that room, in the middle top to bottom,
   // the scene going on all round it (scene.js, boxFrame), and the ⚙ keeps to the scene's top right, left of the room.
   // One with a bar of its own over the scene's top (the lab's title on a phone) keeps that with --efc-fill-top: the box
-  // stands just below it, the sky going on under the bar, and the ⚙ below it too.
+  // stands just below it, the sky going on under the bar, and the ⚙ below it too. And one with a bar over its foot (the
+  // demo's controls) keeps that with --efc-fill-foot: the box and the charts end above it, the ground going on under it.
   syncFill() {
     const want = this.effectiveScene() === "3d" && (this.config.fill === "auto" ? this.inPanel() : this.config.fill);
     let fill = false, placed = null, kept = false, stack = false;
@@ -16081,17 +16093,17 @@ class EnergyFlowCard extends HTMLElement {
       const rect = this.getBoundingClientRect(), height = Math.round(window.innerHeight - Math.max(0, rect.top + (window.scrollY || 0)));
       const title = this.titleEl && !this.titleEl.hidden ? this.titleEl.offsetHeight : 0, picture = height - title;
       const style = getComputedStyle(this), keep = (name) => Math.max(0, parseFloat(style.getPropertyValue(name)) || 0);
-      const room = keep("--efc-fill-room"), bar = keep("--efc-fill-top");
-      kept = room > 0 || bar > 0;  // the page's own room or bar: the ⚙ keeps clear of them
+      const room = keep("--efc-fill-room"), bar = keep("--efc-fill-top"), foot = keep("--efc-fill-foot");
+      kept = room > 0 || bar > 0 || foot > 0;  // the page's own room or bar: the ⚙ keeps clear of them
       const { lead: leadShare, aspect } = createEnergyScene.fillShape;
       const available = rect.width - room;
       const daily = this.dailyEnabled();
       stack = daily && available < 620;
       const reserve = daily && !stack ? Math.max(330, available * .46) : 0;
-      const tall = Math.min(picture - bar - (stack ? Math.max(275, picture * .44) : 0), Math.round((available - reserve) / aspect));
+      const tall = Math.min(picture - bar - foot - (stack ? Math.max(275, (picture - foot) * .44) : 0), Math.round((available - reserve) / aspect));
       fill = rect.width > 0 && picture > 200 && tall > 200;
       if (fill) {
-        const lead = Math.round(tall * leadShare), box = tall * 1170 / 1408, top = stack ? bar : bar || Math.round((picture - tall) / 2);
+        const lead = Math.round(tall * leadShare), box = tall * 1170 / 1408, top = stack ? bar : bar || Math.round((picture - foot - tall) / 2);
         this.style.setProperty("--efc-fill-height", `${height}px`);
         this.style.setProperty("--efc-lead", `${lead}px`);
         this.style.setProperty("--efc-box", `${box}px`);
@@ -16109,6 +16121,7 @@ class EnergyFlowCard extends HTMLElement {
     const scene = this.view.scene, synced = !!scene?.filled === fill && (scene?.placed ?? "") === box;
     this.classList.toggle("efc-room", fill && (kept || !!placed));
     this.classList.toggle("efc-stack", fill && stack);
+    this.timelineHost.toggleAttribute("spread", !fill || stack);  // the day's arrows at the edges, unless the ⚙ stands there
     if (this.classList.contains("efc-fill") === fill && this.fillKey === key && synced) return;
     this.fillKey = key;
     this.classList.toggle("efc-fill", fill);

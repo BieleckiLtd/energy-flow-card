@@ -147,10 +147,14 @@ export class EnergyFlowCard extends HTMLElement {
         .card { display: block; }
         .picture { position: relative; contain: layout style paint; touch-action: manipulation; }
         .stage { position: relative; }
-        .timeline { position:relative; margin:0 16px 10px; height:clamp(350px,52vh,560px); font-family:system-ui,sans-serif }
+        /* Under the picture the charts start on its empty foot, close below the readings, and the scene fades into the
+           card's background behind them. */
+        .timeline { position:relative; isolation:isolate; margin:-11% 16px 10px; height:clamp(350px,52vh,560px); font-family:system-ui,sans-serif }
+        .timeline::before { content:""; position:absolute; z-index:-1; inset:0 -16px auto; padding-top:calc(11% + 5px); background:linear-gradient(transparent, var(--efc-background, #17181a) 92%); pointer-events:none }
+        :host(.efc-fill) .timeline::before { display:none }
         :host(.efc-fill) .timeline { position:absolute; margin:0; inset:calc(var(--efc-fill-top, 0px) + 4px)
-          calc(var(--efc-fill-room, 0px) + 24px) 18px calc(var(--efc-lead) + var(--efc-box) + 18px); height:auto }
-        :host(.efc-fill.efc-stack) .timeline { inset:calc(var(--efc-top) + var(--efc-box-h)) calc(var(--efc-fill-room, 0px) + 16px) 10px 16px }
+          calc(var(--efc-fill-room, 0px) + 24px) calc(var(--efc-fill-foot, 0px) + 18px) calc(var(--efc-lead) + var(--efc-box) + 18px); height:auto }
+        :host(.efc-fill.efc-stack) .timeline { inset:calc(var(--efc-top) + var(--efc-box-h) * .91) calc(var(--efc-fill-room, 0px) + 16px) calc(var(--efc-fill-foot, 0px) + 10px) 16px }
         .title { margin: 0; padding: 14px 16px 0; font: 500 16px/1.3 var(--paper-font-body1_-_font-family, system-ui, sans-serif); color: #f1f1f1; }
         .light .title { color: #1d1e20; }
         /* Not an icon: back to SVG's own defaults, whatever the page around it inherits. */
@@ -827,7 +831,8 @@ export class EnergyFlowCard extends HTMLElement {
   // --efc-fill-room (CSS pixels): the box then stands as tall as fits left of that room, in the middle top to bottom,
   // the scene going on all round it (scene.js, boxFrame), and the ⚙ keeps to the scene's top right, left of the room.
   // One with a bar of its own over the scene's top (the lab's title on a phone) keeps that with --efc-fill-top: the box
-  // stands just below it, the sky going on under the bar, and the ⚙ below it too.
+  // stands just below it, the sky going on under the bar, and the ⚙ below it too. And one with a bar over its foot (the
+  // demo's controls) keeps that with --efc-fill-foot: the box and the charts end above it, the ground going on under it.
   syncFill() {
     const want = this.effectiveScene() === "3d" && (this.config.fill === "auto" ? this.inPanel() : this.config.fill);
     let fill = false, placed = null, kept = false, stack = false;
@@ -836,17 +841,17 @@ export class EnergyFlowCard extends HTMLElement {
       const rect = this.getBoundingClientRect(), height = Math.round(window.innerHeight - Math.max(0, rect.top + (window.scrollY || 0)));
       const title = this.titleEl && !this.titleEl.hidden ? this.titleEl.offsetHeight : 0, picture = height - title;
       const style = getComputedStyle(this), keep = (name) => Math.max(0, parseFloat(style.getPropertyValue(name)) || 0);
-      const room = keep("--efc-fill-room"), bar = keep("--efc-fill-top");
-      kept = room > 0 || bar > 0;  // the page's own room or bar: the ⚙ keeps clear of them
+      const room = keep("--efc-fill-room"), bar = keep("--efc-fill-top"), foot = keep("--efc-fill-foot");
+      kept = room > 0 || bar > 0 || foot > 0;  // the page's own room or bar: the ⚙ keeps clear of them
       const { lead: leadShare, aspect } = createEnergyScene.fillShape;
       const available = rect.width - room;
       const daily = this.dailyEnabled();
       stack = daily && available < 620;
       const reserve = daily && !stack ? Math.max(330, available * .46) : 0;
-      const tall = Math.min(picture - bar - (stack ? Math.max(275, picture * .44) : 0), Math.round((available - reserve) / aspect));
+      const tall = Math.min(picture - bar - foot - (stack ? Math.max(275, (picture - foot) * .44) : 0), Math.round((available - reserve) / aspect));
       fill = rect.width > 0 && picture > 200 && tall > 200;
       if (fill) {
-        const lead = Math.round(tall * leadShare), box = tall * 1170 / 1408, top = stack ? bar : bar || Math.round((picture - tall) / 2);
+        const lead = Math.round(tall * leadShare), box = tall * 1170 / 1408, top = stack ? bar : bar || Math.round((picture - foot - tall) / 2);
         this.style.setProperty("--efc-fill-height", `${height}px`);
         this.style.setProperty("--efc-lead", `${lead}px`);
         this.style.setProperty("--efc-box", `${box}px`);
@@ -864,6 +869,7 @@ export class EnergyFlowCard extends HTMLElement {
     const scene = this.view.scene, synced = !!scene?.filled === fill && (scene?.placed ?? "") === box;
     this.classList.toggle("efc-room", fill && (kept || !!placed));
     this.classList.toggle("efc-stack", fill && stack);
+    this.timelineHost.toggleAttribute("spread", !fill || stack);  // the day's arrows at the edges, unless the ⚙ stands there
     if (this.classList.contains("efc-fill") === fill && this.fillKey === key && synced) return;
     this.fillKey = key;
     this.classList.toggle("efc-fill", fill);

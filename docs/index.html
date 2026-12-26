@@ -1,149 +1,138 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-tone="light" data-sky="light">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Energy Flow Card</title>
-  <meta name="description" content="An animated house for Home Assistant: solar, batteries, grid and home power under the real sky and weather. Try it here, then install it.">
-  <meta name="color-scheme" content="dark">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Energy Flow Card for Home Assistant</title>
+  <meta name="description" content="A 3D house for your Home Assistant dashboard: solar, batteries, grid, home and car power under your own sky and weather. Try it here, then install it.">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#8fc6f5">
+  <meta property="og:title" content="Energy Flow Card for Home Assistant">
+  <meta property="og:description" content="A 3D house showing solar, batteries, grid, home and car power under your own sky and weather.">
+  <meta property="og:image" content="https://raw.githubusercontent.com/BieleckiLtd/energy-flow-card/main/assets/screenshot.webp">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2317181a'/%3E%3Cpath d='M6 17 16 8l10 9v9H6z' fill='%23333'/%3E%3Cpath d='M9 16l7-6 4 3.4V20H9z' fill='%232d334d'/%3E%3Ccircle cx='24' cy='8' r='3' fill='%23d6a62c'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="lab.css?v=ea231e3f74">
+  <link rel="stylesheet" href="lab.css?v=2547c3a110">
 </head>
-<body>
-  <main class="lab">
-    <section class="stage" aria-label="Preview">
-      <energy-flow-card id="card"></energy-flow-card>
-    </section>
+<body data-view="page">
+  <svg width="0" height="0" class="defs" aria-hidden="true">
+    <symbol id="i-clear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.2"/><path d="M12 3v2.2M12 18.8V21M3 12h2.2M18.8 12H21M5.6 5.6l1.6 1.6M16.8 16.8l1.6 1.6M18.4 5.6l-1.6 1.6M7.2 16.8l-1.6 1.6"/></symbol>
+    <symbol id="i-partly" viewBox="0 0 24 24"><path d="M9 3v1.6M3.4 9H5M4.9 4.9l1.2 1.2M13.1 4.9l-1.2 1.2M6.2 11.6a3.4 3.4 0 1 1 5.6-3.4"/><path d="M9.4 19.5a3.5 3.5 0 0 1-.3-7 4.8 4.8 0 0 1 9.1-.4 3.7 3.7 0 0 1 .1 7.4z"/></symbol>
+    <symbol id="i-fog" viewBox="0 0 24 24"><path d="M4 8h12M19 8h1M7 12h13M4 12h0M4 16h9M16 16h4"/></symbol>
+    <symbol id="i-rain" viewBox="0 0 24 24"><path d="M7.4 14.5a3.8 3.8 0 0 1-.3-7.6 5.3 5.3 0 0 1 10-.4 4 4 0 0 1 .1 8z"/><path d="M8.5 17.5l-1 3M12.5 17.5l-1 3M16.5 17.5l-1 3"/></symbol>
+    <symbol id="i-snow" viewBox="0 0 24 24"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9M9.8 4.6 12 6.8l2.2-2.2M9.8 19.4l2.2-2.2 2.2 2.2M4.4 11l3-.8-.8-3M19.6 13l-3 .8.8 3M19.6 11l-3-.8.8-3M4.4 13l3 .8-.8 3"/></symbol>
+    <symbol id="i-storm" viewBox="0 0 24 24"><path d="M8 14.5h-.6a3.8 3.8 0 0 1-.3-7.6 5.3 5.3 0 0 1 10-.4 4 4 0 0 1 .4 7.9"/><path d="m13 11-3.4 5H13l-1.6 5 4.4-6.4h-3.3z"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8.5 6v12M15.5 6v12" stroke-width="3.2"/></symbol>
+    <symbol id="i-page" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M11 5v14M14 9.500h4M14 12h4M14 14.500h4"/></symbol>
+    <symbol id="i-card" viewBox="0 0 24 24"><rect x="6" y="4" width="12" height="16" rx="2.500"/><path d="M9 16h6"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 8h9M19 8h1M4 16h1M11 16h9"/><circle cx="16" cy="8" r="2.600"/><circle cx="8" cy="16" r="2.600"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  </svg>
 
-    <div class="side">
+  <main>
+    <section class="hero" id="top" aria-label="Live demo">
       <header class="top">
-        <h1>Energy Flow Card</h1>
-        <nav class="top-links">
-          <button class="icon-button" id="maximise" type="button" aria-pressed="false" aria-label="Fill the page" title="Fill the page">
-            <svg class="i-grow" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h6v2H6v4H4zm10 0h6v6h-2V6h-4zM4 14h2v4h4v2H4zm14 0h2v6h-6v-2h4z"/></svg>
-            <svg class="i-shrink" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4h2v6H4V8h4zm6 0h2v4h4v2h-6zM4 14h6v6H8v-4H4zm10 0h6v2h-4v4h-2z"/></svg>
-          </button>
-          <a href="#install" data-open="install">Install</a>
+        <h1><a href="#top">Energy Flow Card</a> <span>for Home Assistant</span></h1>
+        <nav>
           <a href="https://github.com/BieleckiLtd/energy-flow-card">GitHub</a>
+          <a class="button solid" href="#install">Install</a>
         </nav>
       </header>
-      <div class="mode" role="radiogroup" aria-label="Mode">
-        <button type="button" role="radio" id="mode-demo">Demo</button>
-        <button type="button" role="radio" id="mode-try">Try it</button>
+
+      <div class="stage"><energy-flow-card id="card"></energy-flow-card></div>
+
+      <p class="toast" id="toast" role="status" hidden></p>
+
+      <div class="dock" id="dock" role="group" aria-label="Demo">
+        <button class="icon" id="play" type="button"><svg class="on"><use href="#i-pause"/></svg><svg class="off"><use href="#i-play"/></svg></button>
+        <div class="scenes" id="scenes" role="group" aria-label="Scenes"></div>
+        <label class="day"><input id="minute" type="range" min="0" max="1435" step="5" aria-label="Time of day"><output id="clock" for="minute"></output></label>
+        <div class="skies" id="skies" role="group" aria-label="Weather"></div>
+        <div class="views" id="views" role="group" aria-label="View">
+          <button class="icon" type="button" data-view="page" title="Fills the dashboard, with daily charts" aria-label="Fills the dashboard, with daily charts"><svg><use href="#i-page"/></svg></button>
+          <button class="icon" type="button" data-view="card" title="A single card" aria-label="A single card"><svg><use href="#i-card"/></svg></button>
+        </div>
+        <button class="button customise" id="customise" type="button" aria-expanded="false" aria-controls="panel"><svg><use href="#i-sliders"/></svg><span>Customise</span></button>
       </div>
-      <div class="clock panel">
-        <select id="place" aria-label="Place"></select>
-        <div class="field-pair" id="custom-place" hidden>
-          <label class="field">Latitude<input id="latitude" type="number" min="-90" max="90" step="any"></label>
-          <label class="field">Longitude<input id="longitude" type="number" min="-180" max="180" step="any"></label>
-          <label class="field wide">Time zone<input id="zone" list="zones" autocomplete="off" spellcheck="false"></label>
-          <datalist id="zones"></datalist>
+
+      <aside class="panel" id="panel" aria-label="Customise" hidden>
+        <div class="panel-head">
+          <div class="tabs" role="tablist" aria-label="What to change">
+            <button type="button" role="tab" id="tab-scene" aria-controls="pane-scene">Scene</button>
+            <button type="button" role="tab" id="tab-energy" aria-controls="pane-energy">Energy</button>
+            <button type="button" role="tab" id="tab-look" aria-controls="pane-look">Look</button>
+          </div>
+          <button class="icon" id="close" type="button" aria-label="Close"><svg><use href="#i-close"/></svg></button>
         </div>
-        <div class="clock-row">
-          <input id="minute" type="range" min="0" max="1439" step="1" value="720" aria-label="Time of day">
-          <output id="clock" for="minute">12:00</output>
+
+        <div class="pane" id="pane-scene" role="tabpanel" aria-labelledby="tab-scene">
+          <div class="field"><label for="place">Place</label><select id="place"></select></div>
+          <div class="pair" id="custom-place" hidden>
+            <div class="field"><label for="latitude">Latitude</label><input id="latitude" type="number" min="-90" max="90" step="any"></div>
+            <div class="field"><label for="longitude">Longitude</label><input id="longitude" type="number" min="-180" max="180" step="any"></div>
+            <div class="field wide"><label for="zone">Time zone</label><input id="zone" list="zones" autocomplete="off" spellcheck="false"><datalist id="zones"></datalist></div>
+          </div>
+          <div class="field"><label for="date">Date</label><div class="row"><input id="date" type="date"><button class="button" id="now" type="button">Now</button></div></div>
+          <div class="field" id="weather-field"><span class="label" id="weather-label">Weather</span><div class="chips" id="weather" role="group" aria-labelledby="weather-label"></div></div>
+          <div class="field"><label for="temperature">Temperature <output id="temperature-out" for="temperature"></output></label><input id="temperature" type="range" min="-15" max="40" step="1"></div>
+          <div class="field"><label for="wind">Wind <output id="wind-out" for="wind"></output></label><input id="wind" type="range" min="0" max="90" step="5"></div>
+          <p class="hint">Frost grows below 3 °C. In a gale, snow becomes a blizzard.</p>
         </div>
-        <div class="clock-row small">
-          <input id="date" type="date" aria-label="Date">
-          <button class="button ghost" id="now" type="button">Now</button>
-          <span id="sky-status" class="muted" role="status"></span>
+
+        <div class="pane" id="pane-energy" role="tabpanel" aria-labelledby="tab-energy" hidden>
+          <div class="field"><span class="label" id="cases-label">Situations</span><div class="chips" id="cases" role="group" aria-labelledby="cases-label"></div></div>
+          <div class="follow"><p class="hint" id="follow-note"></p><button class="button" id="follow" type="button" hidden>Follow the day</button></div>
+          <div class="parts" id="parts"></div>
         </div>
+
+        <div class="pane" id="pane-look" role="tabpanel" aria-labelledby="tab-look" hidden>
+          <div class="field"><span class="label" id="theme-label">Theme</span><div class="segments" id="theme" role="group" aria-labelledby="theme-label"></div></div>
+          <div class="field"><span class="label">Names and colours</span><div class="names" id="names"></div></div>
+          <div class="field" id="car-field"><span class="label">Car</span><div class="row" id="car"></div></div>
+          <div class="field"><label for="language">Language</label><select id="language"></select></div>
+          <div class="field"><span class="label" id="effects-label">Quality</span><div class="segments" id="effects" role="group" aria-labelledby="effects-label"></div></div>
+          <div class="field" id="orbit"><label for="turn">Turn <output id="turn-out" for="turn"></output></label><input id="turn" type="range" min="-90" max="90" step="1" value="0">
+            <label for="tilt">Tilt <output id="tilt-out" for="tilt"></output></label><input id="tilt" type="range" min="-14" max="50" step="1" value="0"></div>
+        </div>
+
+        <div class="panel-foot"><button class="button solid" type="button" data-copy>Copy YAML</button><button class="button" id="reset" type="button">Start over</button></div>
+      </aside>
+    </section>
+
+    <section class="install" id="install" aria-labelledby="install-title">
+      <div class="how">
+        <h2 id="install-title">Put it on your dashboard</h2>
+        <ol>
+          <li><h3>Get the card from HACS</h3>
+            <a class="button solid" href="https://my.home-assistant.io/redirect/hacs_repository/?owner=BieleckiLtd&amp;repository=energy-flow-card&amp;category=plugin">Open in HACS</a>
+            <p>Or add <code>https://github.com/BieleckiLtd/energy-flow-card</code> to HACS yourself: ⋮ → Custom repositories, type Dashboard.</p></li>
+          <li><h3>Add it to a dashboard</h3><p>Reload the browser, edit a dashboard, choose Add card and pick Energy Flow Card.</p></li>
+          <li><h3>Choose your sensors</h3><p>Use the visual editor, or paste this YAML into a Manual card and put your own sensors in.</p></li>
+        </ol>
+        <details><summary>Without HACS</summary>
+          <p><a href="energy-flow-card.js?v=c7f97b3346" download>Download energy-flow-card.js</a> into <code>/config/www/</code>, then add <code>/local/energy-flow-card.js</code> as a JavaScript module under Settings → Dashboards → ⋮ → Resources.</p></details>
       </div>
-    <aside class="sidebar" aria-label="Lab controls">
-      <details open>
-        <summary>Weather<label class="switch" title="Weather on this device, as in the card's ⚙ menu"><input type="checkbox" role="switch" id="weather-on" aria-label="Show the weather"><span></span></label></summary>
-        <div class="group" id="weather-group">
-          <div class="chips" id="weather" role="group" aria-label="Weather"></div>
-          <div class="clock-row">
-            <input id="temperature" type="range" min="-10" max="40" step="1" value="15" aria-label="Temperature">
-            <output id="temperature-out" for="temperature">15 °C</output>
-          </div>
-          <div class="clock-row">
-            <input id="wind" type="range" min="0" max="90" step="5" value="0" aria-label="Wind from the west">
-            <output id="wind-out" for="wind">Calm</output>
-          </div>
-          <p class="hint">Above 30 °C the air shimmers; below 3 °C frost grows, fully at −10 °C. Wind slants the rain, drives the snow and races the clouds; snow crystals show only in still air. From about 65 km/h it is a gale, and snow blows into a blizzard, in full by 90 km/h.</p>
-        </div>
-      </details>
-
-      <details open>
-        <summary>Detail</summary>
-        <div class="group">
-          <div class="chips" id="effects" role="group" aria-label="Detail"></div>
-          <p class="hint">Auto asks on a device where the animation is choppy.</p>
-        </div>
-      </details>
-      <details open>
-        <summary>Theme</summary>
-        <div class="group">
-          <div class="chips" id="theme" role="group" aria-label="Theme"></div>
-          <p class="hint">Auto follows Home Assistant's light or dark mode (here, this device's).</p>
-        </div>
-      </details>
-      <details open>
-        <summary>Scene</summary>
-        <div class="group">
-          <div class="chips" id="scene" role="group" aria-label="Scene"></div>
-          <p class="hint">The 3D house is in beta and needs WebGL 2. Each device can also switch it in the card's ⚙ menu.</p>
-          <p class="hint">Use ⚙ → Daily charts to show or hide the simulated history. Tap to expand, hold to inspect, or swipe right for yesterday.</p>
-          <div id="orbit" hidden>
-            <div class="clock-row">
-              <input id="turn" type="range" min="-90" max="90" step="1" value="0" aria-label="Turn">
-              <output id="turn-out" for="turn">Turn 0°</output>
-            </div>
-            <div class="clock-row">
-              <input id="tilt" type="range" min="-14" max="50" step="1" value="0" aria-label="Tilt">
-              <output id="tilt-out" for="tilt">Tilt 0°</output>
-            </div>
-            <button class="button" id="orbit-reset" type="button">Back to the pointer</button>
-            <p class="hint">Turns the 3D house further than the pointer's parallax does. Labels that would run into each other move to another side of their line; if that is not enough, they all fade out.</p>
-          </div>
-        </div>
-      </details>
-
-      <details open>
-        <summary>Cases</summary>
-        <div class="group">
-          <div class="chips" id="cases"></div>
-        </div>
-      </details>
-
-      <details open>
-        <summary>Power</summary>
-        <div class="group" id="power"></div>
-      </details>
-
-      <details id="install">
-        <summary>Get it for Home Assistant</summary>
-        <div class="group">
-          <ol class="steps">
-            <li><b>With HACS</b>: HACS → ⋮ → <i>Custom repositories</i> → add
-              <code>https://github.com/BieleckiLtd/energy-flow-card</code> as <i>Dashboard</i>, then download <i>Energy Flow Card</i>.</li>
-            <li><b>Or by hand</b>: <a href="energy-flow-card.js?v=9159c0e7f3" download>download energy-flow-card.js</a>, put it in
-              <code>/config/www/</code> and add <code>/local/energy-flow-card.js</code> under
-              Settings → Dashboards → ⋮ → Resources as a <i>JavaScript module</i>.</li>
-            <li>Edit a dashboard → Add card → <i>Energy Flow Card</i>, or paste the YAML below into a Manual card.
-              It carries the names and colours set here; swap in your own sensors.</li>
-            <li><b>Weather</b>: the card follows a <code>weather.*</code> entity. Most installs already have
-              <code>weather.forecast_home</code> from Met.no (free, no API key); if not, add the <i>Met.no</i> integration
-              under Settings → Devices &amp; services.</li>
-          </ol>
-          <div class="yaml">
-            <pre id="yaml"></pre>
-            <button class="button primary" id="copy" type="button">Copy YAML</button>
-          </div>
-          <p class="hint">Signs: grid + is import, batteries + is discharging. A sensor the other way round takes
-            <code>invert: true</code>; separate import/export or charge/discharge sensors work too.</p>
-        </div>
-      </details>
-
-      <button class="button ghost reset-all" id="reset-all" type="button">Reset everything</button>
-    </aside>
-    </div>
+      <div class="yaml">
+        <div class="yaml-head"><h3>Your card</h3><button class="button" type="button" data-copy>Copy YAML</button></div>
+        <pre id="yaml" tabindex="0" aria-label="YAML"></pre>
+      </div>
+      <dl class="facts">
+        <div><dt>Sensors</dt><dd>Any power sensors in W, kW or MW, signed or in pairs. Solar, a second battery and a car are optional.</dd></div>
+        <div><dt>Weather</dt><dd>Any <code>weather.*</code> entity. Most installs already have <code>weather.forecast_home</code>.</dd></div>
+        <div><dt>Screens</dt><dd>Phones, tablets and wall panels with WebGL 2. Quality is set per device in the card’s ⚙ menu.</dd></div>
+        <div><dt>Languages</dt><dd>23, following Home Assistant’s own, as does the light or dark theme.</dd></div>
+      </dl>
+      <footer>
+        <a href="https://github.com/BieleckiLtd/energy-flow-card#options">All options</a>
+        <a href="ha/">In a full Home Assistant demo</a>
+        <a href="https://github.com/BieleckiLtd/energy-flow-card/issues">Report a problem</a>
+        <span>Free and open source, MIT licence</span>
+      </footer>
+    </section>
   </main>
 
-  <script src="energy-flow-card.js?v=9159c0e7f3"></script>
-  <script src="demo-hass.js?v=448d5484e0"></script>
-  <script src="lab.js?v=5273d7f434"></script>
+  <script src="demo-hass.js?v=6c44cb746e"></script>
+  <script src="energy-flow-card.js?v=c7f97b3346"></script>
+  <script src="lab.js?v=693d9e3bec"></script>
 </body>
 </html>

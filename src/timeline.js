@@ -41,12 +41,17 @@ header { display:flex; align-items:center; margin:0 0 .5em -.6em; height:var(--h
 /* readings: the page lays a reading of its own over the header's right, "cog" with a settings button after it */
 @container (width < 345px) { :host([readings]) .day time { display:none } }
 @container (width < 390px) { :host([readings="cog"]) .day time { display:none } }
+/* spread: nothing beside the day, so it stands in the middle with its arrows at the charts' edges */
+:host([spread]) header { justify-content:space-between; margin-left:0 }
+:host([spread]) .step:first-child { justify-items:start; padding-left:.2em }
+:host([spread]) .step:last-child { justify-items:end; padding-right:.2em }
 .calendar {
   position:absolute; z-index:5; top:calc(var(--head,2.7em) + 2px); left:0; width:min(19em,100%);
   max-height:calc(100cqh - var(--head,2.7em) - 6px); overflow:auto; overscroll-behavior:contain; padding:.7em; border-radius:14px;
   font-size:clamp(13px,2.5cqw,15px); touch-action:pan-y; background:var(--panel); border:1px solid var(--rule);
   box-shadow:0 12px 34px rgba(0,0,0,.34); transform-origin:3em 0;
 }
+:host([spread]) .calendar { right:0; margin-inline:auto; transform-origin:50% 0 }
 .months { display:flex; align-items:center }
 .months b { flex:1; text-align:center; font-weight:640 }
 .months .step { height:2.4em }
@@ -868,9 +873,11 @@ export class DailyTimeline {
     const left = dailyClamp(pos * w, width, w - width);
     stamp.style.left = left + "px";
     stamp.textContent = text;
-    for (const tick of axis.querySelectorAll("span")) {
+    const ticks = [...axis.querySelectorAll("span")], gap = page.em * .45;
+    for (const [i, tick] of ticks.entries()) {
       const own = half(tick.textContent), x = dailyClamp(parseFloat(tick.style.left) / 100 * w, own, w - own);
-      tick.hidden = show && Math.abs(x - left) < width + own + page.em * .45;
+      // a chart too narrow for 6 AM beside midnight goes without it
+      tick.hidden = show && Math.abs(x - left) < width + own + gap || i % 2 === 1 && w / 4 < 2 * half(ticks[0].textContent) + own + gap;
     }
     for (const row of page.rows) {
       const { spec, dot, points } = row;
