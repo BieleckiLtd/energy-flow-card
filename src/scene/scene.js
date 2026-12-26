@@ -1,4 +1,4 @@
-import { houseMesh, firMesh, packFir, FIR_STRIDE, firBase, finishes, garageBay, shutterPose, packFront, packLineY, lineGap, chargerX, chargerY, bayWallZ, carZ, GLOW_STRIDE, GLOW_REACH, BOX_CROSS } from "./model.js";
+import { houseMesh, firMesh, packFir, FIR_STRIDE, firBase, finishes, garageBay, shutterPose, packFront, packLineY, packs, meterBox, lineGap, chargerX, chargerY, bayWallZ, carZ, GLOW_STRIDE, GLOW_REACH, BOX_CROSS } from "./model.js";
 import { ARC, GHOSTS, screenVertex, environment, optics, shadowVertex, firShadowVertex, depthOnly, stillFragment, cableVertices, bulbCount, strandVertex, strandFragment } from "./shaders.js";
 import { vertex, surface, firVertex, firFragment, FIR_CARD, firCardVertex, firCardFragment, names, glowVertex, glowFragment, bloomVertex, bloomFragment, SOLAR_PULSE, GRID_PULSE } from "./surfaces.js";
 import { cars } from "./cars.js";
@@ -291,10 +291,11 @@ const BUILDINGS = [[0,7.22,-.2,7.41,-3.02,4.24],[.34,7.56,.14,7.76,-7.68,4.88]].
   ...[l,r].flatMap(x => [[x,0,ridge-3.02],[x,0,ridge+3.02]]),
   ...[rl,rr].flatMap(x => [[x,height+.068,ridge],[x,height-.047-1.9,ridge-3.2],[x,height-.047-1.9,ridge+3.2]]),
 ]);
-// The convex hull of points [x, y] (monotone chain), counter-clockwise in y-down screen terms not needed: any winding.
+// Which way o to a to b turns: positive one way, negative the other. Every hull below turns the positive way.
+const turn = (o,a,b) => (a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+// The convex hull of points [x, y] (monotone chain).
 function hull(points) {
   const p = [...points].sort((a,b) => a[0]-b[0] || a[1]-b[1]);
-  const turn = (o,a,b) => (a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
   const half = list => list.reduce((h,q) => {
     while (h.length>1 && turn(h[h.length-2],h[h.length-1],q)<=0) h.pop();
     h.push(q);
@@ -302,6 +303,17 @@ function hull(points) {
   },[]);
   const lower = half(p), upper = half(p.reverse());
   return [...lower.slice(0,-1),...upper.slice(0,-1)];
+}
+// What of one hull lies inside another.
+function within(poly, frame) {
+  return frame.reduce((kept,a,i) => {
+    const side = p => turn(a,frame[(i+1)%frame.length],p);
+    return kept.flatMap((p,j) => {
+      const q = kept[(j+1)%kept.length], s = side(p), t = side(q);
+      const cross = s<0!==t<0 ? [p.map((v,k) => v+(q[k]-v)*s/(s-t))] : [];
+      return s<0 ? cross : [p,...cross];
+    });
+  },poly);
 }
 // How far a point lies outside a convex polygon (negative inside).
 function outside(q, poly) {
@@ -367,6 +379,42 @@ export function wallboxSlide(values) {
     if (share>most) [best,most] = [place,share];
   }
   return best;
+}
+
+// What a tap on the picture can land on, each part as solids or flat faces of the model (their corners, metres, see
+// model.js), with the way they face: turned from the camera, there is nothing of them to tap. The batteries reach a
+// little past their outline, the meter box and the grid's pipe further, thin as they are for a finger.
+const SIDE = [-1,0,0], FRONT = [0,0,1];
+const block = ([x,y,z],[far,top,out]) => [x,far].flatMap(a => [y,top].flatMap(b => [z,out].map(c => [a,b,c])));
+const TAPS = {
+  home: [[FRONT,block([0,0,0],[7.22,2.45,0])]],
+  // the panels on each roof's front half, a little above its slope (.143)
+  solar: [[3.61,4.24,-3.02],[3.95,4.88,-7.68]].map(([x,height,ridge]) => {
+    const down = [0,-.5105,.8599], out = [0,.8599,.5105];
+    return [out,[-3.315,3.315].flatMap(a => [.33,3.392].map(d =>
+      [x+a,height+.143*out[1]+d*down[1],ridge+.143*out[2]+d*down[2]]))];
+  }),
+  grid: [
+    block([meterBox.x-meterBox.halfWidth-.1,meterBox.y-meterBox.halfHeight-.1,0],
+      [meterBox.x+meterBox.halfWidth+.1,meterBox.y+meterBox.halfHeight+.1,.11]),
+    block([meterBox.x-.2,0,0],[meterBox.x+.2,meterBox.y,.12]),
+    block([meterBox.x-.25,0,0],[meterBox.x+.25,.07,5.18]),
+  ].map(corners => [FRONT,corners]),
+  ...Object.fromEntries(packs.map(({ x, width, height },i) => [`battery${i+1}`,
+    [[FRONT,block([x-width/2-.05,-.03,0],[x+width/2+.05,height+.07,packFront])]]])),
+  window: [[FRONT,block([5.08,.65,0],[6.96,2.1,0])]],
+  garage: [[SIDE,block([0,0,garageBay.centre-garageBay.width/2],[0,garageBay.height,garageBay.centre+garageBay.width/2])]],
+};
+// Where they are for this frame's camera (values, see project): by name, the convex outlines ([across, down] as shares
+// of the frame) that make each up. The car (ev) shows only through the garage's doorway.
+export function tapOutlines(values) {
+  const flat = corners => hull(corners.map(p => project(p,values)));
+  const facing = way => way.reduce((sum,v,i) => sum+v*values.eye[i],0)>0;
+  const outlines = Object.fromEntries(Object.entries(TAPS).map(([name,parts]) =>
+    [name,parts.filter(([way]) => facing(way)).map(([,corners]) => flat(corners))]));
+  const car = flat(carBoxes(values.car).flatMap(([lo,hi]) => block(lo,hi)));
+  outlines.ev = outlines.garage.map(doorway => within(car,doorway)).filter(shape => shape.length>2);
+  return outlines;
 }
 
 const WALLBOX_GLIDE = 900;  // ms
@@ -1462,7 +1510,7 @@ const workable = canvas => typeof SCENE_WORKER==="string" && typeof Worker==="fu
 
 // ---- The scene on the page
 // The camera (the pointer, the device's tilt, a view held from outside, the zoom), what the card lays over the
-// scene (anchors, doorway, lineFade, labelFade), the canvas's size and whether it is seen; the drawing itself is
+// scene (anchors, taps, lineFade, labelFade), the canvas's size and whether it is seen; the drawing itself is
 // the engine's (above), in a worker where it can be. options: the scene's state (the readings and the look), and
 // pointer (what the camera follows), routes (the power lines' lengths, model.js), onView (the camera moved or the
 // frame changed size), onProgress (0..1 to the first frame), onDraws (false: it cannot be drawn here, and
@@ -1779,12 +1827,13 @@ export function createEnergyScene(canvas, options={}) {
       const values = frameHere();
       return Object.fromEntries(Object.entries(ANCHORS).map(([name,point]) => [name,inBox(project(point,values),values.box)]));
     },
-    // Project the whole opening, including when the panels are overhead.
-    doorway() {
-      const { centre, width, height } = garageBay;
-      const values = sized ? frameHere() : laid;
-      return [[-1,height],[1,height],[1,0],[-1,0]].map(([side,y]) =>
-        inBox(project([0,y,centre+side*width/2],values),values.box));
+    // Where the parts a tap can land on are in it (tapOutlines), the garage's whole doorway too with its panels
+    // overhead. Null before the canvas has its size.
+    taps() {
+      if (!sized) return null;
+      const values = frameHere(), car = state.car==="suv" ? "suv" : "sedan";
+      return Object.fromEntries(Object.entries(tapOutlines({ ...values, car })).map(([name,outlines]) =>
+        [name,outlines.map(outline => outline.map(point => inBox(point,values.box)))]));
     },
     // A frame of the scene copied into a 2D context, for what is laid over it (the drops on the glass refract it).
     // On the page it is drawn and copied at once. From a worker it comes a moment later: asked for now (false), then

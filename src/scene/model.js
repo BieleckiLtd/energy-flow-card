@@ -58,6 +58,8 @@ export const chargerX = 2.22, chargerY = .835, carZ = -2.76;
 export const panelHeight = .54, trackDepth = .265;
 export const packDepth = .16, packFront = packDepth+.012;
 export const packLineY = 1.414, lineGap = .15;
+// The batteries on the wall: the middle of each (x), its width and its height.
+export const packs = [{ x: .84, width: .826, height: 1.47 }, { x: 2, width: .769, height: 1.311 }];
 // The power lines' halos (houseMesh's glow): floats per vertex, and how far each reaches past its tube's outline (m).
 export const GLOW_STRIDE = 17, GLOW_REACH = .07;
 // The meter box, centred on the power lines: halfway between the battery lines, as between the house's outer lanes.
@@ -478,7 +480,7 @@ export function houseMesh(routes = {}, car = "sedan") {
 
   // Solar string, home supply, two storage circuits and the service entrance.
   const { x: mx, y: my, halfWidth, halfHeight } = meterBox;
-  const pack1X = .84, pack2X = 2, pack1Width = .826, pack2Width = .769;
+  const [{ x: pack1X, width: pack1Width }, { x: pack2X, width: pack2Width }] = packs;
   const point = (y,z) => [mx,y,z];
   // Lift the elbow towards the dimetric camera along its viewing direction.
   // It clears the lip of the eave without a second visible bend. The offset
@@ -591,8 +593,7 @@ export function houseMesh(routes = {}, car = "sedan") {
     const at = (y,t) => [x-w/2-.001,y,t*packDepth];
     face("led"+n,[at(bottom,.3),at(top,.3),at(top,.7),at(bottom,.7)],[-1,0,0]);
   }
-  battery(pack1X,1.47,pack1Width,1);
-  battery(pack2X,1.311,pack2Width,2);
+  packs.forEach(({ x, width, height },i) => battery(x,height,width,i+1));
 
   // Keep the bay last so the closed door can skip its geometry in both views.
   const interior = indices.length;

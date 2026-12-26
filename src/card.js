@@ -269,10 +269,7 @@ export class EnergyFlowCard extends HTMLElement {
     this.menuOpen = false;
     this.devicePrefs = readDevicePrefs();
     this.view.onVisible = () => { if (this.readingsPending) this.queueReadings(); };
-    this.view.part("ef-labels").addEventListener("click", (e) => this.openMoreInfo(e));
-    this.view.part("ef-tap-sky")?.addEventListener("click", () => this.openWeather());
-    this.view.part("ef-tap-garage").addEventListener("click", () => this.toggle("garage"));
-    this.view.part("ef-tap-window").addEventListener("click", () => this.tapWindow());
+    this.stage.addEventListener("click", (e) => this.tap(e));
     this.cogBtn.addEventListener("click", (e) => { e.stopPropagation(); this.setMenuOpen(!this.menuOpen); });
     this.onFillResize = () => this.syncFill();
     this.fillObserver = typeof ResizeObserver === "function" ? new ResizeObserver(this.onFillResize) : null;
@@ -371,11 +368,7 @@ export class EnergyFlowCard extends HTMLElement {
     this.applyEffects();
     this.applyTheme();
     this.popup?.resetWeather();
-    for (const [id, part] of [["ef-solar-label", "solar"], ["ef-home-name", "home"], ["ef-home", "home"],
-      ["ef-grid-name", "grid"], ["ef-grid", "grid"], ["ef-ev-label", "ev"], ["ef-b1-label", "battery1"], ["ef-b2-label", "battery2"]]) {
-      this.view.part(id).classList.toggle("ef-clickable", this.partClickable(part));
-    }
-    this.view.part("ef-tap-sky")?.classList.toggle("ef-clickable", !!(this.config.weather || this.config.temperature || (this.config.solar.show && this.config.solar.arrays.length)));
+    this.markClickable();
     this.render();
   }
 
@@ -386,6 +379,7 @@ export class EnergyFlowCard extends HTMLElement {
     const old = this._hass;
     this._hass = hass;
     if (!this.clock && this.isConnected) this.startClock();
+    if (old?.config !== hass.config) this.markClickable();  // home's place, for the weather
     const said = this.speak(), themeChanged = this.applyTheme(), effectsChanged = this.applyEffects();
     if (!said && !themeChanged && !effectsChanged && old && old.config === hass.config && this.watched().every((e) => old.states[e] === hass.states[e])) return;
     this.queueReadings();
@@ -656,18 +650,41 @@ export class EnergyFlowCard extends HTMLElement {
     return c.entity || c.power || c.soc || c.import || c.discharge || "";
   }
 
+  // Whether a tap on a part opens its details: without the card's own popup, only Home Assistant's of its sensor.
   partClickable(part) {
     if (this.entityOf(part)) return true;
+    if (!this.config.popup) return false;
     if (part === "solar" && this.config.solar.arrays?.length) return true;
     if (part === "home" && this.config.home.extras?.length) return true;
     return false;
   }
 
+  weatherClickable() {
+    if (this.config.weather || this.config.temperature) return true;
+    if (!this.config.popup) return false;
+    return !!this.config.solar.arrays?.length
+      || Number.isFinite(Number(this.config.latitude ?? this._hass?.config?.latitude))
+      && Number.isFinite(Number(this.config.longitude ?? this._hass?.config?.longitude));
+  }
+
+  // The parts of the picture whose taps do something, which the pointer shows with a hand.
+  markClickable() {
+    for (const part of PARTS) this.view.clickable(part, this.partClickable(part));
+    this.view.clickable("sky", this.weatherClickable());
+    this.view.clickable("garage");
+    this.view.clickable("window");
+  }
+
+  tap(event) {
+    const part = this.view.tapped(event);
+    if (part === "garage") this.toggle("garage");
+    else if (part === "window") this.tapWindow();
+    else if (part === "sky") this.openWeather();
+    else this.openMoreInfo(event, part);
+  }
+
   openWeather() {
-    if (!this._hass) return;
-    const hasLoc = Number.isFinite(Number(this.config.latitude ?? this._hass.config?.latitude))
-      && Number.isFinite(Number(this.config.longitude ?? this._hass.config?.longitude));
-    if (!this.config.weather && !this.config.temperature && !this.config.solar.arrays?.length && !hasLoc) return;
+    if (!this._hass || !this.weatherClickable()) return;
     if (this.config.popup) {
       this.popup.show("weather");
       return;
@@ -676,7 +693,7 @@ export class EnergyFlowCard extends HTMLElement {
     if (entityId) this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId }, bubbles: true, composed: true }));
   }
 
-  openMoreInfo(event) {
+  openMoreInfo(event, part) {
     if (!this._hass) return;
     const extra = event.target.closest?.("[data-entity]")?.dataset.entity;
     if (extra) {
@@ -684,12 +701,7 @@ export class EnergyFlowCard extends HTMLElement {
       else this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: extra }, bubbles: true, composed: true }));
       return;
     }
-    const target = event.target.closest("[id]");
-    const map = { "ef-solar": "solar", "ef-solar-name": "solar", "ef-home": "home", "ef-home-name": "home",
-      "ef-grid": "grid", "ef-grid-name": "grid", "ef-ev": "ev", "ef-ev-name": "ev" };
-    let part = map[target?.id];
-    if (!part) part = event.target.closest("#ef-b1-label") ? "battery1" : event.target.closest("#ef-b2-label") ? "battery2" : "";
-    if (!part || !this.partClickable(part)) return;
+    if (!part) return;
     if (this.config.popup) {
       this.popup.show(part);
       return;

@@ -551,6 +551,12 @@ export const LEADS_3D = {
   "ef-ev-lead": { from: [102, 369], to: "ev", label: ["ef-ev-label"] },
 };
 
+// What a tap can land on: the parts the labels name, each by its label and by the part itself (an unseen shape over it
+// in the picture), and the sky, the garage door and the window by theirs alone. They do nothing, and show no hand,
+// until the page makes them clickable.
+const TAPS = { solar: "ef-solar-label", home: "ef-home-label", grid: "ef-grid-label", ev: "ef-ev-label",
+  battery1: "ef-b1-label", battery2: "ef-b2-label", sky: "", garage: "", window: "" };
+
 // Where a leader meets its part over the 3D scene (picture units, before the svg's slide aside) and how far its
 // label slides across with it (`shift`): anchors are the scene's (shares of the frame), classes the picture's root's.
 export function leadPlace(lead, anchors, classes) {
@@ -1454,6 +1460,18 @@ export class EnergyFlowView {
 
   part(id) { return this.svg.getElementById(id) || this.labelSvg?.getElementById(id) || null; }
 
+  // Whether a tap on a part of the picture (see TAPS), its label too, does something: the pointer shows the hand over
+  // it. A part that takes no taps lets them through to what lies behind it.
+  clickable(name, on = true) {
+    for (const id of [TAPS[name], `ef-tap-${name}`]) if (id) this.part(id)?.classList.toggle("ef-clickable", !!on);
+  }
+
+  // The clickable part an event on the picture belongs to, by its label or by the part itself: its name, or "".
+  tapped(event) {
+    const id = event.target.closest?.(".ef-clickable")?.id;
+    return (id && Object.keys(TAPS).find((name) => TAPS[name] === id || `ef-tap-${name}` === id)) || "";
+  }
+
   // The labels on an svg of their own over every layer (the pulses, the clouds, the sun's glare, the snow, the rain,
   // the drops and the frost on the glass), so nothing is ever drawn over them. It lies exactly over the picture with
   // the same view box, and copies the picture's root (classes, data and style) so the labels' rules and colours
@@ -1821,7 +1839,7 @@ export class EnergyFlowView {
         onView: () => this.placeLeads(true), onProgress: (f) => this.loadProgress(f),
         onDraws: (draws) => this.sceneDraws(draws), ...this.sceneState, detail: this.level });
       this.sceneCanvas = canvas;
-      this.garagePath = this.part("ef-tap-garage").getAttribute("d");
+      this.tapPaths ??= Object.fromEntries(Object.keys(TAPS).map((name) => [name, this.part(`ef-tap-${name}`).getAttribute("d")]));
       this.overlay(canvas, .1);
       this.sceneResizer = typeof ResizeObserver === "function" ? new ResizeObserver(() => this.fit(canvas)) : null;
       this.sceneResizer?.observe(this.svg);
@@ -1951,7 +1969,7 @@ export class EnergyFlowView {
     this.sceneResizer?.disconnect();
     this.sceneCanvas.remove();
     this.scene = this.sceneCanvas = this.sceneResizer = null;
-    this.attr(this.part("ef-tap-garage"), "d", this.garagePath);
+    for (const [name, d] of Object.entries(this.tapPaths)) this.attr(this.part(`ef-tap-${name}`), "d", d);
     this.liftLeads(false);
     this.unfadeLeads();
     this.fadeWithLines(1);
@@ -1994,8 +2012,10 @@ export class EnergyFlowView {
   placeLeads(turning = false) {
     const anchors = this.leadsUp && this.scene?.anchors();
     if (!anchors) return false;
-    const corners = this.scene.doorway().map(([x,y]) => `${1170*x} ${1408*y}`);
-    this.attr(this.part("ef-tap-garage"), "d", `M${corners.join("L")}Z`);
+    for (const [name, outlines] of Object.entries(this.scene.taps())) {
+      this.attr(this.part(`ef-tap-${name}`), "d", outlines.map((outline) =>
+        `M${outline.map(([x, y]) => `${(1170 * x).toFixed(1)} ${(1408 * y).toFixed(1)}`).join("L")}Z`).join(""));
+    }
     for (const { el } of this.leads) {
       const lead = LEADS_3D[el.id];
       if (!lead) continue;

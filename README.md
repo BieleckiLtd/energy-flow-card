@@ -14,7 +14,7 @@ The sun, moon phases and starfield follow your Home Assistant location, with poi
 
 <img src="https://raw.githubusercontent.com/BieleckiLtd/energy-flow-card/main/assets/popups.webp" width="800" alt="Details popups over the 3D house and charts: solar today vs forecast, home use, battery power and charge, and weather with expected solar">
 
-Tap a label for Day, Week, Month or Year charts, or tap the sky for weather and expected solar. Tap `...` in the top-right corner of a popup to open Home Assistant's entity dialog.
+Tap a label, or the part itself (a battery, the panels, the house, the grid's meter or its pipe, the car while its label shows), for Day, Week, Month or Year charts, or tap the sky for weather and expected solar. Tap `...` in the top-right corner of a popup to open Home Assistant's entity dialog.
 
 ## Install
 

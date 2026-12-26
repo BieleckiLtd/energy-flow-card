@@ -24,7 +24,11 @@
 .ef-extra:first-child{margin-top:auto}
 .ef-extra.ef-extra-off{height:0;opacity:0;transform:translateY(10px);
   transition:height .5s cubic-bezier(.3,.7,.2,1) .1s,opacity .25s ease,transform .35s ease}
-#ef-labels,#ef-labels *{cursor:default;-webkit-user-select:none;user-select:none}
+#ef-labels,#ef-labels *{cursor:default;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+/* A label whose tap opens something (see clickable in view.js) shows the hand, between its words too where the browser
+   can take a group's whole box for the pointer (the others keep to its words). */
+#ef-labels .ef-clickable{pointer-events:bounding-box}
+#ef-labels :is(.ef-clickable,.ef-extra[data-entity]),#ef-labels :is(.ef-clickable,.ef-extra[data-entity]) *{cursor:pointer}
 .ef-extra-name{text-align:right;color:#8f939a}
 /* the labels' shallow shadow, scaled to the smaller rows */
 .ef-extra span{transition:color .42s ease-in-out;text-shadow:1.2px 1.2px .5px #000}
@@ -245,7 +249,10 @@
 #ef-window-reflection{transition:opacity .4s ease}
 .ef-lights-off #ef-window-reflection{opacity:.03}
 .ef-still :is(#ef-room-dark,#ef-window-reflection){transition:none}
-.ef-tap{fill:transparent;pointer-events:all;cursor:default;-webkit-tap-highlight-color:transparent}
+.ef-tap{fill:transparent;pointer-events:none;-webkit-tap-highlight-color:transparent}
+.ef-tap.ef-clickable{pointer-events:all;cursor:pointer}
+.ef-no-solar #ef-tap-solar,.ef-no-b1 #ef-tap-battery1,.ef-no-b2 #ef-tap-battery2,
+.ef:not(.ef-ev-on.ef-garage-open) #ef-tap-ev{display:none}
 /* The bottom row moving between two batteries and one: each text slides to its new place */
 .ef-relabel :is(#ef-b1-label text,#ef-b2-label text,#ef-grid-name,#ef-grid){
   transition:transform .55s cubic-bezier(.3,.7,.2,1),fill .42s ease-in-out,text-shadow .42s ease-in-out}
@@ -3802,9 +3809,16 @@
 <path class="ef-lead" id="ef-b2-lead" d="M495 1043.4V1132"/>
 <path class="ef-lead" id="ef-grid-lead" d="M895 1132V1072"/>
 <path class="ef-lead" id="ef-ev-lead" d="M102 369V796"/>
-<!-- What a tap opens or shuts: the sky (weather/solar), the garage doorway and the window (see the card) -->
+<!-- What a tap opens or shuts, once the page makes it clickable (see view.js): the sky (weather), the parts the labels
+     name, the garage doorway and the window. Over the 3D scene each lies where the camera shows its part. -->
 <path id="ef-tap-sky" class="ef-tap" d="M0 0 H1170 V420 L981 420 L763 361.575 L672 382.14 L505 160.03 L0 268.605 Z"/>
+<path id="ef-tap-home" class="ef-tap" d="M289 806 946 664.745 947.5 905 290 1071Z"/>
+<path id="ef-tap-solar" class="ef-tap" d="M0 296.6 486 192.1 634 389.3 37 517.6 0 468.4Z M147 522 744 393.645 910.92 615.6486 313.92 744.0036Z"/>
+<path id="ef-tap-grid" class="ef-tap" d="M551 821 594 812 608 817 608 912 603 914 603 969 965 1101 965 1158 577 1016 560 996 560 918 551 912Z"/>
+<path id="ef-tap-battery1" class="ef-tap" d="M331 893 410 875 428 881 428 1051 350 1069 331 1062Z"/>
+<path id="ef-tap-battery2" class="ef-tap" d="M442 886 516 869 534 875 534 1027 461 1044 442 1037Z"/>
 <path id="ef-tap-garage" class="ef-tap" d="M0 714 235 797.5 235 1047.5 0 964Z"/>
+<path id="ef-tap-ev" class="ef-tap" d="M69 905 70 893 79 858 87 851 140 821 162 813 198 808 235 814 235 983 155 961 97 941 71 922Z"/>
 <path id="ef-tap-window" class="ef-tap" d="M757 734.5 931.5 696.9825 931.5 855.4825 757 893Z"/>
 <g id="ef-labels">
 <g id="ef-solar-label">

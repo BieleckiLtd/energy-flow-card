@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ANCHORS, arcFor, beatTints, body, flowAnimator, houseRuns, orient, pace, project, RAIN_SLANT, skyPoint, SNOW_DRIFT, windAim, windDrive, uniforms } from "../src/scene/scene.js";
+import { ANCHORS, arcFor, beatTints, body, flowAnimator, houseRuns, orient, pace, project, RAIN_SLANT, skyPoint, SNOW_DRIFT, tapOutlines, windAim, windDrive, uniforms } from "../src/scene/scene.js";
 import { windPush, windStorm } from "../src/gpu-layer.js";
 import { shadowVertex } from "../src/scene/shaders.js";
 import { finishes, firMesh, garageBay, houseMesh, panelHeight, shutterPose } from "../src/scene/model.js";
@@ -224,6 +224,34 @@ function camera(yaw = 0, pitch = 0) {
   orient(values, 45 + yaw, 16.26 + pitch);
   return values;
 }
+// Whether a point lies in one of the outlines a tap can land on (convex, all turning the same way).
+const lands = (outlines, [x, y]) => outlines.some((o) => o.every(([ax, ay], i) => {
+  const [bx, by] = o[(i + 1) % o.length];
+  return (bx - ax) * (y - ay) - (by - ay) * (x - ax) >= -1e-9;
+}));
+
+test("a tap lands on each part of the model the labels name, wherever the camera has it", () => {
+  const names = Object.keys(finishes), { vertices } = houseMesh({ solar: 1, pack1: 1, pack2: 1, home: 1, grid: 1, ev: 1 });
+  const parts = { battery1: ["face1", "body1"], battery2: ["face2", "body2"], solar: ["glass"], grid: ["metal"] };
+  for (const [yaw, pitch] of [[0, 0], [-12, 6], [12, -6]]) {
+    const values = { ...camera(yaw, pitch), car: "sedan" }, taps = tapOutlines(values);
+    for (const [part, materials] of Object.entries(parts)) {
+      let seen = 0;
+      for (let i = 0; i < vertices.length; i += 9) {
+        if (!materials.includes(names[vertices[i + 8]])) continue;
+        // of the metal parts only the meter box, on the front wall
+        if (part === "grid" && (vertices[i] < 2.9 || vertices[i] > 3.3 || vertices[i + 2] < 0)) continue;
+        seen++;
+        assert.ok(lands(taps[part], project(vertices.subarray(i, i + 3), values)), `${part} at ${yaw}, ${pitch}`);
+      }
+      assert.ok(seen, part);
+    }
+    assert.ok(taps.ev[0].every((p) => lands(taps.garage, p)), "the car shows only through the doorway");
+  }
+  const behind = tapOutlines({ ...camera(180, 0), car: "suv" });
+  for (const part of ["home", "battery1", "battery2", "grid", "window", "garage", "ev"]) assert.deepEqual(behind[part], [], part);
+});
+
 const anchorsFor = (values) => Object.fromEntries(Object.entries(ANCHORS).map(([name, point]) => [name, project(point, values)]));
 const ends = (d) => d.match(/-?[\d.]+/g).map(Number);  // M x y L x y
 
