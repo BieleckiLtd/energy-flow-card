@@ -3,6 +3,7 @@
 // forecast day pages, and a floating bottom navigation pill to switch parts seamlessly.
 import { themed } from "./view.js";
 import { fetchOpenMeteoForecast, buildHaWeatherFallback, solarWattsAt } from "./solar.js";
+import { BATTERY_KEY, batteryKeys } from "./packs.js";
 import { say, decimals, plainNumber, dayText, headline, sayInline, theLocale, localeHour12 } from "./locale.js";
 export { localeHour12 } from "./locale.js";
 
@@ -1551,13 +1552,11 @@ export class EnergyFlowPopup {
     const { part, extraEntity, wxTab = 0 } = this.active;
     const solarColor = themed(cfg, "solar", "color") || "#d6a62c";
     const gridColor = themed(cfg, "grid", "color") || "#cfd3d6";
-    const b1Color = themed(cfg, "battery1", "color") || "#4dbd80";
-    const b2Color = themed(cfg, "battery2", "color") || "#4aa5f2";
     const evColor = themed(cfg, "ev", "color") || "#9b7bea";
     const homeColor = "#4aa5f2";
 
-    if (part === "battery1" || part === "battery2") {
-      const c = cfg[part], s = state[part], color = part === "battery1" ? b1Color : b2Color;
+    if (BATTERY_KEY.test(part)) {
+      const c = cfg[part], s = state[part] || {}, color = themed(cfg, part, "color") || "#4dbd80";
       const primary = (c.power || c.discharge || c.charge) ? {
         id: `${part}-power`, label: say("Power"), entity: c.power, plus: c.discharge, minus: c.charge,
         invert: !!c.invert, kind: "power", signed: true, color,
@@ -2076,8 +2075,7 @@ export class EnergyFlowPopup {
     const cfg = this.card.config;
     const rows = [
       [cfg.solar.name || say("Solar"), state.solar, themed(cfg, "solar", "color"), "solar", ""],
-      cfg.battery1.show && [cfg.battery1.name || say("Battery {n}", { n: 1 }), state.battery1.power, themed(cfg, "battery1", "color"), "battery1", "Charging"],
-      cfg.battery2.show && [cfg.battery2.name || say("Battery {n}", { n: 2 }), state.battery2.power, themed(cfg, "battery2", "color"), "battery2", "Charging"],
+      ...batteryKeys(cfg).map((key) => [cfg[key].name, state[key]?.power, themed(cfg, key, "color"), key, "Charging"]),
       [cfg.grid.name || say("Grid"), state.offgrid ? 0 : state.grid, themed(cfg, "grid", "color"), "grid", "Exporting"],
       state.ev !== null && [cfg.ev.name || say("EV"), state.ev !== null ? -state.ev : null, themed(cfg, "ev", "color"), "ev", "Charging"],
     ].filter((r) => r && r[1] !== null && r[1] !== undefined && Math.abs(r[1]) >= 20);
@@ -2356,8 +2354,10 @@ export class EnergyFlowPopup {
     const cfg = this.card.config, card = this.card;
     const items = [];
     if (card.partClickable("home")) items.push(["home", cfg.home.name || say("Home"), POP_IC.home, "#4aa5f2", ""]);
-    if (cfg.battery1.show && card.partClickable("battery1")) items.push(["battery1", cfg.battery1.name || say("Battery {n}", { n: 1 }), POP_IC.battery, themed(cfg, "battery1", "color"), cfg.battery2.show ? "1" : ""]);
-    if (cfg.battery2.show && card.partClickable("battery2")) items.push(["battery2", cfg.battery2.name || say("Battery {n}", { n: 2 }), POP_IC.battery, themed(cfg, "battery2", "color"), "2"]);
+    const batteries = batteryKeys(cfg);
+    for (const key of batteries) {
+      if (card.partClickable(key)) items.push([key, cfg[key].name, POP_IC.battery, themed(cfg, key, "color"), batteries.length > 1 ? key.slice(7) : ""]);
+    }
     if (cfg.solar.show && card.partClickable("solar")) items.push(["solar", cfg.solar.name || say("Solar"), POP_IC.solar, themed(cfg, "solar", "color"), ""]);
     if (card.partClickable("grid")) items.push(["grid", cfg.grid.name || say("Grid"), POP_IC.grid, themed(cfg, "grid", "color"), ""]);
     if (card.partClickable("ev")) items.push(["ev", cfg.ev.name || say("EV"), POP_IC.ev, themed(cfg, "ev", "color"), ""]);

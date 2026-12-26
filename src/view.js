@@ -160,8 +160,8 @@ export function themed(cfg, part, key) {
 }
 
 const missing = (v) => v === null || v === undefined || Number.isNaN(v);
-const flow = (v) => (missing(v) || Math.abs(v) < FLOW_MIN ? 0 : v);
-const kw = (v) => (missing(v) ? "–" : Math.abs(v) < FLOW_MIN ? "0 kW" : `${decimals(Math.abs(v) / 1000, 1)} kW`);
+export const flow = (v) => (missing(v) || Math.abs(v) < FLOW_MIN ? 0 : v);
+export const kw = (v) => (missing(v) ? "–" : Math.abs(v) < FLOW_MIN ? "0 kW" : `${decimals(Math.abs(v) / 1000, 1)} kW`);
 const skyX = (progress) => 65 + progress * 1040;
 
 function smoothstep(low, high, value) {
@@ -1702,6 +1702,7 @@ export class EnergyFlowView {
     name("ef-grid-name", cfg.grid.name);
     name("ef-b1-name", cfg.battery1.name);
     name("ef-b2-name", cfg.battery2.name);
+    this.attr(this.part("ef-b1-more"), "display", cfg.battery1.opens ? "inline" : "none");  // a list of them (packs.js)
     const vars = colorVars(cfg);
     for (const key of this.colorKeys) if (!(key in vars)) svg.style.removeProperty(key);
     for (const [key, value] of Object.entries(vars)) svg.style.setProperty(key, value);
@@ -2608,7 +2609,8 @@ export class EnergyFlowView {
     const evSoc = evEnabled ? state.evSoc : null;
     // A car with a sensor set up counts even when its reading is unavailable (then home is unknown too).
     const carIn = evEnabled && (cfg.ev?.entity || !missing(evReading)) ? (missing(evReading) ? null : -evReading) : false;
-    const inputs = [gridPower, cfg.solar.show && state.solar, cfg.battery1.show && b1.power, cfg.battery2.show && b2.power,
+    const inputs = [gridPower, cfg.solar.show && state.solar, cfg.battery1.show && (b1.partial ? null : b1.power),
+      cfg.battery2.show && b2.power,
       carIn].filter((v) => v !== false);
     if (missing(home) && inputs.every((v) => !missing(v))) {
       home = Math.max(0, inputs.reduce((sum, v) => sum + v, 0));

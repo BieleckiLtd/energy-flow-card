@@ -329,8 +329,8 @@
     put("solar", { entity: SENSORS.solar, arrays: [{ name: "Roof", ...ROOF, azimuth: latitude < 0 ? 0 : 180 }] });
     put("home", { entity: SENSORS.home, extras: extras.map((k) => ({ name: EXTRAS[k], entity: SENSORS[k] })) });
     put("grid", { entity: SENSORS.grid });
-    put("battery1", { power: SENSORS.b1, soc: SENSORS.soc1 });
-    put("battery2", { power: SENSORS.b2, soc: SENSORS.soc2 });
+    put("battery1", { power: SENSORS.b1, soc: SENSORS.soc1, capacity: CAPACITY[0] / 1000 });
+    put("battery2", { power: SENSORS.b2, soc: SENSORS.soc2, capacity: CAPACITY[1] / 1000 });
     put("ev", { entity: SENSORS.ev, soc: SENSORS.evsoc });
     c.prices = { currency: "GBP", buy: "tou", buy_fixed: .27, buy_times: [{ days: "all", start: "23:30", end: "05:30", price: .08 }], sell: "fixed", sell_fixed: .15 };
     return c;

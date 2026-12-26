@@ -47,6 +47,7 @@ battery2:
   discharge: sensor.battery2_discharging
   soc: sensor.battery2_level
 # battery2: false                      # hide battery 2
+# batteries: { separate: yes }         # two batteries side by side: see Several batteries
 # ev: sensor.ev_charger_power          # + charging, - discharging (V2H/V2G)
 # garage: on                           # open shutter, or a cover/switch/light entity
 # daily_charts: true                   # 5-minute daily history charts
@@ -61,12 +62,13 @@ battery2:
 | `import`, `export` | grid | Two positive sensors instead of one signed sensor. |
 | `voltage` | grid | Utility AC voltage (`V`, `mV`, `kV`). While off-grid, `0 V` shows *Grid outage*. |
 | `offgrid` | card | `yes`/`no` (default `no`), `binary_sensor` or `input_boolean`. Stops grid flow and draws an open connection. |
-| `power`, `soc` | battery1, battery2 | Signed power sensor and charge (`%`). |
-| `discharge`, `charge` | battery1, battery2 | Two positive sensors instead of one signed sensor. |
+| `power`, `soc` | batteries | Signed power sensor and charge (`%`). |
+| `discharge`, `charge` | batteries | Two positive sensors instead of one signed sensor. |
 | `invert` | grid, batteries, ev, extras | Flip the sign if your sensor counts the other way. |
 | `name`, `color` | parts | Custom label text and flow colour (`#rrggbb`). |
 | `face` (`glass`), `body` | batteries | Glass cover and casing colours (`#rrggbb`). |
 | `show` | solar, battery1, battery2 | Hide `battery2` (`battery2: false`) or `solar` (`solar: false`). Solar shows once it has a sensor or `arrays`. |
+| `capacity`, `capacity_sensor`, `capacity_voltage` | batteries | What a battery holds: see [Several batteries](#several-batteries). |
 | `extras` | home | Sub-loads (`sensor.*` or `{ name, entity, invert }`) above Home. Loads under `0.05 kW` hide; more than five scroll. |
 | `ev` | card | Power sensor or `{ entity, soc, name, color, invert }`. Shows `▲` charging, `▼` discharging. Excluded when Home is calculated. |
 | `garage`, `lights` | card | `garage`: `on`/`off` (default `off`) or `cover`/`switch`/`light`. `lights`: `on` (default), `off`, or `light`/`switch`. Tap shutter or window to toggle. |
@@ -80,6 +82,26 @@ battery2:
 | `popup`, `time_format` | card | `popup: false` opens Home Assistant's entity dialog. `time_format`: `auto` (HA/device locale, 12-hour in the UK), `"24"` or `"12"`. |
 | `language` | card | Language of the words, dates and numbers, such as `pl` or `de-AT`. Without it: Home Assistant's language and number format. Words come in 23 languages; others get English words with their own dates and numbers. |
 | `title`, `time` | card | Optional heading, and an `input_datetime`/timestamp entity to preview another date/time. |
+
+### Several batteries
+
+Several batteries (`battery1`, `battery2`, `battery3`...) are drawn as one, labelled *Battery × 3*, with their average charge and the power they give or take together. Tap it, or its label, to list them one under another, and one of the list for its charts; a tap anywhere else folds the list away. Two batteries can stand side by side instead, each with its own label: `separate: yes`.
+
+```yaml
+batteries:
+  separate: no            # yes: two batteries side by side; three or more are always one
+  name: Battery           # the label adds × 3
+battery1:
+  power: sensor.battery_power
+  soc: sensor.battery_level
+  capacity: 13.5 kWh      # or 280 Ah
+battery2:
+  power: sensor.battery2_power
+  soc: sensor.battery2_level
+  capacity_sensor: sensor.bms2_total_capacity    # kWh, Wh or Ah
+```
+
+The average goes by capacity, so a large battery counts for more than a small one. Without a capacity for every battery they all count the same. `Ah` is turned into energy at 51.2 V, or at the battery's `capacity_voltage`. A battery with no reading shows `–` in the list and is left out of the average.
 
 ## Daily charts
 

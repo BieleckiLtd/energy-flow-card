@@ -33,7 +33,7 @@
   const state = {
     scene: "", place: "london", latitude: 51.5072, longitude: -0.1276, zone: "Europe/London",
     date: "2026-06-21", minute: 840, sky: [[0, "clear"]], temp: [14, 25], charge: null, wind: 0,
-    solar: true, battery2: true, ev: false, garage: "closed", lights: "on", offgrid: false,
+    solar: true, battery2: true, separate: false, ev: false, garage: "closed", lights: "on", offgrid: false,
     look: clone(LOOK), theme: "", effects: "auto", language: "en", view: "page",
     hand: null, derive: "grid",  // the readings set by hand (kW and %), and the one worked out from the rest
   };
@@ -151,7 +151,8 @@
       preview: true, scene: "3d", effects: state.effects, theme: theme(), language: state.language,
       fill: show === "page", daily_charts: show !== "card",
       solar: { ...named("solar"), show: state.solar }, home: named("home"), grid: named("grid"),
-      battery1: { ...named("battery1"), show: true }, battery2: { ...named("battery2"), show: state.battery2 }, ev: { ...named("ev"), show: state.ev },
+      battery1: { ...named("battery1"), show: true }, battery2: { ...named("battery2"), show: state.battery2 },
+      batteries: { separate: state.separate }, ev: { ...named("ev"), show: state.ev },
       garage: state.garage, lights: state.lights, offgrid: state.offgrid, car, car_color, car_finish,
     }, state.latitude, house.extras());
   }
@@ -323,7 +324,7 @@
   new IntersectionObserver((records) => { seen = records.at(-1).intersectionRatio > .3; }, { threshold: [0, .3, .6] }).observe($("top"));
   setInterval(() => {
     const t = card.timeline;
-    $("dock").classList.toggle("held", !seen || !!card.view?.loader || !!card.popup?.shown || !!card.menuOpen || !!(t?.active || t?.drag || t?.moving || t?.offset || t?.inspect != null));
+    $("dock").classList.toggle("held", !seen || !!card.view?.loader || !!card.popup?.shown || !!card.menuOpen || !!card.batteryList?.open || !!(t?.active || t?.drag || t?.moving || t?.offset || t?.inspect != null));
   }, 300);
 
   // ---------- the dock ----------
@@ -488,7 +489,7 @@
     { key: "solar", on: "solar", power: ["solar", 0, 6] },
     { key: "home", power: ["home", 0, 12], toggle: ["lights", "Lights", "on", "off"] },
     { key: "battery1", power: ["b1", -5, 5], charge: "soc1" },
-    { key: "battery2", on: "battery2", power: ["b2", -5, 5], charge: "soc2" },
+    { key: "battery2", on: "battery2", power: ["b2", -5, 5], charge: "soc2", toggle: ["separate", "Separate from Battery 1", true, false], below: true },
     { key: "grid", power: ["grid", -15, 20], toggle: ["offgrid", "Power cut", true, false] },
     { key: "ev", on: "ev", power: ["ev", -3, 7], charge: "evsoc", toggle: ["garage", "Garage open", "open", "closed"] },
   ];
@@ -516,7 +517,7 @@
     box.replaceChildren();
     for (const k of Object.keys(sliders)) delete sliders[k];
     for (const row of ROWS) {
-      const { name } = state.look[row.key], on = !row.on || state[row.on], el = document.createElement("div"), head = document.createElement("div");
+      const { name } = state.look[row.key], on = !row.on || state[row.on], el = document.createElement("div"), head = document.createElement("div"), below = new DocumentFragment();
       el.className = "part";
       head.className = "part-head";
       if (row.on) {
@@ -542,7 +543,7 @@
         s.setAttribute("role", "switch");
         s.onchange = () => { take(); state[key] = s.checked ? yes : no; buildParts(); render(); };
         t.append(s);
-        head.append(t);
+        (row.below ? below : head).append(t);
       }
       el.append(head);
       if (on) {
@@ -557,6 +558,7 @@
           sub.append(level);
           el.append(sub);
         }
+        el.append(below);
       }
       box.append(el);
     }
@@ -585,7 +587,10 @@
       name.addEventListener("change", () => { if (!name.value.trim()) { name.value = part.name = LOOK[key].name; render(); } buildParts(); sync(power()); });
       row.append(name);
       if (part.color) row.append(colour(part.color, `${LOOK[key].name}: flow`, (v) => { part.color = v; }));
-      if (part.face) row.append(colour(part.face, `${LOOK[key].name}: glass`, (v) => { part.face = v; }));
+      if (part.face) row.append(colour(part.face, `${LOOK[key].name}: glass`, (v) => {
+        part.face = v;
+        if (key === "battery2" && !state.separate) { state.separate = state.battery2 = true; buildParts(); }  // seen only beside the first
+      }));
       return row;
     }));
     const body = Object.assign(document.createElement("select"), {}), satin = Object.assign(document.createElement("label"), { className: "toggle", textContent: "Satin" });
@@ -688,9 +693,11 @@
     if (state.solar) part("solar", [["entity", "sensor.solar_power"]]);
     part("grid", [["entity", "sensor.grid_power          # + import, - export"]]);
     part("home", [["entity", "sensor.home_power"]]);
-    part("battery1", [["power", "sensor.battery_1_power      # + discharging, - charging"], ["soc", "sensor.battery_1_level"]]);
-    if (state.battery2) part("battery2", [["power", "sensor.battery_2_power"], ["soc", "sensor.battery_2_level"]]);
-    else lines.push("battery2: false");
+    part("battery1", [["power", "sensor.battery_1_power      # + discharging, - charging"], ["soc", "sensor.battery_1_level"], ["capacity", "13.5 kWh"]]);
+    if (state.battery2) {
+      part("battery2", [["power", "sensor.battery_2_power"], ["soc", "sensor.battery_2_level"], ["capacity", "10 kWh"]]);
+      if (state.separate) lines.push("batteries:", "  separate: true");
+    } else lines.push("battery2: false");
     if (state.ev) {
       part("ev", [["entity", "sensor.ev_charger_power"], ["soc", "sensor.ev_battery_level"]]);
       if (state.look.car !== LOOK.car) lines.push(`car: ${state.look.car}`);

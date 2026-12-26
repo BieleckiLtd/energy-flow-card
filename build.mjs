@@ -69,6 +69,7 @@ ${src("skies.js")}
 ${src("pack-colours.js").trimEnd()}
 ${scene}
 ${src("view.js")}
+${src("packs.js")}
 ${src("popup.js")}
 ${src("prices.js")}
 ${src("timeline.js")}

@@ -1,7 +1,7 @@
 // The Home Assistant card: <energy-flow-card>, a Lovelace custom card. It reads power sensors, a weather entity
 // and Home Assistant's location, and draws them with EnergyFlowView. The lab page drives the same element
 // through preview(), without Home Assistant.
-import { EnergyFlowView, DEFAULTS, WEATHERS, effectsLevel, validColor, christmasSeason, themed, DEVICE_PREFS_KEY, readDevicePrefs, writeDevicePrefs } from "./view.js";
+import { EnergyFlowView, DEFAULTS, WEATHERS, batteryColor, effectsLevel, validColor, christmasSeason, themed, DEVICE_PREFS_KEY, readDevicePrefs, writeDevicePrefs } from "./view.js";
 import { energySky } from "./sky.js";
 import { normalizeSolarArrays } from "./solar.js";
 import { EnergyFlowPopup, POPUP_CSS } from "./popup.js";
@@ -9,6 +9,7 @@ import { DailyTimeline, dailyHaHistory } from "./timeline.js";
 import { createPrices, priceText, PRICE_SOURCES, PRICE_ZONES, PRICE_REGIONS, PRICE_GRIDS } from "./prices.js";
 import { SVG, VERSION, PULSE_PROFILE, PULSE_WORKER } from "./svg.js";
 import { createEnergyScene } from "./scene/scene.js";
+import { BATTERY_KEY, BatteryList, batteryGroup, batteryKeys, capacityKwh, groupName, groupsBatteries, oneBattery } from "./packs.js";
 import { say, sayInline, localeFor, localeChoices, useLocale } from "./locale.js";
 
 // Home Assistant's weather states -> the picture's weather
@@ -90,13 +91,20 @@ export function normalizeConfig(config = {}) {
   }
   // Home's other loads, listed above its label: each a sensor (a plain entity id is fine), with an optional name.
   if (!out.battery1.show) out.battery2.show = false;  // battery 2 only alongside battery 1
-  // Additional numbered batteries have history but no model in the scene.
-  for (const key of Object.keys(config).filter(k => /^battery[1-9]\d*$/.test(k) && !PARTS.includes(k))) {
+  // Additional numbered batteries have history, and a place on the house only among the batteries drawn as one.
+  for (const key of Object.keys(config).filter(k => BATTERY_KEY.test(k) && !PARTS.includes(k))) {
     const battery = config[key];
     if (!battery || typeof battery !== "object" || battery.show === false) continue;
     out[key] = { ...battery, name: battery.name || "Battery " + key.slice(7),
       color: validColor(battery.color) ? battery.color : "#91bbbf" };
   }
+  // One battery on the house for all of them (packs.js), unless two are to stand separately. A battery without a
+  // sensor is not one of them.
+  out.batteries = batteryGroup(config.batteries);
+  if (!validColor(out.batteries.color)) out.batteries.color = "";
+  const grouped = out.battery1.show ? batteryKeys(out).filter((key) =>
+    ["power", "soc", "charge", "discharge", "entity"].some((k) => out[key][k]) || (config.preview && PARTS.includes(key))) : [];
+  out.batteries.keys = groupsBatteries(out.batteries.separate, grouped.length) ? grouped : [];
   out.home.extras = (Array.isArray(out.home.extras) ? out.home.extras : [])
     .map((e) => (typeof e === "string" ? { entity: e } : { ...(e || {}) }))
     .filter((e) => e.entity || e.name);
@@ -124,6 +132,15 @@ export class EnergyFlowCard extends HTMLElement {
 
   static createTimeline(host, load) {
     return new DailyTimeline(host, load);
+  }
+
+  // Several batteries as one, for a dashboard that feeds createView() itself: their shared reading, what one holds in
+  // kWh, the name for them all, and their list (host: over the whole picture; stage: createView's own container).
+  static get batteries() {
+    return { one: oneBattery, capacity: capacityKwh, name: groupName };
+  }
+  static createBatteryList(host, stage, anchor, pick) {
+    return new BatteryList(host, stage, anchor, pick);
   }
 
   // Electricity prices for createTimeline(): the sources to choose from, and a reader for the one configured.
@@ -270,6 +287,7 @@ export class EnergyFlowCard extends HTMLElement {
     this.titleEl = this.shadowRoot.querySelector(".title");
     this.view = EnergyFlowCard.createView(this.stage);
     this.popup = new EnergyFlowPopup(this);
+    this.batteryList = new BatteryList(this.picture, this.stage, () => this.view.part("ef-b1-label"), (part) => this.openDetails(part));
     this.menuOpen = false;
     this.devicePrefs = readDevicePrefs();
     this.view.onVisible = () => { if (this.readingsPending) this.queueReadings(); };
@@ -348,6 +366,7 @@ export class EnergyFlowCard extends HTMLElement {
     window.removeEventListener("resize", this.onFillResize);
     this.fillObserver?.disconnect();
     this.setMenuOpen(false);
+    this.batteryList.close();
     this.popup?.close();
     this.view.suspend();
     // Moved on the dashboard or back on a view switch, it carries on as it was. Still off the page after a while, it
@@ -362,6 +381,7 @@ export class EnergyFlowCard extends HTMLElement {
     this.rawConfig = config;
     this.watchedFor = null;  // the same object may come back changed: its entities are read again
     this.config = normalizeConfig(config);
+    if (!this.config.batteries.keys.length) this.batteryList.close();
     this.locale = null;
     this.speak();
     this.local = {};  // taps without an entity last until the config changes
@@ -443,7 +463,7 @@ export class EnergyFlowCard extends HTMLElement {
     if (locale === this.locale) return false;
     this.locale = locale;
     // Parts the config gives no name of their own
-    for (const key of Object.keys(this.config).filter(k => PARTS.includes(k) || /^battery\d+$/.test(k))) {
+    for (const key of Object.keys(this.config).filter(k => PARTS.includes(k) || BATTERY_KEY.test(k))) {
       if (this.rawConfig?.[key]?.name != null) continue;
       this.config[key] = { ...this.config[key], name: partName(key) };
     }
@@ -573,7 +593,7 @@ export class EnergyFlowCard extends HTMLElement {
     const light = theme === "auto" ? (typeof dark === "boolean" ? !dark : !!this.scheme?.matches) : theme === "light";
     if (light === this.light) return false;
     this.light = light;
-    const cfg = { ...this.config, light, festive: this.effectiveFestive(), effects: this.effectsMode ?? this.config.effects,
+    const cfg = { ...this.config, ...this.drawnBatteries(), light, festive: this.effectiveFestive(), effects: this.effectsMode ?? this.config.effects,
         scene: this.effectiveScene() },
       background = themed(cfg, "look", "background");
     this.picture.style.background = background;
@@ -582,6 +602,38 @@ export class EnergyFlowCard extends HTMLElement {
     this.view.configure(cfg);
     if (this.menuOpen) this.syncMenu();
     return true;
+  }
+
+  // The batteries as the picture has them: as they are, or one in the first one's looks standing for all.
+  drawnBatteries() {
+    const { battery1, battery2, batteries } = this.config;
+    if (!batteries.keys.length) return { battery1, battery2 };
+    return { battery2: { ...battery2, show: false },
+      battery1: { ...battery1, name: groupName(batteries.name, batteries.keys.length), color: batteries.color || battery1.color, opens: true } };
+  }
+
+  // Their readings, all as one: how full by what each holds, and the power they give or take together.
+  drawnReadings(state) {
+    const { keys } = this.config.batteries;
+    if (!keys.length) return null;
+    return { battery1: oneBattery(keys.map((key) => ({ ...state[key], capacity: this.capacityOf(key) }))), battery2: {} };
+  }
+
+  // What a battery holds, in kWh: from its sensor (a BMS's), else as the config has it; null when neither says.
+  capacityOf(key) {
+    const { capacity_sensor: sensor, capacity, capacity_voltage: volts } = this.config[key];
+    for (const value of [sensor, capacity]) {
+      const s = isEntity(value) && this._hass?.states[value.trim()];
+      const kwh = isEntity(value) ? s && capacityKwh(s.state, volts, s.attributes?.unit_of_measurement) : capacityKwh(value, volts);
+      if (kwh) return kwh;
+    }
+    return null;
+  }
+
+  // One under another, each with its own readings.
+  listedBatteries(state) {
+    return this.config.batteries.keys.map((id) => ({ id, name: this.config[id].name, opens: this.partClickable(id),
+      color: PARTS.includes(id) ? batteryColor(this.config, id.slice(7)) : this.config[id].color, power: state[id]?.power, soc: state[id]?.soc }));
   }
 
   // Detail level, from the device setting, config or an entity (input_select / select). Applied only when it changes; true when it did.
@@ -674,6 +726,7 @@ export class EnergyFlowCard extends HTMLElement {
   // The parts of the picture whose taps do something, which the pointer shows with a hand.
   markClickable() {
     for (const part of PARTS) this.view.clickable(part, this.partClickable(part));
+    if (this.config.batteries.keys.length) this.view.clickable("battery1");  // opens their list
     this.view.clickable("sky", this.weatherClickable());
     this.view.clickable("garage");
     this.view.clickable("window");
@@ -684,7 +737,17 @@ export class EnergyFlowCard extends HTMLElement {
     if (part === "garage") this.toggle("garage");
     else if (part === "window") this.tapWindow();
     else if (part === "sky") this.openWeather();
+    else if (part === "battery1" && this.config.batteries.keys.length) this.openBatteries();
     else this.openMoreInfo(event, part);
+  }
+
+  readings() {
+    return this.previewState || (this._hass ? this.readHass() : null);
+  }
+
+  openBatteries() {
+    const state = this.readings();
+    if (state) this.batteryList.show(this.view.cfg.battery1.name, this.listedBatteries(state), this.light);
   }
 
   openWeather() {
@@ -705,7 +768,11 @@ export class EnergyFlowCard extends HTMLElement {
       else this.dispatchEvent(new CustomEvent("hass-more-info", { detail: { entityId: extra }, bubbles: true, composed: true }));
       return;
     }
-    if (!part) return;
+    if (part) this.openDetails(part);
+  }
+
+  openDetails(part) {
+    if (!this._hass) return;
     if (this.config.popup) {
       this.popup.show(part);
       return;
@@ -775,8 +842,8 @@ export class EnergyFlowCard extends HTMLElement {
       offgrid: cfg.offgridEntity ? isOffGrid(hass.states[cfg.offgridEntity]?.state) : cfg.offgrid,
       ev: this.signed(cfg.ev, "entity"),
       evSoc: this.number(cfg.ev.soc),
-      battery1: { power: this.signed(cfg.battery1, "power", "discharge", "charge"), soc: this.number(cfg.battery1.soc) },
-      battery2: { power: this.signed(cfg.battery2, "power", "discharge", "charge"), soc: this.number(cfg.battery2.soc) },
+      ...Object.fromEntries(Object.keys(cfg).filter((key) => BATTERY_KEY.test(key)).map((key) =>
+        [key, { power: this.signed(cfg[key], "power", "discharge", "charge"), soc: this.number(cfg[key].soc) }])),
       weather: HA_WEATHER[weatherState] || (cfg.weather ? "cloudy" : "clear"),
       sky: this.skyAt(latitude, longitude, time),
       temperature: this.celsius(),
@@ -919,8 +986,7 @@ export class EnergyFlowCard extends HTMLElement {
     add("solar", "solar", state.solar);
     add("home", "home", state.home);
     add("ev", "ev", state.ev, state.evSoc);
-    const keys = Object.keys(cfg).filter(k => /^battery\d+$/.test(k)).sort((a, b) => Number(a.slice(7)) - Number(b.slice(7)));
-    for (const id of keys) {
+    for (const id of batteryKeys(cfg)) {
       const part = cfg[id];
       add(id, "battery", state[id]?.power ?? this.signed(part, "power", "discharge", "charge"), state[id]?.soc ?? this.number(part.soc));
     }
@@ -944,12 +1010,12 @@ export class EnergyFlowCard extends HTMLElement {
     this.speak();
     this.syncFill();
     this.readingsPending = false;
-    const state = this.previewState || (this._hass ? this.readHass() : null);
+    const state = this.readings();
     this.updateTimeline(state);
     if (state) {
       const weatherOn = this.effectiveWeatherEnabled();
       this.view.update({
-        ...state,
+        ...state, ...this.drawnReadings(state),
         home: state.home ?? this.timeline?.live?.home, // includes any extra metered packs
         weather: weatherOn ? state.weather : "clear",
         temperature: weatherOn ? state.temperature : null,
@@ -959,6 +1025,7 @@ export class EnergyFlowCard extends HTMLElement {
         decorations: this.switchedOn("lights") && (this.local.decorations ?? true),
       });
     }
+    if (this.batteryList.open && state) this.batteryList.update(this.view.cfg.battery1.name, this.listedBatteries(state), this.light);
     if (this.menuOpen) this.syncMenu();
     if (this.popup?.open) this.popup.refresh();
   }
@@ -1057,11 +1124,15 @@ export class EnergyFlowCard extends HTMLElement {
         { type: "expandable", name: "ev", title: "EV (the car behind the garage door)", schema: [
           { name: "entity", selector: power }, { name: "soc", selector: power }, { name: "invert", selector: { boolean: {} } },
           { name: "name", selector: text }, color("color")] },
-        ...[1, 2].map((n) => ({ type: "expandable", name: `battery${n}`, title: `Battery ${n}`, schema: [
+        { type: "expandable", name: "batteries", title: "Several batteries", schema: [
+          { name: "separate", default: false, selector: { boolean: {} } },
+          { name: "name", label: "Name (shown as Name × 3)", selector: text }, color("color")] },
+        ...[1, 2, 3, 4].map((n) => ({ type: "expandable", name: `battery${n}`, title: `Battery ${n}`, schema: [
           { name: "show", selector: { boolean: {} } }, { name: "power", selector: power }, { name: "soc", selector: power },
           { name: "discharge", selector: power }, { name: "charge", selector: power },
           { name: "invert", selector: { boolean: {} } }, { name: "name", selector: text },
-          color("color"), color("body"), color("face")] })),
+          { name: "capacity", selector: text }, { name: "capacity_sensor", selector: power }, { name: "capacity_voltage", selector: number },
+          color("color"), ...(n > 2 ? [] : [color("body"), color("face")])] })),
         { type: "expandable", name: "look", title: "House colours", schema: [
           color("glass"), color("roof"), color("wall"), color("window"), color("background")] },
       ],
@@ -1091,6 +1162,7 @@ export class EnergyFlowCard extends HTMLElement {
 }
 
 const LABELS = {
+  separate: "Show two batteries separately", capacity: "Capacity (kWh or Ah)", capacity_sensor: "Capacity sensor, such as the BMS's", capacity_voltage: "Nominal voltage, for a capacity in Ah",
   source: "Where the prices come from", zone: "Country or zone (Europe)", region: "Area (UK suppliers)", sell_entity: "To grid: a price sensor of its own (without one, the same price)",
   key: "API key or token", product: "Tariff's product code (UK suppliers), or PG&E's rate", sell_product: "Export tariff's product code (UK suppliers)",
   grid: "Grid operator (Grid Status)", location: "Pricing location (Grid Status), or PG&E's circuit", url: "Address of your own API", unit: "Its unit, such as EUR/MWh",
@@ -1109,6 +1181,10 @@ const LABELS = {
   window: "Window", background: "Background", extras: "Other loads (listed above home)",
 };
 const HELPERS = {
+  separate: "Otherwise one battery stands for all, with their average charge and total power, and a tap on it lists them. Three or more are always one.",
+  capacity: "Such as 13.5 kWh or 280 Ah. The average charge of several batteries goes by it.",
+  capacity_sensor: "What the battery holds when full, not what is left in it. Used instead of the capacity above while it has a reading.",
+  capacity_voltage: "51.2 V without one.",
   source: "Shown as two dashed lines over the grid's daily chart. For Nord Pool, ENTSO-E, EPEX Spot, Amber and others, pick their price sensor.",
   key: "Tibber, Grid Status or your own API. Anyone who can open this dashboard can read it.",
   buy_multiplier: "You pay: price × multiplier + fixed fee. VAT of 23% is 1.23.",
