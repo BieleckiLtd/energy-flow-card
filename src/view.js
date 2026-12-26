@@ -10,6 +10,11 @@ import { say, decimals, capitals, theLocale } from "./locale.js";
 // One view per card. It owns the inlined SVG and updates it in place, so its animations run on between updates.
 
 const FLOW_MIN = 50;  // watts: less than this reads as "0 kW" and draws no flow
+// What solar goes to first (the batteries' charge, the export) shows a second source only when solar leaves it at least
+// this many watts, or this share of it if that is more: less is the little an inverter keeps drawing, or meters that do
+// not quite agree.
+const SPARE_MIN = 100, SPARE_SHARE = .1;
+const beyondSolar = (spare, total) => spare >= Math.max(SPARE_MIN, total * SPARE_SHARE);
 const SHORTEST_CYCLE = 275;  // very short routes should not flash rapidly
 const LANE_FADE = 700;  // ms: a lane going away has faded (.ef-line's .55 s slide and .4 s fade in the svg)
 const LANE_GAP = 19;  // between neighbouring lanes on the wall, in the picture's own units
@@ -70,8 +75,10 @@ export function housePlaces(fed, b2Alone) {
 
 // Who feeds what. The house is supplied first so readings that do not quite add up still show what powers it,
 // taking discharging batteries and V2H first, then the grid, then solar. That leaves solar for export and charging:
-// a battery powers the house while solar exports to the street, and while the grid imports it powers the house and
-// solar charges the batteries. With no home reading, the house gets whatever is left over at the end.
+// a battery or the car powers the house while solar exports to the street, joining it only with what solar clearly
+// cannot give (beyondSolar); while the grid imports it powers the house and solar charges the batteries, the grid
+// joining it the same way. Batteries charging together get the same mix. With no home reading, the house gets whatever
+// is left over at the end.
 export function allocateFlows({ solar = 0, b1 = 0, b2 = 0, grid = 0, ev = 0, home = null }, color = {
   solar: DEFAULTS.solar.color, grid: DEFAULTS.grid.color, b1: DEFAULTS.battery1.color, b2: DEFAULTS.battery2.color, ev: DEFAULTS.ev.color,
 }) {
@@ -102,12 +109,18 @@ export function allocateFlows({ solar = 0, b1 = 0, b2 = 0, grid = 0, ev = 0, hom
     }
   }
   const before = { ...left };
-  const { color: toGrid, names } = feed(Math.max(0, -grid), ["solar", "b2", "b1", "ev"], color.grid);
+  const out = Math.max(0, -grid), sunOut = Math.min(out, left.solar);
+  const { color: toGrid, names } = feed(out,
+    !sunOut || beyondSolar(out - sunOut, out) ? ["solar", "b2", "b1", "ev"] : ["solar"], color.grid);
   // Every source that sends at least FLOW_MIN out to the street gets its own grid lane (the biggest always does),
   // up to the four the grid pipe can carry.
   const exporters = grid < 0 ? ["solar", "b1", "b2", "ev"].filter((k) => before[k] - left[k] >= FLOW_MIN) : [];
-  const toB1 = feed(Math.max(0, -b1), ["solar", "ev", "grid", "b2"], color.b1);
-  const toB2 = feed(Math.max(0, -b2), ["solar", "ev", "grid", "b1"], color.b2);
+  const charge = Math.max(0, -b1) + Math.max(0, -b2), others = Math.min(charge, left.solar + left.ev);
+  const spare = Math.min(charge - others, left.grid);
+  const gridToo = !others || beyondSolar(spare, charge);
+  const packs = feed(charge, ["solar", "ev", ...(gridToo ? ["grid"] : []), "b1", "b2"], null);
+  const [toB1, toB2] = [[b1, color.b1], [b2, color.b2]].map(([w, own]) =>
+    (w < 0 ? { ...packs, color: packs.color ?? own } : { color: own, from: [], names: [] }));
   // The car, apart from the house: charging, it takes solar first, then the batteries, then the grid; giving power
   // out, its pulses are its own colour.
   const toEv = ev > 0 ? feed(ev, ["solar", "b1", "b2", "grid"], color.ev) : null;
