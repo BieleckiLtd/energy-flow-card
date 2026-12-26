@@ -15312,10 +15312,10 @@ function normalizeConfig(config = {}) {
     // tap on the shutter or the window toggles. Without one a tap toggles the picture alone.
     garage: [true, 1, "1", "open", "on"].includes(config.garage) ? "open" : "closed",
     garageEntity: isEntity(config.garage) ? config.garage.trim() : "",
-    // The car parked in it: a sedan, or saloon (the default), or an SUV.
-    car: String(config.car ?? "").trim().toLowerCase() === "suv" ? "suv" : "sedan",
-    // its paint in the 3D scene ("": the scene's own blue)
-    car_color: validColor(config.car_color ?? "") ? String(config.car_color).trim() : "",
+    // The car parked in it: an SUV (the default) or a sedan, or saloon.
+    car: ["sedan", "saloon"].includes(String(config.car ?? "").trim().toLowerCase()) ? "sedan" : "suv",
+    // its paint in the 3D scene, silver unless another is chosen
+    car_color: validColor(config.car_color ?? "") ? String(config.car_color).trim() : "#b9bec4",
     car_finish: String(config.car_finish ?? "").trim().toLowerCase() === "satin" ? "satin" : "gloss",
     lights: [false, 0, "0", "off", "closed"].includes(config.lights) ? "off" : "on",
     lightsEntity: isEntity(config.lights) ? config.lights.trim() : "" };
@@ -16259,8 +16259,8 @@ class EnergyFlowCard extends HTMLElement {
           { value: "no", label: "No" }, { value: "yes", label: "Yes" }] } } },
         { name: "garage", selector: { select: { mode: "dropdown", custom_value: true, options: [
           { value: "closed", label: "Off: shutter down" }, { value: "open", label: "On: the car and its wall charger" }] } } },
-        { name: "car", default: "sedan", selector: { select: { mode: "dropdown", options: [
-          { value: "sedan", label: "Saloon (sedan)" }, { value: "suv", label: "SUV" }] } } },
+        { name: "car", default: "suv", selector: { select: { mode: "dropdown", options: [
+          { value: "suv", label: "SUV" }, { value: "sedan", label: "Saloon (sedan)" }] } } },
         color("car_color"),
         { name: "car_finish", default: "gloss", selector: { select: { mode: "dropdown", options: [
           { value: "gloss", label: "Gloss" }, { value: "satin", label: "Satin" }] } } },

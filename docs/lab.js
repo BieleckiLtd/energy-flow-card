@@ -27,7 +27,7 @@
   const LOOK = {
     solar: { name: "Solar", color: "#d6a62c" }, home: { name: "Home" }, grid: { name: "Grid", color: "#cfd3d6" },
     battery1: { name: "Battery 1", color: "#4dbd80", face: "#eeeeee" }, battery2: { name: "Battery 2", color: "#4aa5f2", face: "#4b4e54" },
-    ev: { name: "EV", color: "#9b7bea" }, car: "sedan", car_color: "#3f5566", car_finish: "gloss",
+    ev: { name: "EV", color: "#9b7bea" }, car: "suv", car_color: "#b9bec4", car_finish: "gloss",
   };
 
   const state = {
@@ -152,7 +152,7 @@
       fill: show === "page", daily_charts: show !== "card",
       solar: { ...named("solar"), show: state.solar }, home: named("home"), grid: named("grid"),
       battery1: { ...named("battery1"), show: true }, battery2: { ...named("battery2"), show: state.battery2 }, ev: { ...named("ev"), show: state.ev },
-      garage: state.garage, lights: state.lights, offgrid: state.offgrid, car: state.ev ? car : "sedan", car_color, car_finish,
+      garage: state.garage, lights: state.lights, offgrid: state.offgrid, car, car_color, car_finish,
     }, state.latitude, house.extras());
   }
   let configured = "", skyKey = "", asking = 0;
@@ -590,7 +590,7 @@
     }));
     const body = Object.assign(document.createElement("select"), {}), satin = Object.assign(document.createElement("label"), { className: "toggle", textContent: "Satin" });
     body.setAttribute("aria-label", "Car");
-    for (const [value, label] of [["sedan", "Saloon"], ["suv", "SUV"]]) body.add(new Option(label, value));
+    for (const [value, label] of [["suv", "SUV"], ["sedan", "Saloon"]]) body.add(new Option(label, value));
     body.value = state.look.car;
     // a car is seen with its garage open
     const show = () => { take(); state.ev = true; state.garage = "open"; buildParts(); };
