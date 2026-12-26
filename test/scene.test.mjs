@@ -27,6 +27,20 @@ test("each battery stays at its input height, with EV pulses on the lower active
   check({grid:true}, [0,0,0,1339]);
 });
 
+test("a lone house run lies in line with the one battery that is charging", () => {
+  const heights = (fed, storage) => houseRuns(fed,storage).houseY.map(y => Math.round(y*1000));
+  assert.deepEqual(heights({grid:true},[0,-900]), [0,0,0,1264]);
+  assert.deepEqual(heights({grid:true},[-900,0]), [0,0,0,1414]);
+  assert.deepEqual(heights({solar:true},[0,-900]), [1264,0,0,0]);
+  assert.deepEqual(heights({ev:true},[0,-900]), [0,1264,0,0]);
+  assert.deepEqual(heights({},[0,-900]), [0,0,0,1264]);
+  assert.deepEqual(heights({grid:true},[-900,-900]), [0,0,0,1339]);
+  assert.deepEqual(heights({grid:true},[20,-20]), [0,0,0,1339]);
+  assert.deepEqual(heights({solar:true,grid:true},[0,-900]), [1414,0,0,1264]);
+  const { runs } = uniforms({weather:"clear",fed:{grid:true},battery1:{power:0},battery2:{power:-900}});
+  assert.equal(Math.round(runs.houseY[3]*1000),1264);
+});
+
 test("runs fade in place, slide together and reverse through zero without restarting on polls", () => {
   const sample = flowAnimator();
   const v = {runs:houseRuns({b1:true,b2:true,grid:true}), power:[0,900,300],

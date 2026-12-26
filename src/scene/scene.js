@@ -86,20 +86,23 @@ export function body({progress, altitude}) {
   return { direction: [Math.cos(az)*h,y,Math.sin(az)*h], east: [-Math.sin(az),0,Math.cos(az)], az, s };
 }
 
-// Only sources allocated to the house participate. A zero height hides a run.
-export function houseRuns({ solar, b1, b2, ev, grid } = {}) {
-  const centre = packLineY-lineGap/2;
+// Only sources allocated to the house participate. A zero height hides a run. A lone run lies in line with the one
+// battery that has power flowing, charging too (storage: the batteries' watts), else halfway between their lines.
+export function houseRuns({ solar, b1, b2, ev, grid } = {}, storage = []) {
+  const [busy1,busy2] = [0,1].map(i => Math.abs(storage[i] ?? 0)>=50);
+  const lone = busy1===busy2 ? packLineY-lineGap/2 : busy1 ? packLineY : packLineY-lineGap;
   const heights = [0,0,0,0];
   if (b1 || b2 || ev) {
     if (b1 || !b2) heights[1] = packLineY;
     if (b2) heights[2] = packLineY-lineGap;
     if (solar) heights[0] = (heights[1] || heights[2])+lineGap;
     if (grid) heights[3] = (heights[2] || heights[1])-lineGap;
+    if (!b1 && !b2 && !solar && !grid && busy1!==busy2) heights[1] = lone;
   } else if (solar && grid) {
     heights[0] = packLineY;
     heights[3] = packLineY-lineGap;
   } else {
-    heights[solar ? 0 : 3] = centre; // keep one idle pipe with no flow
+    heights[solar ? 0 : 3] = lone; // keep one idle pipe with no flow
   }
   // The EV alternates on the lowest active battery run, or uses the upper run alone.
   return { houseY: heights, evRun: [ev ? (b2 ? 2 : 1) : 0, +(!!b1 || !!b2)] };
@@ -216,7 +219,7 @@ export function uniforms(state) {
   const packPulse = [[.48,.915,.634],[.436,.675,1]].map((tint,i) => state.packColours?.["pulse"+(i+1)] ?? tint);
   const sources = { solar: SOLAR_PULSE, b1: packPulse[0], b2: packPulse[1], grid: GRID_PULSE, ev: evTint };
   return {
-    runs: houseRuns(state.fed),
+    runs: houseRuns(state.fed,[battery1?.power,battery2?.power]),
     ...(sky?.horizon && starView(sky)),
     firGoal: +!!state.festive, festive: +!!state.festive, bulbs: +!!state.bulbs,
     offgrid: +!!state.offgrid,  // the grid's pipe cut, a red cross over the cut (model.js, gridCut)
