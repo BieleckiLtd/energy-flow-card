@@ -132,6 +132,15 @@ export function allocateFlows({ solar = 0, b1 = 0, b2 = 0, grid = 0, ev = 0, hom
   return { fed, exporters, lineFrom, toGrid, toB1, toB2, toEv };
 }
 
+// What one battery charges another with, where several are drawn as one (packs.js: `between` is what they give and take
+// at the same time): only what neither the sun, the grid nor the car can be charging them with, as above. 0 unless it
+// is more than what they give or take together, which their label shows otherwise.
+export function batteryToBattery({ power, between } = {}, { solar = 0, grid = 0, ev = 0 } = {}) {
+  const both = between || 0, net = power || 0, charging = both + Math.max(0, -net);
+  const passed = Math.min(both, charging - Math.max(0, solar) - Math.max(0, grid) - Math.max(0, -ev));
+  return passed >= FLOW_MIN && passed > Math.abs(net) ? passed : 0;
+}
+
 // 6 December to 6 January
 export function christmasSeason(time) {
   const day = new Date(time ?? Date.now()), md = (day.getMonth() + 1) * 100 + day.getDate();
@@ -2335,10 +2344,20 @@ export class EnergyFlowView {
     host.append(hint);
   }
 
-  // A battery's line: power, which way it flows (▼ out of the battery, ▲ into it) and its charge.
-  battery(key, watts, soc) {
-    const w = flow(watts);
-    this.text(`ef-${key}`, kw(watts), !w);
+  // A battery's line: power, which way it flows (▼ out of the battery, ▲ into it) and its charge. One that stands for
+  // several shows instead what one of them charges another with (`passed`), with ⇄ before it.
+  battery(key, watts, soc, passed = 0) {
+    const w = passed ? 0 : flow(watts), swap = this.part(`ef-${key}-swap`);
+    if (swap) {
+      this.attr(swap, "display", passed ? "inline" : "none");
+      this.attr(this.part(`ef-${key}-dir`), "display", passed ? "none" : "inline");
+      // What follows a mark goes back down to the line by as much as the mark stands above it.
+      for (const [id, dx, dy] of [[`ef-${key}`, passed ? 9 : 0, passed ? 4 : 0], [`ef-${key}-soc`, passed ? 16 : 7, passed ? 0 : 6]]) {
+        this.attr(this.part(id), "dx", dx);
+        this.attr(this.part(id), "dy", dy);
+      }
+    }
+    this.text(`ef-${key}`, kw(passed || watts), !w && !passed);
     const dir = this.part(`ef-${key}-dir`);
     const arrow = w < 0 ? "▲" : "▼";
     if (dir.textContent !== arrow) dir.textContent = arrow;
@@ -2644,7 +2663,7 @@ export class EnergyFlowView {
     if (evDir.textContent !== evArrow) evDir.textContent = evArrow;
     this.attr(evDir, "fill-opacity", ev ? 1 : 0);  // kept in the line, so the charge doesn't jump sideways
     this.text("ef-ev-soc", missing(evSoc) ? "" : `${Math.round(evSoc)}%`, null);
-    this.battery("b1", b1.power, b1.soc);
+    this.battery("b1", b1.power, b1.soc, batteryToBattery(b1, { solar, grid, ev }));
     this.battery("b2", b2.power, b2.soc);
     this.extras(state.extras || []);
 

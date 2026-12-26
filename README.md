@@ -85,7 +85,7 @@ battery2:
 
 ### Several batteries
 
-Several batteries (`battery1`, `battery2`, `battery3`...) are drawn as one, labelled *Battery × 3*, with their average charge and the power they give or take together. Tap it, or its label, to list them one under another, and one of the list for its charts; a tap anywhere else folds the list away. Two batteries can stand side by side instead, each with its own label: `separate: yes`.
+Several batteries (`battery1`, `battery2`, `battery3`...) are drawn as one, labelled *Battery × 3*, with their average charge and the power they give or take together. While one charges another, which that total would hide, the label shows how much: `⇄ 1.2 kW`. Tap it, or its label, to list them one under another, and one of the list for its charts; a tap anywhere else folds the list away. Two batteries can stand side by side instead, each with its own label: `separate: yes`.
 
 ```yaml
 batteries:

@@ -26,15 +26,17 @@ const read = (v) => Number.isFinite(v ?? NaN);
 
 // Batteries, each { power (W, + gives out), soc (%), capacity (kWh) }, as one. A battery without a charge reading is
 // left out of the average; with a capacity missing among the rest they all count the same. partial: a battery's power
-// is not known, so neither is what the home uses, where that is worked out from it.
+// is not known, so neither is what the home uses, where that is worked out from it. between: what some give while others
+// take, which their total hides (view.js, batteryToBattery).
 export function oneBattery(packs) {
   const powered = packs.filter((p) => read(p.power)), charged = packs.filter((p) => read(p.soc));
   const weighed = charged.every((p) => p.capacity > 0), weight = (p) => (weighed ? p.capacity : 1);
-  const all = charged.reduce((sum, p) => sum + weight(p), 0);
+  const all = charged.reduce((sum, p) => sum + weight(p), 0), sum = (way) => powered.reduce((s, p) => s + Math.max(0, way * p.power), 0);
   return {
     power: powered.length ? powered.reduce((sum, p) => sum + p.power, 0) : null,
     soc: all ? charged.reduce((sum, p) => sum + p.soc * weight(p), 0) / all : null,
     partial: powered.length < packs.length,
+    between: Math.min(sum(1), sum(-1)),
   };
 }
 

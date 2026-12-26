@@ -3836,7 +3836,7 @@
 </g>
 <g id="ef-b1-label">
 <text x="391.5" y="1168" class="ef-cap" text-anchor="end"><tspan id="ef-b1-name">BATTERY 1</tspan><tspan id="ef-b1-more" display="none" dx="9" dy="-15" rotate="90">›</tspan></text>
-<text x="390.5" y="1222" class="ef-val" text-anchor="end"><tspan id="ef-b1">0.5 kW</tspan><tspan id="ef-b1-dir" class="ef-dir" style="fill:var(--ef-b1-dir,#6ade93)" dx="8" dy="-6">▼</tspan><tspan id="ef-b1-soc" dx="7" dy="6">68%</tspan></text>
+<text x="390.5" y="1222" class="ef-val" text-anchor="end"><tspan id="ef-b1-swap" class="ef-dir" display="none" style="fill:var(--ef-b1-dir,#6ade93);font-size:38px" dy="-4">⇄</tspan><tspan id="ef-b1">0.5 kW</tspan><tspan id="ef-b1-dir" class="ef-dir" style="fill:var(--ef-b1-dir,#6ade93)" dx="8" dy="-6">▼</tspan><tspan id="ef-b1-soc" dx="7" dy="6">68%</tspan></text>
 </g>
 <g id="ef-b2-label">
 <text x="492.5" y="1168" class="ef-cap" id="ef-b2-name">BATTERY 2</text>

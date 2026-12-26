@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { batteryGroup, batteryKeys, capacityKwh, groupName, groupsBatteries, oneBattery } from "../src/packs.js";
+import { batteryToBattery } from "../src/view.js";
 import { WORDS } from "../src/words.js";
 import { localeFor, useLocale } from "../src/locale.js";
 
@@ -31,9 +32,25 @@ test("without every capacity they count the same", () => {
 
 test("a battery with no reading is left out of the average, and the home is then not worked out", () => {
   const one = oneBattery([{ power: 500, soc: 80, capacity: 10 }, { power: null, soc: null, capacity: null }]);
-  assert.deepEqual(one, { power: 500, soc: 80, partial: true });
-  assert.deepEqual(oneBattery([{}, {}]), { power: null, soc: null, partial: true });
+  assert.deepEqual(one, { power: 500, soc: 80, partial: true, between: 0 });
+  assert.deepEqual(oneBattery([{}, {}]), { power: null, soc: null, partial: true, between: 0 });
   assert.match(readFileSync("src/view.js", "utf8"), /b1\.partial \? null : b1\.power/);
+});
+
+test("one battery charging another is seen though their total hides it", () => {
+  const passed = (powers, others) => batteryToBattery(oneBattery(powers.map((power) => ({ power }))), others);
+  assert.equal(passed([1250, -1200]), 1200);
+  assert.equal(passed([1500, -1200], { solar: 0, grid: 0 }), 1200);      // 0.3 kW of it runs the house
+  assert.equal(passed([800, 700, -1500]), 1500);
+  assert.equal(passed([1200, -1200], { grid: -300 }), 1200);
+  assert.equal(passed([3000, -500]), 0);                                 // mostly the house: the total says so
+  assert.equal(passed([1200, -1200], { solar: 3000 }), 0);               // the sun charges the one, the other runs the house
+  assert.equal(passed([2000, -3000], { grid: 2000 }), 0);                // no more than what they take from the grid
+  assert.equal(passed([1200, -1200], { ev: -1200 }), 0);                 // the car charges it
+  assert.equal(passed([600, -1200, null], { solar: 100 }), 0);
+  for (const none of [[40, -40], [900, 300], [-900, -300], [], [null, null]]) assert.equal(passed(none), 0);
+  assert.equal(batteryToBattery({ power: 500, soc: 40 }), 0);            // a battery of its own
+  assert.equal(batteryToBattery(), 0);
 });
 
 test("batteries are drawn as one, and up to two separately if the config says so", () => {
