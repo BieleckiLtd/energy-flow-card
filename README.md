@@ -50,6 +50,7 @@ battery2:
 # ev: sensor.ev_charger_power          # + charging, - discharging (V2H/V2G)
 # garage: on                           # open shutter, or a cover/switch/light entity
 # daily_charts: true                   # 5-minute daily history charts
+# prices: { source: spot, zone: PL }   # buy and sell prices over the grid's daily chart
 ```
 
 ### Options
@@ -74,6 +75,7 @@ battery2:
 | `latitude`, `longitude` | card | Override Home Assistant's coordinates. |
 | `arrays` | solar | `{ name, size, tilt, azimuth, dc_ac, losses }` for Open-Meteo + PVWatts forecasts. `tilt`: `0-90` degrees or roof pitch (`4/12`); `azimuth`: compass degrees (`180` south); defaults `dc_ac: 1.2`, `losses: 14`. Optional `solar.latitude` / `solar.longitude`. |
 | `fill`, `daily_charts` | card | `fill` fills viewport height (`auto` in panel views, `true`, `false`). `daily_charts: true` adds 5-minute history (also in the `⚙` menu). |
+| `prices` | card | Buy and sell prices over the grid's daily chart: see [Buy and sell prices](#buy-and-sell-prices). |
 | `effects`, `theme` | card | `effects`: `auto` (prompts if choppy), `high`, `medium`, `low`, or `input_select`/`select`. `theme`: `auto`, `light`, `dark`, or `input_select`/`select`/`input_boolean` (`on` = dark). |
 | `popup`, `time_format` | card | `popup: false` opens Home Assistant's entity dialog. `time_format`: `auto` (HA/device locale, 12-hour in the UK), `"24"` or `"12"`. |
 | `title`, `time` | card | Optional heading, and an `input_datetime`/timestamp entity to preview another date/time. |
@@ -81,6 +83,47 @@ battery2:
 ## Daily charts
 
 Enable `daily_charts: true` (or **Daily charts** in the top-right `⚙` menu) to show 5-minute Home Assistant recorder history beside the house on wide panels and below it on narrow cards. Tap a row to expand, hold and drag to scrub all rows together, use arrows or swipe to change day (swipe left on Solar for tomorrow's forecast), or tap the date for a calendar. Home Assistant keeps 10 days of history unless `purge_keep_days` is higher. Extra packs (`battery3`, `battery4`, etc.) work here in YAML; only batteries 1 and 2 appear on the house.
+
+### Buy and sell prices
+
+`prices` draws what a kWh costs you (neutral) and earns you (green) as two dashed lines over the grid's row. Tap the row to enlarge it, then hold it to read both prices for that hour, up to the end of the day. It needs `daily_charts: true`, and those need the 3D house.
+
+```yaml
+prices:
+  source: spot            # where the prices come from
+  zone: PL
+  buy_multiplier: 1.23    # you pay: price × multiplier + offset (VAT, network fees, margin)
+  buy_offset: 0.45
+  sell_offset: -0.02      # you get: the same formula for what you sell
+```
+
+| `source` | Where | Needs |
+| --- | --- | --- |
+| `spot` | Day-ahead market in every EU country except Cyprus and Malta, plus Norway, Switzerland and Serbia. Ireland only the day after. | `zone`: `AT`, `BE`, `BG`, `CH`, `CZ`, `DE_LU` (Germany, Luxembourg), `DK1`, `DK2`, `EE`, `ES`, `FI`, `FR`, `GR`, `HR`, `HU`, `IE_SEM`, `IT-NORTH`, `IT-CENTRE_NORTH`, `IT-CENTRE_SOUTH`, `IT-SOUTH`, `IT-CALABRIA`, `IT-SICILY`, `IT-SARDINIA`, `LT`, `LV`, `NL`, `NO1`-`NO5`, `PL`, `PT`, `RO`, `RS`, `SE1`-`SE4`, `SI`, `SK` |
+| `entity` | Any price sensor in Home Assistant, such as Nord Pool, ENTSO-E, EPEX Spot, Tibber, EnergyZero or Amber: the prices it lists, else its recorder history | `entity`, and `sell_entity` if selling has a sensor of its own |
+| `octopus` | UK: Octopus Agile, with Agile Outgoing for export | `region`: your area's letter, `A`-`P`; optional `product`, `sell_product` codes |
+| `edf_uk` | UK: EDF FreePhase Dynamic | `region`; optional `product` |
+| `eon_next` | UK: E.ON Next | `region`, `product` |
+| `elexon` | UK: wholesale price, as it happens | |
+| `pse` | Poland: RCE, the price paid for solar export | |
+| `ree` | Spain: PVPC, and the market price for export | |
+| `tempo` | France: EDF Tempo | |
+| `tibber` | Tibber customers | `key`: your token |
+| `comed` | USA: ComEd hourly pricing (Illinois), as it happens | |
+| `pge_us` | USA: PG&E hourly flex pricing (California) | optional `product` (rate), `location` (circuit) |
+| `gridstatus` | USA: day-ahead market of the seven grid operators | `key` from [Grid Status](https://www.gridstatus.io), `grid`: `caiso`, `ercot`, `isone`, `miso`, `nyiso`, `pjm`, `spp`; optional `location` |
+| `url` | Your own API | `url`, `unit` such as `EUR/MWh`; optional `key` |
+
+| Option | Notes |
+| --- | --- |
+| `buy_multiplier`, `buy_offset`, `sell_multiplier`, `sell_offset` | Price × multiplier + offset. Offsets are in the currency's main unit per kWh: `0.05` is 5 cents or 5p. |
+| `buy_fixed`, `sell_fixed` | One price for every hour instead, such as a fixed export rate. |
+| `currency` | A three-letter code. Prices are converted at the European Central Bank's rate of the day. |
+| `resolution` | Minutes per price: `60`, `30` or `15`. |
+
+Your own API answers with JSON: a list of `{ "start": "2026-12-25T00:00:00Z", "price": 0.12 }`, or with `buy` and `sell` instead of `price`. `{date}`, `{start}`, `{end}` and `{key}` in its `url` are filled in; without `{key}`, the key is sent as a `Bearer` token. It has to allow requests from web pages (CORS).
+
+A `key` in the card's configuration can be read by anyone who can open the dashboard. To keep it private, use the integration's sensor (`entity`) instead. Parts of the USA without a market of their own (much of the Southeast and the West), Cyprus and Malta have no public hourly price: use a sensor or your own API there.
 
 ## Older devices
 
@@ -97,7 +140,7 @@ No dependencies.
 
 ## Credits and licence
 
-Moon map from the [NASA SVS CGI Moon Kit](https://science.nasa.gov/svs/cgi-moon-kit/) (Ernie Wright, LRO/ASU); 2,068 stars to magnitude 5.2 from the [Bright Star Catalogue](https://heasarc.gsfc.nasa.gov/W3Browse/star-catalog/bsc5p.html) (Hoffleit & Warren, NASA HEASARC). MIT licence.
+Moon map from the [NASA SVS CGI Moon Kit](https://science.nasa.gov/svs/cgi-moon-kit/) (Ernie Wright, LRO/ASU); 2,068 stars to magnitude 5.2 from the [Bright Star Catalogue](https://heasarc.gsfc.nasa.gov/W3Browse/star-catalog/bsc5p.html) (Hoffleit & Warren, NASA HEASARC). European market prices from [Utilitarian Spot](https://spot.utilitarian.io/) (ENTSO-E data, CC BY 4.0) and [Bundesnetzagentur | SMARD.de](https://www.smard.de/en) (CC BY 4.0). MIT licence.
 
 [![Buy me a coffee](https://img.shields.io/badge/Buy%20me%20a%20coffee-635BFF?style=for-the-badge&logo=stripe&logoColor=white)](https://buy.stripe.com/7sY00k9G4f1geDHe5Y8Ra00)
 

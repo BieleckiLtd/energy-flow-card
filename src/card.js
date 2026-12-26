@@ -6,6 +6,7 @@ import { energySky } from "./sky.js";
 import { normalizeSolarArrays } from "./solar.js";
 import { EnergyFlowPopup, POPUP_CSS } from "./popup.js";
 import { DailyTimeline, dailyHaHistory } from "./timeline.js";
+import { createPrices, priceText, PRICE_SOURCES, PRICE_ZONES, PRICE_REGIONS, PRICE_GRIDS } from "./prices.js";
 import { SVG, VERSION, PULSE_PROFILE, PULSE_WORKER } from "./svg.js";
 import { createEnergyScene } from "./scene/scene.js";
 
@@ -32,6 +33,8 @@ export function normalizeConfig(config = {}) {
     // Custom details popup on tap (default on); set popup: false to open Home Assistant's native more-info dialog.
     popup: config.popup !== false,
     daily_charts: config.daily_charts === true,
+    // What electricity costs and earns, over the grid's daily chart (prices.js).
+    prices: config.prices && typeof config.prices === "object" ? { ...config.prices } : null,
     // 12-hour or 24-hour clock in popups and charts, or auto (follows Home Assistant / device locale).
     time_format: tf === "12" || tf === "24" ? tf : "auto",
     // The picture as a 3D scene (beta): a WebGL 2 model of the house under the same sky and weather. 2d by default.
@@ -113,6 +116,17 @@ export class EnergyFlowCard extends HTMLElement {
 
   static createTimeline(host, load) {
     return new DailyTimeline(host, load);
+  }
+
+  // Electricity prices for createTimeline(): the sources to choose from, and a reader for the one configured.
+  static get priceSources() {
+    return { sources: PRICE_SOURCES, zones: PRICE_ZONES, regions: PRICE_REGIONS, grids: PRICE_GRIDS };
+  }
+  static createPrices(config, options) {
+    return createPrices(config, options);
+  }
+  static priceText(value, currency) {
+    return priceText(value, currency);
   }
 
   constructor() {
@@ -865,7 +879,12 @@ export class EnergyFlowCard extends HTMLElement {
       home.derived = parts.some(p => p.kind === "grid" && metered(p)) &&
         parts.every(p => p === home || p.kind === "ev" || metered(p));
     }
-    this.timeline.update(parts, this.popup.weatherData, { light: this.light, hour12: this.popup.hour12() });
+    const wanted = JSON.stringify(cfg.prices);
+    if (wanted !== this.pricesKey) {
+      this.pricesKey = wanted;
+      this.prices = createPrices(cfg.prices, { hass: () => this._hass });
+    }
+    this.timeline.update(parts, this.popup.weatherData, { light: this.light, hour12: this.popup.hour12(), prices: this.prices });
   }
 
   render() {
@@ -899,6 +918,10 @@ export class EnergyFlowCard extends HTMLElement {
     const power = { entity: { domain: "sensor" } };
     const text = { text: {} };
     const color = (name) => ({ name, selector: text });
+    const number = { number: { mode: "box", step: "any" } };
+    const choice = (name, options) => ({ name, selector: { select: { mode: "dropdown", options: options.map(([value, label]) => ({ value, label })) } } });
+    const named = (table) => Object.entries(table).map(([value, [label]]) => [value, label]);
+    const more = (title, schema) => ({ type: "expandable", name: "", flatten: true, title, schema });
     return {
       schema: [
         { name: "title", selector: text },
@@ -940,6 +963,18 @@ export class EnergyFlowCard extends HTMLElement {
           { name: "entity", selector: power }, { name: "import", selector: power }, { name: "export", selector: power },
           { name: "voltage", selector: { entity: { domain: "sensor", device_class: "voltage" } } },
           { name: "invert", selector: { boolean: {} } }, { name: "name", selector: text }, color("color")] },
+        { type: "expandable", name: "prices", title: "Electricity prices (in the daily charts)", schema: [
+          choice("source", Object.entries(PRICE_SOURCES).filter(([, s]) => !s.server).map(([value, s]) => [value, s.name])),
+          choice("zone", named(PRICE_ZONES)),
+          choice("region", Object.entries(PRICE_REGIONS).map(([value, name]) => [value, `${name} (${value})`])),
+          { name: "entity", label: "Price sensor", selector: { entity: { domain: ["sensor", "event", "input_number"] } } },
+          { name: "sell_entity", selector: { entity: { domain: ["sensor", "event", "input_number"] } } },
+          { name: "key", selector: { text: { type: "password" } } },
+          more("What you pay and get", ["buy", "sell"].flatMap(side => ["multiplier", "offset", "fixed"].map(name => ({ name: `${side}_${name}`, selector: number })))),
+          more("Tariff, grid or your own API", [{ name: "product", selector: text }, { name: "sell_product", selector: text },
+            choice("grid", named(PRICE_GRIDS)), { name: "location", selector: text }, { name: "url", selector: text }, { name: "unit", selector: text }]),
+          { name: "currency", selector: text },
+          choice("resolution", [["60", "Every hour"], ["30", "Every half hour"], ["15", "Every quarter of an hour"]])] },
         { type: "expandable", name: "home", title: "Home", schema: [
           { name: "entity", selector: power }, { name: "name", selector: text },
           { name: "extras", selector: { object: { multiple: true, label_field: "name", description_field: "entity", fields: {
@@ -956,7 +991,7 @@ export class EnergyFlowCard extends HTMLElement {
         { type: "expandable", name: "look", title: "House colours", schema: [
           color("glass"), color("roof"), color("wall"), color("window"), color("background")] },
       ],
-      computeLabel: (s) => LABELS[s.name] ?? undefined,
+      computeLabel: (s) => s.label ?? LABELS[s.name] ?? undefined,
       computeHelper: (s) => HELPERS[s.name] ?? undefined,
     };
   }
@@ -982,6 +1017,11 @@ export class EnergyFlowCard extends HTMLElement {
 }
 
 const LABELS = {
+  source: "Where the prices come from", zone: "Country or zone (Europe)", region: "Area (UK suppliers)", sell_entity: "Sell price sensor (without one, the same price)",
+  key: "API key or token", product: "Tariff's product code (UK suppliers), or PG&E's rate", sell_product: "Export tariff's product code (UK suppliers)",
+  grid: "Grid operator (Grid Status)", location: "Pricing location (Grid Status), or PG&E's circuit", url: "Address of your own API", unit: "Its unit, such as EUR/MWh",
+  currency: "Currency, such as PLN (without one, the country's)", resolution: "A price for", buy_multiplier: "Buying: multiplier", buy_offset: "Buying: fixed fee per kWh",
+  buy_fixed: "Buying: one price instead", sell_multiplier: "Selling: multiplier", sell_offset: "Selling: fixed fee per kWh", sell_fixed: "Selling: one price instead",
   daily_charts: "Daily charts",
   offgrid: "Off-grid",
   voltage: "Utility-side AC voltage sensor (V)",
@@ -992,6 +1032,11 @@ const LABELS = {
   window: "Window", background: "Background", extras: "Other loads (listed above home)",
 };
 const HELPERS = {
+  source: "Shown as two dashed lines over the grid's daily chart. For Nord Pool, ENTSO-E, EPEX Spot, Amber and others, pick their price sensor.",
+  key: "Tibber, Grid Status or your own API. Anyone who can open this dashboard can read it.",
+  buy_multiplier: "You pay: price × multiplier + fixed fee. VAT of 23% is 1.23.",
+  buy_offset: "Network fees and the seller's margin, in the currency's main unit: 0.05 is 5 cents or 5p. A negative one is taken off.",
+  url: "Answers with JSON: a list of { start, price } or { start, buy, sell }. {date}, {start}, {end} and {key} are filled in.",
   daily_charts: "Show daily energy history in the 3D scene. Tap a chart to enlarge it, hold to inspect or swipe to change day.",
   offgrid: "Choose Yes to show the grid disconnected, or enter a binary sensor that turns on while off-grid.",
   temperature: "Above 30 °C the air shimmers; below 3 °C frost grows, fully at -10 °C. Without a sensor the weather entity's temperature is used.",

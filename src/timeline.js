@@ -2,6 +2,7 @@
 // Adapters supply signed watts and percentages, sampled every five minutes (epoch seconds).
 import { onScreen } from "./gpu-layer.js";
 import { localeHour12, resampleHaDay, entityScale, combineDayPairs, popAddDays, popToday, popEsc, fmtPopupClock, fmtPopupHourTick, smoothPath, wxIconSvg, POPUP_BUCKET_S } from "./popup.js";
+import { priceText } from "./prices.js";
 
 const DAILY_CSS = `
 :host {
@@ -146,11 +147,21 @@ svg.trace { position:absolute; inset:0; width:100%; height:100%; overflow:visibl
 .key { margin-left:.6em }
 .key::before { content:""; display:inline-block; width:1.15em; margin-right:.35em; vertical-align:middle; border-top:1.6px dashed var(--forecast) }
 .key.clouds::before { border-top:1.5px solid currentColor; opacity:.6 }
+.key.buy::before { border-color:var(--quiet) }
+.key.sell::before { border-color:var(--green) }
+.grid .low { text-shadow:0 0 1px var(--panel),0 0 2px var(--panel),0 0 2px var(--panel),0 0 3px var(--panel),0 0 3px var(--panel),0 0 4px var(--panel),0 0 6px var(--panel) }  /* cheap hours run through it */
+.tariff { left:auto; right:.5em; transform:translateY(calc(var(--p) + .55em)) }
+.tariff .key { margin-left:.3em }
+@container (width < 480px) { .tariff .key span { display:none } }
+.grid .detail span.buy { color:var(--quiet) }
+.grid .detail span.sell { color:var(--green) }
+.price { position:absolute; left:-3px; top:-3px; width:6px; height:6px; border-radius:100%; background:var(--quiet); opacity:var(--o); z-index:1 }
+.price.sell { background:var(--green) }
 .dot { position:absolute; left:-3px; top:-3px; width:6px; height:6px; border-radius:100%; background:white; border:1.5px solid var(--dot); z-index:1 }
 .dot::before,.dot::after { content:""; position:absolute; inset:-5px; border-radius:50%; background:var(--dot); opacity:.22; pointer-events:none }
 .dot::after { inset:-7px; opacity:0 }
 .holding .dot { left:-4px; top:-4px; width:8px; height:8px }
-.motion :is(.row,.name,.summary,.focus,.dot) { will-change:transform }
+.motion :is(.row,.name,.summary,.focus,.dot,.price) { will-change:transform }
 @keyframes ring { 0% { transform:scale(.36); opacity:.5 } 72%,100% { transform:scale(1.75); opacity:0 } }
 @keyframes halo { 0%,100% { transform:scale(.78); opacity:.15 } 50% { transform:scale(1.12); opacity:.32 } }
 @keyframes drop { from { transform:scale(.96) translateY(-6px); opacity:0 } }
@@ -315,6 +326,14 @@ function dailySummary(row, forecast, end) {
     ? ["Forecast", dailyKwh(forecast.kwh)] : ["Peak", dailyWatts(peak)]];
 }
 
+// The price lines' own scale: nothing at the bottom (or the lowest price, once that is negative), and room over the
+// dearest hour for the words at the top.
+export function dailyPriceScale({ buy = [], sell = [] } = {}) {
+  const values = [...buy, ...sell].map(r => r[2]), top = Math.max(0, ...values) * 1.2, low = Math.min(0, ...values) * 1.1;
+  return v => top > low ? Math.round(1000 * (top - v) / (top - low)) / 10 : 100;
+}
+const dailyPriceAt = (rows, ts) => rows?.find(r => ts >= r[0] && ts < r[1])?.[2];
+
 // Geometry lives in a fixed coordinate space. Resizing rows only changes the matrix it is drawn with
 // (pose), never the paths, the cursor, the pulse phase, or the DOM under a captured pointer.
 function dailyPlot(row, page, index) {
@@ -349,6 +368,10 @@ function dailyPlot(row, page, index) {
   if (last != null) area += "L" + x(last) + " " + zero + "Z";
   const curve = smoothPath(expected.map(([t, v]) => [x(t), y(v)]));
   const clouds = solar ? smoothPath(forecast.sky.filter(([, c]) => Number.isFinite(c)).map(([t, c]) => [x(t), 100 - c])) : "";
+  // What a kWh costs and earns, hour by hour, over the grid's own trace.
+  const prices = kind === "grid" ? row.prices : null, priceY = row.priceY = prices && dailyPriceScale(prices);
+  const steps = (rows = []) => rows.map(([a, b, v], i) => (i && rows[i - 1][1] === a ? "V" : "M" + x(a) + " ") + priceY(v) + "H" + x(b)).join("");
+  const tariff = prices ? [["buy", "var(--quiet)"], ["sell", "var(--green)"]].filter(([side]) => prices[side]?.length) : [];
   const sides = dailySides[kind], [upper, lower] = sides?.map(s => `<i>${s}</i>`) || [(curve ? '<i class="key">Forecast</i>' : "") +
     (clouds ? '<i class="key clouds">Cloud cover</i>' : ""), ""];
   let hours = "", quarters = "";
@@ -359,7 +382,7 @@ function dailyPlot(row, page, index) {
   // Keep the marker attached so frequent live updates never restart its animation.
   if (!row.graph) {
     row.graph = document.createElement("span");
-    plot.append(row.graph, row.dot);
+    plot.append(row.graph, ...row.tags || [], row.dot);
   }
   row.graph.innerHTML = `<svg class="trace" aria-hidden="true"><defs>${defs}</defs><g class="space">
       <path class="zero" d="M0 ${zero}H1000"/><path class="hours" d="${hours}"/><path class="quarters" d="${quarters}"/>
@@ -367,10 +390,12 @@ function dailyPlot(row, page, index) {
         ${clouds ? `<path d="${clouds}" stroke="currentColor" opacity=".32"/>` : ""}</g>
       ${area ? `<path d="${area}" fill="url(#${id}fill)"/>` : ""}
       ${curve ? `<path d="${curve}" stroke="var(--forecast)" stroke-width="1.6" stroke-dasharray="4 3" opacity=".86"/>` : ""}
+      ${tariff.length ? `<g class="extra">${tariff.map(([side, ink]) => `<path d="${steps(prices[side])}" stroke="${ink}" stroke-width="1.6" stroke-dasharray="4 3" stroke-opacity=".9" style="stroke-linecap:butt"/>`).join("")}</g>` : ""}
       ${trace ? `<path d="${trace}" stroke="url(#${id}line)" stroke-width="1.45"/>` : ""}
     </g></svg>
     <span class="limit high" style="--up:${zero / 100 || 1}">${sides && hi ? upper : ""}<b>${soc ? "100%" : hi ? dailyWatts(hi) : "0"}</b>${sides ? "" : upper}</span>
-    <span class="limit low" style="--down:${1 - zero / 100 || 1}">${lo ? lower : ""}<b>${soc ? "0%" : lo ? dailyWatts(lo) : "0"}</b></span>`;
+    <span class="limit low" style="--down:${1 - zero / 100 || 1}">${lo ? lower : ""}<b>${soc ? "0%" : lo ? dailyWatts(lo) : "0"}</b></span>
+    ${tariff.length ? `<span class="limit tariff">${tariff.map(([side]) => `<i class="key ${side}">${side}<span> price</span></i>`).join("")}</span>` : ""}`;
   row.space = row.graph.querySelector(".space");
 }
 
@@ -388,6 +413,7 @@ export class DailyTimeline {
     this.pages = this.root.querySelector(".pages");
     this.head = this.root.querySelector("header");
     this.cache = new Map();
+    this.costs = new Map();  // each day's prices
     this.offset = 0;
     this.today = popToday();
     [this.prev, this.day, this.next] = this.head.children;
@@ -413,11 +439,17 @@ export class DailyTimeline {
     this.visibility.disconnect();
     this.observer.disconnect();
     this.cache.clear();
+    this.costs.clear();
     this.root.replaceChildren();
   }
 
   // Parts arrive in display order. A charge level follows its own power trace.
-  update(parts, weather, { light = false, hour12 = localeHour12() } = {}) {
+  // `prices` reads a day's prices for the grid's chart: createPrices() in prices.js, or null.
+  update(parts, weather, { light = false, hour12 = localeHour12(), prices = null } = {}) {
+    if (prices !== this.prices) {
+      this.prices = prices;
+      this.costs.clear();
+    }
     const rows = [], live = {};
     for (const { id, kind, name, color, entity, plus, minus, invert, power, soc, level, derived, forecast } of parts) {
       if (entity || plus || minus || derived || forecast) {
@@ -466,8 +498,12 @@ export class DailyTimeline {
     }
     this.heading();
     this.request(this.page);
+    this.price(this.page);
     this.paint(this.page);
-    if (this.offset < 0 && this.can(this.offset - 1)) this.request(this.span(this.offset - 1));  // ready for the next step back
+    if (this.offset < 0 && this.can(this.offset - 1)) {  // ready for the next step back
+      this.request(this.span(this.offset - 1));
+      this.price(this.span(this.offset - 1));
+    }
   }
 
   span(offset) {
@@ -497,6 +533,26 @@ export class DailyTimeline {
       entry.pending = false;
       entry.at = Date.now();
       if (this.cache.get(start) !== entry || this.drag || this.moving || this.page?.frame) return;
+      if (this.page?.start === start) this.paint(this.page);
+    });
+  }
+
+  // The day's prices. A day is asked for once, unless some of it was still missing.
+  price(page) {
+    if (page.future || !this.prices || !this.rows.some(r => r.kind === "grid")) return;
+    const { start, end, offset } = page, now = Date.now();
+    const entry = this.costs.get(start) || { at: 0 };
+    this.costs.set(start, entry);
+    const whole = entry.data && ["buy", "sell"].every(side => !entry.data[side].length || entry.data[side].at(-1)[1] >= end) && entry.data.buy.length + entry.data.sell.length;
+    if (entry.pending || whole || (entry.at && now - entry.at < (entry.error ? 60000 : offset ? 3600000 : 300000))) return;
+    entry.pending = true;
+    Promise.resolve().then(() => this.prices(start, end)).then(data => {
+      entry.data = data;
+      entry.error = false;
+    }).catch(() => { entry.error = true; }).finally(() => {
+      entry.pending = false;
+      entry.at = Date.now();
+      if (this.costs.get(start) !== entry || this.drag || this.moving || this.page?.frame) return;
       if (this.page?.start === start) this.paint(this.page);
     });
   }
@@ -555,7 +611,12 @@ export class DailyTimeline {
       btn.innerHTML = `<span class="caption"><span class="name">${popEsc(spec.name)}</span><span class="summary"></span>
         <span class="value"></span><span class="focus"><b></b><span class="detail"></span></span></span><span class="plot"><span class="slip"></span></span>`;
       btn.onclick = e => { if (e.detail === 0) this.focus(spec.id); };
-      return { btn, spec, dot, motion, plot: btn.lastElementChild.firstElementChild, summary: btn.querySelector(".summary"),
+      const tags = spec.kind === "grid" ? ["buy", "sell"].map(side => {
+        const tag = document.createElement("i");
+        tag.className = "price " + side;
+        return tag;
+      }) : [];
+      return { btn, spec, dot, tags, motion, plot: btn.lastElementChild.firstElementChild, summary: btn.querySelector(".summary"),
         value: btn.querySelector(".value"), big: btn.querySelector("b"), detail: btn.querySelector(".detail") };
     });
     page.slips = [...el.querySelectorAll(".slip")];
@@ -564,6 +625,7 @@ export class DailyTimeline {
     this.layout(page);
     if (page.viewport && this.page?.viewport) page.viewport.scrollTop = this.page.viewport.scrollTop;
     this.request(page);
+    this.price(page);
     this.paint(page);
     return page;
   }
@@ -677,7 +739,9 @@ export class DailyTimeline {
     const pad = future ? 18 : (row.spec.kind === "soc" ? 6 : 7) - 2 * t.x + 3 * o.x, high = Math.max(1, h.x - 2 * pad) / 100;
     row.btn.style.setProperty("--p", pad.toFixed(2) + "px");
     row.space?.setAttribute("transform", `matrix(${width / 1000} 0 0 ${high} 0 ${pad})`);
-    if (row.mark) row.dot.style.transform = `translate3d(${(row.mark[0] * width).toFixed(2)}px,${(pad + row.mark[1] * high).toFixed(2)}px,0)`;
+    const put = (dot, [left, top]) => { dot.style.transform = `translate3d(${(left * width).toFixed(2)}px,${(pad + top * high).toFixed(2)}px,0)`; };
+    if (row.mark) put(row.dot, row.mark);
+    for (const tag of row.tags || []) if (tag.mark) put(tag, tag.mark);
   }
 
   fade({ viewport }) {
@@ -715,13 +779,15 @@ export class DailyTimeline {
       const points = entry?.series[spec.id] || dailyEmpty;
       const live = !offset && Number.isFinite(this.live[spec.id]) ? this.live[spec.id] : null;
       const minute = offset ? 0 : Math.floor(page.now / 60);
-      if (row.y && row.points === points && row.live === live && row.minute === minute && row.error === entry?.error &&
+      const prices = spec.kind === "grid" && this.prices && this.costs.get(start)?.data || null;
+      if (row.y && row.points === points && row.live === live && row.minute === minute && row.error === entry?.error && row.prices === prices &&
         (spec.kind !== "solar" || page.forecastKey === forecastKey)) continue;
       changed = true;
       row.error = entry?.error;
       row.live = live;
       row.minute = minute;
       row.points = points;
+      row.prices = prices;
       dailyPlot(row, page, index);
       this.scale(page, row);
       if (future) continue;
@@ -783,8 +849,17 @@ export class DailyTimeline {
       if (row.value.textContent !== text) row.value.textContent = text;
       const current = !held ? row.reading : known && dailySigned(spec.kind) ? dailyWatts(value) : text;
       if (row.big.textContent !== current) row.big.textContent = current;
-      const details = held ? (dailySigned(spec.kind) ? [dailyDirection(spec.kind, value)] : []) : row.details;
-      const markup = details.map(s => `<span>${popEsc(s)}</span>`).join("");
+      const details = held ? (dailySigned(spec.kind) && (known || !row.prices) ? [dailyDirection(spec.kind, value)] : []) : row.details;
+      let markup = details.map(s => `<span>${popEsc(s)}</span>`).join("");
+      for (const [i, side] of ["buy", "sell"].entries()) {
+        const tag = row.tags[i], price = held && tag ? dailyPriceAt(row.prices?.[side], ts) : undefined;
+        if (!tag) continue;
+        tag.hidden = !Number.isFinite(price);
+        if (tag.hidden) continue;
+        tag.mark = [pos, row.priceY(price)];
+        this.scale(page, row);
+        markup += `<span class="${side}">${i ? "Sell" : "Buy"} ${popEsc(priceText(price, row.prices.currency))}</span>`;
+      }
       if (row.detail.innerHTML !== markup) row.detail.innerHTML = markup;
     }
   }
@@ -964,7 +1039,8 @@ export class DailyTimeline {
       const { start, end, offset, axis } = this.page;
       const rect = axis.getBoundingClientRect();
       const t = start + Math.round((x - rect.left) / rect.width * (end - start) / 300) * 300;
-      const next = dailyClamp(t, start, offset ? end - 300 : Date.now() / 1000);
+      const ahead = offset || this.page.rows.some(r => r.prices && r.spec.id === this.drag?.key);  // the day's prices are known to its end
+      const next = dailyClamp(t, start, ahead ? end - 300 : Date.now() / 1000);
       if (next === this.inspect) return;
       this.inspect = next;
       this.indicate(this.page, next);

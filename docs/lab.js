@@ -731,6 +731,7 @@
       }
       lines.push(...out);
     };
+    if (card.dailyEnabled()) lines.push("prices:", "  source: entity", "  entity: sensor.electricity_price");
     if (c.solar.show) block("solar", [["entity", "sensor.solar_power"]]);
     block("grid", [["entity", "sensor.grid_power"]]);
     block("home", [["entity", "sensor.home_power"]]);

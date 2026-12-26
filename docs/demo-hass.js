@@ -15,6 +15,7 @@
     ev: "sensor.demo_car_power", evsoc: "sensor.demo_car_charge",
   };
   const KEY_OF = Object.fromEntries(Object.entries(SENSORS).map(([k, id]) => [id, k]));
+  const PRICE = "sensor.demo_electricity_price";
   const PERCENT = new Set(["soc1", "soc2", "evsoc"]);
   const BLEND = 7200;  // s before now in which the history bends towards the lab's readings
 
@@ -28,6 +29,7 @@
     put("battery1", { power: SENSORS.b1, soc: SENSORS.soc1 });
     put("battery2", { power: SENSORS.b2, soc: SENSORS.soc2 });
     put("ev", { entity: SENSORS.ev, soc: SENSORS.evsoc });
+    c.prices = { source: "entity", entity: PRICE, buy_multiplier: 1.2, buy_offset: 0.11 };
     return c;
   }
 
@@ -115,6 +117,18 @@
       return key === "solar" || key === "home" ? Math.max(0, bent) : bent;  // the others give and take
     };
 
+    // A market price for each hour, in GBP per kWh: cheap at night and under the midday sun, dear in the evening.
+    const priceAt = (sec) => {
+      const h = new Date(sec * 1000).getHours(), n = Math.floor(sec / 3600);
+      const bump = (c, w, a) => a * Math.exp(-(((h - c) / w) ** 2));
+      return Math.round(1e4 * (0.075 + bump(8, 1.6, 0.045) - bump(13, 2.4, 0.035) + bump(18.5, 1.8, 0.13) + 0.015 * hash(n + 41))) / 1e4;
+    };
+    const hoursOf = (start, end) => {
+      const list = [];
+      for (let t = Math.floor(start / 3600) * 3600; t < end; t += 3600) list.push(t);
+      return list;
+    };
+
     const states = () => {
       const now = live(), stamp = new Date().toISOString(), out = {};
       for (const [key, id] of Object.entries(SENSORS)) {
@@ -124,6 +138,9 @@
           attributes: { unit_of_measurement: PERCENT.has(key) ? "%" : "W", device_class: PERCENT.has(key) ? "battery" : "power" },
         };
       }
+      const midnight = new Date().setHours(0, 0, 0, 0) / 1000;
+      out[PRICE] = { entity_id: PRICE, state: String(priceAt(Date.now() / 1000)), last_changed: stamp, last_updated: stamp,
+        attributes: { unit_of_measurement: "GBP/kWh", prices: hoursOf(midnight, midnight + 90000).map(t => ({ start: new Date(t * 1000).toISOString(), price: priceAt(t) })) } };
       return out;
     };
 
@@ -132,6 +149,7 @@
       const start = Date.parse(msg.start_time) / 1000, end = Math.min(now, msg.end_time ? Date.parse(msg.end_time) / 1000 : now);
       const out = {};
       for (const id of msg.entity_ids || []) {
+        if (id === PRICE) out[id] = hoursOf(start, end).map(t => ({ s: String(priceAt(t)), lu: t }));
         const key = KEY_OF[id];
         if (!key) continue;
         const rows = [];

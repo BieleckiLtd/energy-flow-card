@@ -68,6 +68,7 @@ ${src("pack-colours.js").trimEnd()}
 ${scene}
 ${src("view.js")}
 ${src("popup.js")}
+${src("prices.js")}
 ${src("timeline.js")}
 
 ${src("card.js")}
