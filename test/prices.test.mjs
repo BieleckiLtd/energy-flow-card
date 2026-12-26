@@ -62,6 +62,9 @@ test("what you pay and get are the market's price through your own two formulas"
   assert.equal(day.currency, "PLN");
   near(day.buy, [[T, T + 900, .992], [T + 2700, T + 3600, .377]]);
   near(day.sell, [[T, T + 900, .38], [T + 2700, T + 3600, -.12]]);
+  const floor = { source: "pse", sell_offset: -.02, sell_zero_floor: true };
+  near((await createPrices({ ...floor, resolution: 15 }, { get })(...DAY)).sell, [[T, T + 900, .38], [T + 2700, T + 3600, 0]]);
+  near((await createPrices({ ...floor, resolution: 60 }, { get })(...DAY)).sell, [[T, T + 3600, .19]]);  // each price first, then the hour
   const fixed = await createPrices({ source: "pse", buy_fixed: 1.1 }, { get })(...DAY);
   assert.deepEqual(fixed.buy, [[...DAY, 1.1]]);
   assert.equal(fixed.sell.length, 1);
@@ -137,7 +140,7 @@ test("nothing is drawn until a source has what it needs", () => {
   assert.equal(createPrices({ source: "nope" }), null);
   assert.equal(createPrices({ source: "spot" }), null);
   assert.equal(createPrices({ source: "tibber", key: " " }), null);
-  assert.equal(normalizePrices({ source: "pse", buy_multiplier: "" }).buy[0], 1);
+  assert.equal(normalizePrices({ source: "pse", buy_multiplier: "" }).buy.times, 1);
 });
 
 test("every country of the EU with an hourly market has a zone", () => {
@@ -153,6 +156,61 @@ test("the price lines stand on zero with room at the top, and a negative price g
   assert.equal(y(0), 100);
   assert.equal(y(1.2), 0);
   assert.ok(Math.abs(y(1) - 16.7) < .1);
+  assert.equal(dailyPriceScale({ buy: [[0, 1, 1]] }, .3)(1), 30);  // a low chart: the words take more of it
   const below = dailyPriceScale({ buy: [[0, 1, 1]], sell: [[0, 1, -.2]] });
   assert.ok(below(0) < 100 && below(-.2) < 100 && below(-.2) > below(0));
+});
+
+const local = (y, m, d, h = 0, min = 0) => new Date(y, m - 1, d, h, min).getTime() / 1000;
+const clock = (rows) => rows.map(([a, b, p]) => [a, b].map(t => new Date(t * 1000).toTimeString().slice(0, 5)).join("-") + " " + p);
+
+test("buying and selling each have a type of their own, and need no source without a dynamic one", async () => {
+  const get = () => assert.fail("nothing to fetch");
+  const day = [local(2026, 12, 23), local(2026, 12, 24)];  // a Wednesday
+  const both = await createPrices({ currency: "pln", buy: "fixed", buy_fixed: 1.1, sell: "tou", sell_fixed: .3, sell_times: [{ start: "17:00", end: "21:00", price: .9 }] }, { get })(...day);
+  assert.equal(both.currency, "PLN");
+  assert.deepEqual(clock(both.buy), ["00:00-00:00 1.1"]);
+  assert.deepEqual(clock(both.sell), ["00:00-17:00 0.3", "17:00-21:00 0.9", "21:00-00:00 0.3"]);
+  const one = await createPrices({ buy: "fixed", buy_fixed: 1.1, sell: "off" }, { get, hass: () => ({ config: { currency: "GBP" } }) })(...day);
+  assert.deepEqual([one.currency, one.sell], ["GBP", []]);
+  // Off, or nothing to go by: no prices at all.
+  for (const none of [{ buy: "off", sell: "off", source: "pse" }, { buy: false, sell: false }, { buy: "tou", sell: "fixed" }, { buy: "dynamic", sell: "off" }, {}]) assert.equal(createPrices(none), null);
+  const { get: pse } = answers({ "https://api.raporty.pse.pl": { value: [{ dtime_utc: "2026-06-10 00:15:00", rce_pln: 400 }] } });
+  const half = await createPrices({ source: "pse", buy: "off", sell: "dynamic", resolution: 15 }, { get: pse })(...DAY);
+  assert.deepEqual(half.buy, []);
+  near(half.sell, [[T, T + 900, .4]]);
+});
+
+test("a price by the clock: working days, over midnight, over New Year, the first line first", async () => {
+  const winter = [{ months: "10-3", days: "workdays", start: "15:00", end: "21:00", price: 2 }, { days: "workdays", start: "06:00:00", end: "13:00", price: 1 }, { start: 1320, end: "06:00", price: .5 }];
+  const read = (y, m, d, type = "seasonal") => createPrices({ buy: type, buy_fixed: .8, buy_times: winter, sell: "off", currency: "PLN" })(local(y, m, d), local(y, m, d + 1)).then(day => clock(day.buy));
+  assert.deepEqual(await read(2026, 1, 14), ["00:00-06:00 0.5", "06:00-13:00 1", "13:00-15:00 0.8", "15:00-21:00 2", "21:00-22:00 0.8", "22:00-00:00 0.5"]);
+  assert.deepEqual(await read(2026, 7, 15), ["00:00-06:00 0.5", "06:00-13:00 1", "13:00-22:00 0.8", "22:00-00:00 0.5"]);
+  assert.deepEqual(await read(2026, 1, 17), ["00:00-06:00 0.5", "06:00-22:00 0.8", "22:00-00:00 0.5"]);
+  assert.deepEqual((await read(2026, 7, 15, "tou"))[3], "15:00-21:00 2");  // months are only for a seasonal one
+});
+
+test("a dynamic price has fees by the hour on top, before the floor and the hour's average", async () => {
+  const day = [local(2026, 12, 23), local(2026, 12, 24)], at = (h, m = 0) => iso(local(2026, 12, 23, h, m));
+  const { get } = answers({ "https://api.raporty.pse.pl": { value: [{ dtime_utc: at(17, 15).replace("T", " ").slice(0, 19), rce_pln: 400 }, { dtime_utc: at(12, 15).replace("T", " ").slice(0, 19), rce_pln: -500 }] } });
+  const config = { source: "pse", resolution: 15, buy_multiplier: 2, buy_offset: .1, buy_fees: [{ start: "17:10", end: "21:00", fee: .4 }], sell_fees: [{ days: "workdays", start: "10:00", end: "14:00", fee: .2 }], sell_zero_floor: true };
+  const { buy, sell } = await createPrices(config, { get })(...day);
+  near([buy.at(-1)], [[local(2026, 12, 23, 17), local(2026, 12, 23, 17, 15), .8 + (.1 * 10 + .4 * 5) / 15]]);
+  assert.deepEqual(sell.map(r => +r[2].toFixed(3)).sort(), [0, .4]);
+});
+
+test("selling may have a source of its own; one that is down leaves the other's line", async () => {
+  const spot = "https://spot.utilitarian.io", pse = "https://api.raporty.pse.pl", options = [];
+  const rows = { [pse]: { value: [{ dtime_utc: "2026-06-10 00:15:00", rce_pln: 400 }] }, [spot]: [{ timestamp: iso(T), value: 100 }], "https://api.frankfurter.dev": { rates: { PLN: 4 } } };
+  const config = { source: "spot", zone: "PL", resolution: 15, sell_from: { source: "pse", resolution: 15 } };
+  const { get } = answers(rows), seen = (url, o) => { options.push([new URL(url).host, !!o?.sell]); return get(url, o); };
+  const both = await createPrices(config, { get: seen })(...DAY);
+  assert.equal(both.currency, "PLN");
+  assert.ok(Math.abs(both.buy[0][2] - .4) < 1e-9 && !both.missing);
+  near(both.sell, [[T, T + 900, .4]]);
+  assert.deepEqual([...new Set(options.filter(([, sell]) => sell).map(([host]) => host))], ["api.raporty.pse.pl"]);
+  const half = await createPrices(config, { get: answers({ ...rows, [pse]: new Error("down") }).get })(...DAY);
+  assert.ok(half.missing && half.buy.length && !half.sell.length);
+  await assert.rejects(createPrices({ source: "pse" }, { get: answers({ [pse]: new Error("down") }).get })(...DAY), /down/);
+  assert.equal(createPrices({ sell: "off", sell_from: { source: "pse" } }), null);  // buying has none
 });

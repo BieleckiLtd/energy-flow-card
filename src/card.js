@@ -9,6 +9,7 @@ import { DailyTimeline, dailyHaHistory } from "./timeline.js";
 import { createPrices, priceText, PRICE_SOURCES, PRICE_ZONES, PRICE_REGIONS, PRICE_GRIDS } from "./prices.js";
 import { SVG, VERSION, PULSE_PROFILE, PULSE_WORKER } from "./svg.js";
 import { createEnergyScene } from "./scene/scene.js";
+import { say, sayInline, localeFor, localeChoices, useLocale } from "./locale.js";
 
 // Home Assistant's weather states -> the picture's weather
 const HA_WEATHER = {
@@ -37,6 +38,8 @@ export function normalizeConfig(config = {}) {
     prices: config.prices && typeof config.prices === "object" ? { ...config.prices } : null,
     // 12-hour or 24-hour clock in popups and charts, or auto (follows Home Assistant / device locale).
     time_format: tf === "12" || tf === "24" ? tf : "auto",
+    // The card's language, such as pl or de-AT; without one it follows Home Assistant (locale.js).
+    language: /^[a-z]{2,3}([-_]\w+)*$/i.test(config.language ?? "") ? String(config.language) : "",
     // The picture as a 3D scene (beta): a WebGL 2 model of the house under the same sky and weather. 2d by default.
     scene: String(config.scene ?? "").trim().toLowerCase() === "3d" ? "3d" : "2d",
     // With the 3D scene, fill the dashboard down to the foot of the window: the scene at the left, cut through the
@@ -103,15 +106,20 @@ export function normalizeConfig(config = {}) {
 }
 
 const UNIT = { w: 1, kw: 1000, mw: 1e6 };
+// What a part is called when its config doesn't say.
+const partName = (key) => key.startsWith("battery") ? say("Battery {n}", { n: key.slice(7) }) : say(DEFAULTS[key].name);
 const RELEASE_AFTER = 10000;  // ms off the page before a card counts as thrown away
 const CARD_EFFECTS_STORAGE_KEY = "energy-flow-card.effects";
-const CARD_LEVEL_LABELS = { high: "high", medium: "med", low: "low" };
+const CARD_LEVEL_LABELS = { high: "High|quality", medium: "Med", low: "Low|quality" };
 const CARD_COG_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>';
 
 export class EnergyFlowCard extends HTMLElement {
   // Standalone dashboards can feed the same renderer directly and retain their own layout and interactions.
+  // Their words are in the page's language (its <html lang>).
   static createView(container) {
-    return new EnergyFlowView(container, SVG, PULSE_PROFILE, PULSE_WORKER);
+    const view = new EnergyFlowView(container, SVG, PULSE_PROFILE, PULSE_WORKER);
+    view.cfg = { ...view.cfg, ...Object.fromEntries(PARTS.map(key => [key, { ...view.cfg[key], name: partName(key) }])) };
+    return view;
   }
 
   static createTimeline(host, load) {
@@ -213,40 +221,40 @@ export class EnergyFlowCard extends HTMLElement {
       <div class="card" part="card"><h2 class="title" hidden></h2><div class="picture">
         <div class="stage"></div>
         <div class="timeline" hidden></div>
-        <button type="button" class="efc-cog" aria-haspopup="menu" aria-expanded="false" aria-label="Card display settings" title="Display settings">${CARD_COG_ICON}</button>
-        <div class="efc-menu" role="menu" aria-label="Display settings" hidden>
+        <button type="button" class="efc-cog" aria-haspopup="menu" aria-expanded="false" data-say-label="Display settings" title="">${CARD_COG_ICON}</button>
+        <div class="efc-menu" role="menu" data-say-label="Display settings" hidden>
           <div class="efc-group">
-            <div class="efc-label"><span>Quality</span><span class="efc-note" data-efc-quality-note hidden></span></div>
-            <div class="efc-seg efc-seg-4" role="group" aria-label="Animation quality">
-              <button type="button" data-efc-effects="auto">Auto</button>
-              <button type="button" data-efc-effects="low">Low</button>
-              <button type="button" data-efc-effects="medium">Med</button>
-              <button type="button" data-efc-effects="high">High</button>
+            <div class="efc-label"><span data-say="Quality"></span><span class="efc-note" data-efc-quality-note hidden></span></div>
+            <div class="efc-seg efc-seg-4" role="group" data-say-label="Animation quality">
+              <button type="button" data-efc-effects="auto" data-say="Auto"></button>
+              <button type="button" data-efc-effects="low" data-say="Low|quality"></button>
+              <button type="button" data-efc-effects="medium" data-say="Med"></button>
+              <button type="button" data-efc-effects="high" data-say="High|quality"></button>
             </div>
           </div>
           <div class="efc-group">
-            <div class="efc-label"><span>Theme</span><span class="efc-note" data-efc-theme-note hidden></span></div>
-            <div class="efc-seg" role="group" aria-label="Theme">
-              <button type="button" data-efc-theme="auto">Auto</button>
-              <button type="button" data-efc-theme="light">Light</button>
-              <button type="button" data-efc-theme="dark">Dark</button>
+            <div class="efc-label"><span data-say="Theme"></span><span class="efc-note" data-efc-theme-note hidden></span></div>
+            <div class="efc-seg" role="group" data-say-label="Theme">
+              <button type="button" data-efc-theme="auto" data-say="Auto"></button>
+              <button type="button" data-efc-theme="light" data-say="Light"></button>
+              <button type="button" data-efc-theme="dark" data-say="Dark"></button>
             </div>
           </div>
           <div class="efc-row" data-efc-row="weather">
-            <span>Weather</span>
-            <button type="button" class="efc-sw" role="switch" aria-label="Weather" aria-checked="true" data-efc-toggle="weather"></button>
+            <span data-say="Weather"></span>
+            <button type="button" class="efc-sw" role="switch" data-say-label="Weather" aria-checked="true" data-efc-toggle="weather"></button>
           </div>
           <div class="efc-row" data-efc-row="scene" hidden>
-            <span>3D scene <span class="efc-beta">Beta</span></span>
-            <button type="button" class="efc-sw" role="switch" aria-label="3D scene (beta)" aria-checked="false" data-efc-toggle="scene"></button>
+            <span><span data-say="3D scene"></span> <span class="efc-beta">Beta</span></span>
+            <button type="button" class="efc-sw" role="switch" data-say-label="3D scene" aria-checked="false" data-efc-toggle="scene"></button>
           </div>
           <div class="efc-row" data-efc-row="daily_charts" hidden>
-            <span>Daily charts</span>
-            <button type="button" class="efc-sw" role="switch" aria-label="Daily charts" aria-checked="false" data-efc-toggle="daily_charts"></button>
+            <span data-say="Daily charts"></span>
+            <button type="button" class="efc-sw" role="switch" data-say-label="Daily charts" aria-checked="false" data-efc-toggle="daily_charts"></button>
           </div>
           <div class="efc-row" data-efc-row="festive" hidden>
-            <span>Seasonal decorations</span>
-            <button type="button" class="efc-sw" role="switch" aria-label="Seasonal decorations" aria-checked="true" data-efc-toggle="festive"></button>
+            <span data-say="Seasonal decorations"></span>
+            <button type="button" class="efc-sw" role="switch" data-say-label="Seasonal decorations" aria-checked="true" data-efc-toggle="festive"></button>
           </div>
         </div>
       </div></div>`;
@@ -285,6 +293,7 @@ export class EnergyFlowCard extends HTMLElement {
     this.onEffectsSync = () => { if (this.menuOpen) this.syncMenu(); };
     this.local = {};
     this.config = normalizeConfig({});
+    this.speak();
     // auto outside Home Assistant (the lab): the device's light or dark setting
     this.scheme = window.matchMedia?.("(prefers-color-scheme: light)");
     // Listened to only while on the page: a query with a listener is never collected, and would keep every card
@@ -352,6 +361,8 @@ export class EnergyFlowCard extends HTMLElement {
     this.rawConfig = config;
     this.watchedFor = null;  // the same object may come back changed: its entities are read again
     this.config = normalizeConfig(config);
+    this.locale = null;
+    this.speak();
     this.local = {};  // taps without an entity last until the config changes
     this.titleEl.textContent = this.config.title;
     this.titleEl.hidden = !this.config.title;
@@ -375,8 +386,8 @@ export class EnergyFlowCard extends HTMLElement {
     const old = this._hass;
     this._hass = hass;
     if (!this.clock && this.isConnected) this.startClock();
-    const themeChanged = this.applyTheme(), effectsChanged = this.applyEffects();
-    if (!themeChanged && !effectsChanged && old && old.config === hass.config && this.watched().every((e) => old.states[e] === hass.states[e])) return;
+    const said = this.speak(), themeChanged = this.applyTheme(), effectsChanged = this.applyEffects();
+    if (!said && !themeChanged && !effectsChanged && old && old.config === hass.config && this.watched().every((e) => old.states[e] === hass.states[e])) return;
     this.queueReadings();
   }
 
@@ -424,6 +435,28 @@ export class EnergyFlowCard extends HTMLElement {
     return this.effectiveScene() === "3d" && (this.devicePrefs?.daily_charts ?? this.config.daily_charts);
   }
 
+  // The card's own language, for all that is written next (and by its charts and popup): the config's, else Home
+  // Assistant's, else the page's. True when it changed: names and menu are written again, and the light or dark
+  // picture that follows (applyTheme) is configured anew.
+  speak() {
+    const ha = this._hass?.locale;
+    const locale = localeFor(this.config.language || ha?.language || this._hass?.language || document.documentElement.lang, ha?.number_format);
+    useLocale(locale);
+    if (locale === this.locale) return false;
+    this.locale = locale;
+    // Parts the config gives no name of their own
+    for (const key of Object.keys(this.config).filter(k => PARTS.includes(k) || /^battery\d+$/.test(k))) {
+      if (this.rawConfig?.[key]?.name != null) continue;
+      this.config[key] = { ...this.config[key], name: partName(key) };
+    }
+    for (const el of this.shadowRoot.querySelectorAll("[data-say]")) el.textContent = say(el.dataset.say);
+    for (const el of this.shadowRoot.querySelectorAll("[data-say-label]")) el.setAttribute("aria-label", say(el.dataset.sayLabel));
+    this.cogBtn.title = say("Display settings");
+    this.light = null;
+    this.popup?.resetWeather();
+    return true;
+  }
+
   effectiveThemeMode() {
     if (this.devicePrefs?.theme) return this.devicePrefs.theme;
     const chosen = this.config.themeEntity && this._hass?.states[this.config.themeEntity]?.state;
@@ -450,6 +483,7 @@ export class EnergyFlowCard extends HTMLElement {
 
   syncMenu() {
     if (!this.menuEl) return;
+    this.speak();
     const effects = this.effectiveEffectsMode();
     for (const btn of this.menuEl.querySelectorAll("[data-efc-effects]")) {
       const active = btn.dataset.efcEffects === effects;
@@ -458,7 +492,7 @@ export class EnergyFlowCard extends HTMLElement {
     }
     const qNote = this.menuEl.querySelector("[data-efc-quality-note]");
     if (qNote) {
-      const text = effects === "auto" && this.view?.level ? (CARD_LEVEL_LABELS[this.view.level] || this.view.level) : "";
+      const text = effects === "auto" && this.view?.level ? sayInline(CARD_LEVEL_LABELS[this.view.level] || this.view.level) : "";
       qNote.textContent = text;
       qNote.hidden = !text;
     }
@@ -470,7 +504,7 @@ export class EnergyFlowCard extends HTMLElement {
     }
     const tNote = this.menuEl.querySelector("[data-efc-theme-note]");
     if (tNote) {
-      const text = theme === "auto" ? (this.light ? "light" : "dark") : "";
+      const text = theme === "auto" ? sayInline(this.light ? "Light" : "Dark") : "";
       tNote.textContent = text;
       tNote.hidden = !text;
     }
@@ -884,11 +918,12 @@ export class EnergyFlowCard extends HTMLElement {
       this.pricesKey = wanted;
       this.prices = createPrices(cfg.prices, { hass: () => this._hass });
     }
-    this.timeline.update(parts, this.popup.weatherData, { light: this.light, hour12: this.popup.hour12(), prices: this.prices });
+    this.timeline.update(parts, this.popup.weatherData, { light: this.light, hour12: this.popup.hour12(), prices: this.prices, locale: this.locale });
   }
 
   render() {
     if (this.view.suspended) return;  // off the page: drawn again when it is back (connectedCallback)
+    this.speak();
     this.syncFill();
     this.readingsPending = false;
     const state = this.previewState || (this._hass ? this.readHass() : null);
@@ -921,7 +956,21 @@ export class EnergyFlowCard extends HTMLElement {
     const number = { number: { mode: "box", step: "any" } };
     const choice = (name, options) => ({ name, selector: { select: { mode: "dropdown", options: options.map(([value, label]) => ({ value, label })) } } });
     const named = (table) => Object.entries(table).map(([value, [label]]) => [value, label]);
+    const time = { time: { no_second: true } };
+    const times = (name, value, label) => ({ name, selector: { object: { multiple: true, label_field: "start", description_field: value, fields: {
+      start: { label: "From", selector: time }, end: { label: "To", selector: time },
+      days: { label: "Days", selector: { select: { mode: "dropdown", options: [{ value: "all", label: "Every day" }, { value: "workdays", label: "Monday to Friday" }, { value: "weekend", label: "Weekends" }] } } },
+      months: { label: "Months, such as 10-3", selector: text }, [value]: { label, required: true, selector: number } } } } });
     const more = (title, schema) => ({ type: "expandable", name: "", flatten: true, title, schema });
+    const source = [choice("source", Object.entries(PRICE_SOURCES).filter(([, s]) => !s.server).map(([value, s]) => [value, s.name])),
+      choice("zone", named(PRICE_ZONES)),
+      choice("region", Object.entries(PRICE_REGIONS).map(([value, name]) => [value, `${name} (${value})`])),
+      { name: "entity", label: "Price sensor", selector: { entity: { domain: ["sensor", "event", "input_number"] } } },
+      { name: "sell_entity", selector: { entity: { domain: ["sensor", "event", "input_number"] } } },
+      { name: "key", selector: { text: { type: "password" } } },
+      more("Tariff, grid or your own API", [{ name: "product", selector: text }, { name: "sell_product", selector: text },
+        choice("grid", named(PRICE_GRIDS)), { name: "location", selector: text }, { name: "url", selector: text }, { name: "unit", selector: text }]),
+      choice("resolution", [["60", "Every hour"], ["30", "Every half hour"], ["15", "Every quarter of an hour"]])];
     return {
       schema: [
         { name: "title", selector: text },
@@ -949,6 +998,7 @@ export class EnergyFlowCard extends HTMLElement {
         { name: "daily_charts", default: false, selector: { boolean: {} } },
         { name: "time_format", default: "auto", selector: { select: { mode: "dropdown", options: [
           { value: "auto", label: "Auto: follows Home Assistant" }, { value: "24", label: "24-hour (14:00)" }, { value: "12", label: "12-hour (2:00 PM)" }] } } },
+        { ...choice("language", [["auto", "Auto: follows Home Assistant"], ...localeChoices()]), default: "auto" },
         { type: "expandable", name: "solar", title: "Solar", schema: [
           { name: "entity", selector: power }, { name: "name", selector: text }, color("color"),
           { name: "show", selector: { boolean: {} } },
@@ -963,18 +1013,16 @@ export class EnergyFlowCard extends HTMLElement {
           { name: "entity", selector: power }, { name: "import", selector: power }, { name: "export", selector: power },
           { name: "voltage", selector: { entity: { domain: "sensor", device_class: "voltage" } } },
           { name: "invert", selector: { boolean: {} } }, { name: "name", selector: text }, color("color")] },
-        { type: "expandable", name: "prices", title: "Electricity prices (in the daily charts)", schema: [
-          choice("source", Object.entries(PRICE_SOURCES).filter(([, s]) => !s.server).map(([value, s]) => [value, s.name])),
-          choice("zone", named(PRICE_ZONES)),
-          choice("region", Object.entries(PRICE_REGIONS).map(([value, name]) => [value, `${name} (${value})`])),
-          { name: "entity", label: "Price sensor", selector: { entity: { domain: ["sensor", "event", "input_number"] } } },
-          { name: "sell_entity", selector: { entity: { domain: ["sensor", "event", "input_number"] } } },
-          { name: "key", selector: { text: { type: "password" } } },
-          more("What you pay and get", ["buy", "sell"].flatMap(side => ["multiplier", "offset", "fixed"].map(name => ({ name: `${side}_${name}`, selector: number })))),
-          more("Tariff, grid or your own API", [{ name: "product", selector: text }, { name: "sell_product", selector: text },
-            choice("grid", named(PRICE_GRIDS)), { name: "location", selector: text }, { name: "url", selector: text }, { name: "unit", selector: text }]),
-          { name: "currency", selector: text },
-          choice("resolution", [["60", "Every hour"], ["30", "Every half hour"], ["15", "Every quarter of an hour"]])] },
+        { type: "expandable", name: "prices", title: "Energy prices (in the daily charts)", schema: [
+          ...["buy", "sell"].map(side => choice(side, [["dynamic", "Dynamic: the source's price"], ["fixed", "Fixed: one price"], ["tou", "Time-of-use: by the hour"],
+            ["seasonal", "Seasonal: by the month and hour"], ["off", "Don't show"]])),
+          ...source,
+          ...["buy", "sell"].map(side => more(side === "buy" ? "From grid: what you pay" : "To grid: what you get", [
+            ...["multiplier", "offset"].map(name => ({ name: `${side}_${name}`, selector: number })), times(`${side}_fees`, "fee", "Fee per kWh"),
+            ...(side === "sell" ? [{ name: "sell_zero_floor", default: false, selector: { boolean: {} } }] : []),
+            { name: `${side}_fixed`, selector: number }, times(`${side}_times`, "price", "Price per kWh"),
+            ...(side === "sell" ? [{ type: "expandable", name: "sell_from", title: "Dynamic: a source of its own (without one, the same)", schema: source }] : [])])),
+          { name: "currency", selector: text }] },
         { type: "expandable", name: "home", title: "Home", schema: [
           { name: "entity", selector: power }, { name: "name", selector: text },
           { name: "extras", selector: { object: { multiple: true, label_field: "name", description_field: "entity", fields: {
@@ -1017,12 +1065,14 @@ export class EnergyFlowCard extends HTMLElement {
 }
 
 const LABELS = {
-  source: "Where the prices come from", zone: "Country or zone (Europe)", region: "Area (UK suppliers)", sell_entity: "Sell price sensor (without one, the same price)",
+  source: "Where the prices come from", zone: "Country or zone (Europe)", region: "Area (UK suppliers)", sell_entity: "To grid: a price sensor of its own (without one, the same price)",
   key: "API key or token", product: "Tariff's product code (UK suppliers), or PG&E's rate", sell_product: "Export tariff's product code (UK suppliers)",
   grid: "Grid operator (Grid Status)", location: "Pricing location (Grid Status), or PG&E's circuit", url: "Address of your own API", unit: "Its unit, such as EUR/MWh",
-  currency: "Currency, such as PLN (without one, the country's)", resolution: "A price for", buy_multiplier: "Buying: multiplier", buy_offset: "Buying: fixed fee per kWh",
-  buy_fixed: "Buying: one price instead", sell_multiplier: "Selling: multiplier", sell_offset: "Selling: fixed fee per kWh", sell_fixed: "Selling: one price instead",
-  daily_charts: "Daily charts",
+  currency: "Currency, such as PLN (without one, the country's)", resolution: "A price for", buy_multiplier: "Dynamic: multiplier", buy_offset: "Dynamic: fixed fee per kWh",
+  buy: "From grid", sell: "To grid", buy_times: "Time-of-use or seasonal: the times and their prices", sell_times: "Time-of-use or seasonal: the times and their prices",
+  buy_fees: "Dynamic: fees that go by the hour", sell_fees: "Dynamic: fees that go by the hour",
+  buy_fixed: "Fixed price, or the price at any other time", sell_multiplier: "Dynamic: multiplier", sell_offset: "Dynamic: fixed fee per kWh", sell_fixed: "Fixed price, or the price at any other time", sell_zero_floor: "Dynamic: never below zero",
+  daily_charts: "Daily charts", language: "Language",
   offgrid: "Off-grid",
   voltage: "Utility-side AC voltage sensor (V)",
   title: "Title", weather: "Weather entity", temperature: "Outdoor temperature sensor (optional)", garage: "Garage (or a cover, switch or light entity; tap the shutter to toggle)", car: "Car in the garage", car_color: "Car colour (#rrggbb, in the 3D scene)", car_finish: "Car paint finish (in the 3D scene)", lights: "House lights (or a light or switch entity; tap the window to toggle)", scene: "Picture or 3D scene", effects: "Detail", theme: "Theme", popup: "Details popup", time_format: "Time format", arrays: "Solar arrays (for expected generation)", entity: "Power sensor", import: "Import sensor (instead of one signed sensor)",
@@ -1036,6 +1086,9 @@ const HELPERS = {
   key: "Tibber, Grid Status or your own API. Anyone who can open this dashboard can read it.",
   buy_multiplier: "You pay: price × multiplier + fixed fee. VAT of 23% is 1.23.",
   buy_offset: "Network fees and the seller's margin, in the currency's main unit: 0.05 is 5 cents or 5p. A negative one is taken off.",
+  buy_fees: "Such as a network fee by the time of day, instead of the fixed one. The first line that fits an hour sets its fee.",
+  buy_times: "The first line that fits an hour sets its price.", sell_times: "The first line that fits an hour sets its price.",
+  sell_zero_floor: "For a contract that pays nothing, rather than charging you, when the price is negative.",
   url: "Answers with JSON: a list of { start, price } or { start, buy, sell }. {date}, {start}, {end} and {key} are filled in.",
   daily_charts: "Show daily energy history in the 3D scene. Tap a chart to enlarge it, hold to inspect or swipe to change day.",
   offgrid: "Choose Yes to show the grid disconnected, or enter a binary sensor that turns on while off-grid.",
@@ -1043,6 +1096,7 @@ const HELPERS = {
   effects: "Auto asks on a device where the animation is choppy, and keeps the answer there.",
   popup: "Show history charts and weather/solar forecasts when you tap a label or the sky. Turn off to open Home Assistant's own entity dialog.",
   time_format: "Clock style used in popup charts and weather forecasts.",
+  language: "Of the words on the card, its dates and its numbers. This editor stays in English.",
   arrays: "One entry per set of panels facing one way. Uses Open-Meteo and the PVWatts model to predict hourly and daily solar output.",
   extras: "Pool, A/C, dishwasher... each with its own power sensor. Shown above the home reading; more than three scroll.",
   invert: "Grid: + is import. Batteries: + is discharging. EV: + is charging the car. Turn on if your sensor uses the other sign.",

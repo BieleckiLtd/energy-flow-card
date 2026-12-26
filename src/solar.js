@@ -1,5 +1,6 @@
 // Expected solar generation (PVWatts v8 / Perez 1990 / Sandia cell temp / physical glass reflectance)
 // and Open-Meteo weather forecast shaping. Ported directly from FiveArnhemCorner's solar.py & weather.py.
+import { say, dayText, headline } from "./locale.js";
 
 const SOLAR_ALBEDO = 0.2;
 const SOLAR_GAMMA = -0.0037;
@@ -313,9 +314,6 @@ export function buildWeatherForecast(raw, { windUnit = "kmh", arrays = [], latit
 
   const daily = raw?.daily || {};
   const today = nowStr.slice(0, 10) || new Date().toISOString().slice(0, 10);
-  const shortDay = new Intl.DateTimeFormat([], { weekday: "short" });
-  const longWeekday = new Intl.DateTimeFormat([], { weekday: "long" });
-  const shortMon = new Intl.DateTimeFormat([], { month: "short" });
 
   const allDays = [];
   const precipSum = {};
@@ -331,7 +329,7 @@ export function buildWeatherForecast(raw, { windUnit = "kmh", arrays = [], latit
     precipSum[dStr] = solarRound(daily.precipitation_sum?.[i], 1);
     allDays.push({
       date: dStr,
-      label: dStr === today ? "Today" : shortDay.format(dt),
+      label: dStr === today ? say("Today") : dayText(dt, { weekday: "short" }),
       high: solarRound(daily.temperature_2m_max?.[i]),
       low: solarRound(daily.temperature_2m_min?.[i]),
       rain: solarRound(daily.precipitation_probability_max?.[i]),
@@ -368,8 +366,8 @@ export function buildWeatherForecast(raw, { windUnit = "kmh", arrays = [], latit
     const d = byDate[key];
     if (!d) continue;
     const dt = ymdPartsDate(key);
-    const label = k === 0 ? "Today" : k === -1 ? "Yesterday" : k === 1 ? "Tomorrow" : longWeekday.format(dt);
-    const long = `${shortDay.format(dt)} ${dt.getDate()} ${shortMon.format(dt)}`;
+    const label = k === 0 ? say("Today") : k === -1 ? say("Yesterday") : k === 1 ? say("Tomorrow") : headline(dayText(dt, { weekday: "long" }));
+    const long = `${dayText(dt, { weekday: "short" })} ${dt.getDate()} ${dayText(dt, { month: "short" })}`;
     dayPages.push({ ...d, label, long, offset: k, precip: precipSum[key] ?? null, sky: skyByDay[key] || [] });
   }
 
@@ -549,7 +547,6 @@ export async function buildHaWeatherFallback(hass, weatherEntity) {
       code: null, icon: ic, day: item.condition !== "clear-night",
     };
   });
-  const shortDay = new Intl.DateTimeFormat([], { weekday: "short" });
   const today = new Date();
   const todayYmd = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
   const days = dailyList.slice(0, 6).map((item) => {
@@ -557,7 +554,7 @@ export async function buildHaWeatherFallback(hass, weatherEntity) {
     const ymd = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
     const [tx, ic] = HA_WX_TO_ICON[item.condition] || ["", "cloud"];
     return {
-      date: ymd, label: ymd === todayYmd ? "Today" : shortDay.format(dt),
+      date: ymd, label: ymd === todayYmd ? say("Today") : dayText(dt, { weekday: "short" }),
       high: solarRound(toC(item.temperature)), low: solarRound(toC(item.templow)),
       rain: solarRound(item.precipitation_probability), code: null, text: tx, icon: ic,
       sunrise: null, sunset: null, sunriseEpoch: NaN, sunsetEpoch: NaN, solar: null,

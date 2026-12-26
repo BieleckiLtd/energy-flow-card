@@ -1,7 +1,10 @@
 // The price of electricity for the grid's daily chart: what a kWh from the grid costs and what one sent to it earns.
-// A source gives the price for any day, straight from a public API or from a sensor in Home Assistant. A formula of
-// your own (price x multiplier + fixed fee, separately for buying and selling) turns it into what you pay and get.
+// Buying and selling each have a type of their own: dynamic, fixed, by the hour (tou), by the season too (seasonal), or
+// off. For a dynamic one a source gives the price of any day, straight from a public API or from a sensor in Home
+// Assistant, and a formula of your own (price x multiplier + fee, which may go by the hour too) turns it into what you
+// pay or get. Both take the same source, unless selling has one of its own.
 // Times are epoch seconds, a row is [start, end, price].
+import { decimals } from "./locale.js";
 
 // Day-ahead market zones: name, ENTSO-E's code, SMARD's series (the second source, where it has one), currency.
 export const PRICE_ZONES = {
@@ -60,8 +63,8 @@ export function priceUnit(text) {
 const PRICE_LOOKS = { GBP: ["p", 1, 100], USD: ["¢", 1, 100], EUR: [" €", 3], CHF: [" CHF", 3], PLN: [" zł", 2], SEK: [" kr", 2],
   NOK: [" kr", 2], DKK: [" kr", 2], CZK: [" Kč", 2], RON: [" lei", 2], HUF: [" Ft", 1] };
 export function priceText(value, currency) {
-  const [sign, digits, times = 1] = PRICE_LOOKS[currency] || [" " + currency, 3];
-  return (value * times).toFixed(digits).replace(/^-(?=[0.]+$)/, "").replace("-", "−") + sign;
+  const [sign, digits, times = 1] = PRICE_LOOKS[currency] || [currency ? " " + currency : "", 3];
+  return decimals(value * times, digits).replace(/^-(?=[0.,]+$)/, "").replace("-", "−") + sign;
 }
 
 // Prices from any list of { start, price } or [start, price], however deep in the answer and under the names the common
@@ -308,34 +311,101 @@ export const PRICE_SOURCES = {
 };
 
 const priceNumber = (v, otherwise) => v === "" || v == null || !Number.isFinite(Number(v)) ? otherwise : Number(v);
-export function normalizePrices(config) {
-  const source = PRICE_SOURCES[config?.source];
-  if (!source || source.needs?.some(k => !String(config[k] ?? "").trim())) return null;
-  const text = (k) => String(config[k] ?? "").trim();
+// A time of day in minutes: "22:00", or 1320, which is what some YAML readers make of it.
+const priceMinute = (v, otherwise) => {
+  if (typeof v === "number") return v;
+  const at = /^(\d{1,2}):(\d{2})/.exec(v ?? "");
+  return at ? at[1] * 60 + Number(at[2]) : otherwise;
+};
+function priceTimes(rows) {
+  return (Array.isArray(rows) ? rows : []).map(row => {
+    const [from = 1, to = from] = String(row?.months ?? "").match(/\d+/g)?.map(Number) || [1, 12];
+    return { from, to, days: row?.days, start: priceMinute(row?.start, 0), end: priceMinute(row?.end, 1440), price: priceNumber(row?.price ?? row?.fee, null) };
+  }).filter(row => row.price !== null);
+}
+// The prices from start to end by the clock here: the first row that fits an hour sets its price, `base` is for the rest.
+// An end before its start is past midnight or New Year.
+export function priceTimetable(rows, base, start, end) {
+  const out = [];
+  for (let at = start; at < end; at += 300) {
+    const d = new Date(at * 1000), minute = d.getHours() * 60 + d.getMinutes(), month = d.getMonth() + 1, weekend = d.getDay() % 6 === 0;
+    const row = rows.find(r => (r.from <= r.to ? month >= r.from && month <= r.to : month >= r.from || month <= r.to) &&
+      (r.days === "workdays" ? !weekend : r.days === "weekend" ? weekend : true) &&
+      (r.start < r.end ? minute >= r.start && minute < r.end : minute >= r.start || minute < r.end));
+    const price = row ? row.price : base, last = out.at(-1), until = Math.min(end, at + 300);
+    if (price === null) continue;
+    if (last?.[1] === at && last[2] === price) last[1] = until;
+    else out.push([at, until, price]);
+  }
+  return out;
+}
+
+// A source with all it needs, or null.
+function priceSource(config) {
+  const text = (k) => String(config[k] ?? "").trim(), source = PRICE_SOURCES[config?.source];
+  if (!source || source.needs?.some(k => !text(k))) return null;
   return { source: config.source, zone: text("zone"), region: text("region").toUpperCase(), product: text("product"), sell_product: text("sell_product"),
     grid: text("grid"), location: text("location"), key: text("key"), url: text("url"), unit: text("unit") || "EUR/kWh", entity: text("entity"), sell_entity: text("sell_entity"),
-    currency: text("currency").toUpperCase(), minutes: priceNumber(config.resolution, source.minutes),
-    buy: [priceNumber(config.buy_multiplier, 1), priceNumber(config.buy_offset, 0), priceNumber(config.buy_fixed, null)],
-    sell: [priceNumber(config.sell_multiplier, 1), priceNumber(config.sell_offset, 0), priceNumber(config.sell_fixed, null)] };
+    minutes: priceNumber(config.resolution, source.minutes) };
+}
+
+export function normalizePrices(config) {
+  if (!config || typeof config !== "object") return null;
+  const main = priceSource(config), own = config.sell_from?.source ? priceSource(config.sell_from) : main;
+  const side = (name, from) => {
+    const fixed = priceNumber(config[name + "_fixed"], null);
+    let type = config[name] === false ? "off" : String(config[name] ?? "").trim() || (fixed !== null ? "fixed" : "dynamic");
+    const rows = priceTimes(config[name + "_times"]).map(row => type === "seasonal" ? row : { ...row, from: 1, to: 12 });
+    const known = { dynamic: from, fixed: fixed !== null, tou: rows.length || fixed !== null, seasonal: rows.length || fixed !== null };
+    if (!known[type]) type = "off";
+    return { type, fixed, rows, from, times: priceNumber(config[name + "_multiplier"], 1), plus: priceNumber(config[name + "_offset"], 0),
+      fees: priceTimes(config[name + "_fees"]), least: config[name + "_zero_floor"] === true ? 0 : -Infinity };
+  };
+  const buy = side("buy", main), sell = side("sell", own);
+  if (buy.type === "off" && sell.type === "off") return null;
+  return { currency: String(config.currency ?? "").trim().toUpperCase(), buy, sell };
 }
 
 // A reader of one day's prices, (start, end) => { currency, buy, sell }, or null when the config is not enough for one.
-// `get` fetches a URL and `hass` gives Home Assistant: a dashboard with a server of its own passes its own `get`.
+// `get` fetches a URL (with `sell: true` among its options for a source that only selling has) and `hass` gives Home
+// Assistant: a dashboard with a server of its own passes its own `get`.
 export function createPrices(config, { get = priceGet, hass = () => null } = {}) {
   const c = normalizePrices(config);
   if (!c) return null;
+  const sides = [c.buy, c.sell], dynamic = sides.filter(s => s.type === "dynamic");
+  const shared = c.buy.from === c.sell.from;
+  // Without a dynamic price a source is only asked for its currency, when none is given.
+  const asked = [...new Set(dynamic.length ? dynamic.map(s => s.from) : c.currency || !c.buy.from ? [] : [c.buy.from])];
   return async (start, end) => {
-    const got = await PRICE_SOURCES[c.source].read(c, start, end, { get, hass: hass() });
-    const { currency: from, scale } = priceUnit(got.unit);
-    const currency = c.currency || (["spot", "entsoe"].includes(c.source) && PRICE_ZONES[c.zone]?.[3]) || from;
-    let rate = 1;
-    if (from && currency !== from) {  // at the European Central Bank's rate of the day
+    const read = async (from) => {
+      const own = !shared && from === c.sell.from ? (url, options) => get(url, { ...options, sell: true }) : get;
+      const got = await PRICE_SOURCES[from.source].read(from, start, end, { get: own, hass: hass() }), { currency, scale } = priceUnit(got.unit);
+      return { got, scale, currency, wanted: (["spot", "entsoe"].includes(from.source) && PRICE_ZONES[from.zone]?.[3]) || currency };
+    };
+    // One source that is down leaves the other's line; `missing` has the day asked for again.
+    const all = await Promise.allSettled(asked.map(read)), found = new Map();
+    all.forEach((a, i) => a.status === "fulfilled" && found.set(asked[i], a.value));
+    if (all.length && !found.size) throw all[0].reason;
+    const currency = c.currency || [...found.values()][0]?.wanted || hass()?.config?.currency || "";
+    for (const f of dynamic.length ? found.values() : []) {
+      f.rate = 1;
+      if (!f.currency || f.currency === currency) continue;  // else at the European Central Bank's rate of the day
       const day = priceDay(Math.min(start, Date.now() / 1000));
-      rate = (await get(`https://api.frankfurter.dev/v1/${day}?` + priceQuery({ base: from, symbols: currency }))).rates[currency];
-      if (!rate) throw new Error(`Prices: no exchange rate from ${from} to ${currency}`);
+      f.rate = (await get(`https://api.frankfurter.dev/v1/${day}?` + priceQuery({ base: f.currency, symbols: currency }))).rates[currency];
+      if (!f.rate) throw new Error(`Prices: no exchange rate from ${f.currency} to ${currency}`);
     }
-    const side = (rows, [times, plus, fixed]) => fixed !== null ? [[start, end, fixed]] :
-      priceSteps(rows || [], start, end, c.minutes).map(([a, b, p]) => [a, b, p * scale * rate * times + plus]);
-    return { currency, buy: side(got.buy || got.market, c.buy), sell: side(got.sell || got.market, c.sell) };
+    const side = (name) => {
+      const { type, fixed, rows, from, times, plus, fees, least } = c[name];
+      if (type === "off") return [];
+      if (type === "fixed") return [[start, end, fixed]];
+      if (type !== "dynamic") return priceTimetable(rows, fixed, start, end);
+      const f = found.get(from);
+      if (!f) return [];
+      // A floor holds for each price as it was published, before they are averaged over the chart's hours.
+      const extra = priceTimetable(fees, plus, start, end), k = f.scale * f.rate * times;
+      return priceSteps((f.got[name] || f.got.market || []).flatMap(([a, b, p]) => extra.filter(e => e[0] < b && e[1] > a)
+        .map(([from, to, fee]) => [Math.max(a, from), Math.min(b, to), Math.max(least, p * k + fee)])), start, end, from.minutes);
+    };
+    return { currency, buy: side("buy"), sell: side("sell"), ...(found.size < asked.length ? { missing: true } : {}) };
   };
 }

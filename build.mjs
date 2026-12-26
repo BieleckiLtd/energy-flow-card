@@ -59,6 +59,8 @@ const SVG = ${JSON.stringify(compactSvg)};
 const PULSE_PROFILE = ${JSON.stringify(pulseProfile)};
 const PULSE_WORKER = ${JSON.stringify(worker)};
 ${painter}
+${src("words.js")}
+${src("locale.js")}
 ${src("sky.js")}
 ${src("solar.js")}
 ${src("gpu-layer.js")}

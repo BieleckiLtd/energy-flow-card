@@ -3,6 +3,8 @@
 // forecast day pages, and a floating bottom navigation pill to switch parts seamlessly.
 import { themed } from "./view.js";
 import { fetchOpenMeteoForecast, buildHaWeatherFallback, solarWattsAt } from "./solar.js";
+import { say, decimals, plainNumber, dayText, headline, sayInline, theLocale, localeHour12 } from "./locale.js";
+export { localeHour12 } from "./locale.js";
 
 export const POPUP_BUCKET_S = 300;
 const POPUP_PERIODS = {
@@ -35,7 +37,7 @@ export const popEsc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": 
 
 export function fmtPopupPower(w) {
   if (w === null || w === undefined || !Number.isFinite(w)) return "–";
-  return Math.abs(w) >= 1000 ? `${(w / 1000).toFixed(2)} kW` : `${Math.round(w)} W`;
+  return Math.abs(w) >= 1000 ? `${decimals(w / 1000, 2)} kW` : `${Math.round(w)} W`;
 }
 
 // Resolve "auto" | "12" | "24" into boolean hour12.
@@ -45,17 +47,7 @@ export function resolveHour12(timeFormat, hass) {
   const haFmt = hass?.locale?.time_format;
   if (haFmt === "12") return true;
   if (haFmt === "24") return false;
-  return localeHour12();
-}
-
-// The device's own clock. The UK's locale data says 24 hours, but AM and PM is how people there read a chart's hours.
-export function localeHour12(locale) {
-  try {
-    const own = new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions();
-    return !!own.hour12 || new Intl.Locale(own.locale).region === "GB";
-  } catch {
-    return false;
-  }
+  return haFmt === "system" ? localeHour12() : theLocale().hour12;
 }
 
 export function fmtPopupClock(tsSec, hour12) {
@@ -266,7 +258,7 @@ export function nicePowerScale(values, signed) {
     const mag = Math.abs(v);
     if (useKw) {
       const kw = mag / 1000;
-      const num = Number.isInteger(kw) ? String(kw) : kw.toFixed(1);
+      const num = Number.isInteger(kw) ? String(kw) : decimals(kw, 1);
       return isTop ? `${num} kW` : num;
     }
     return isTop ? `${mag} W` : String(mag);
@@ -677,11 +669,7 @@ button.ef-flow-tile.active { border-color: var(--c, var(--accent)); }
 const popMidnight = (t) => new Date(t).setHours(0, 0, 0, 0);
 export const popAddDays = (day, n) => { const d = new Date(day); d.setDate(d.getDate() + n); return d.setHours(0, 0, 0, 0); };
 export const popToday = () => popMidnight(Date.now());
-const popShortDate = new Intl.DateTimeFormat([], { day: "numeric", month: "short" });
-const popShortMonth = new Intl.DateTimeFormat([], { month: "short" });
-const popNarrowMonth = new Intl.DateTimeFormat([], { month: "narrow" });
-const popShortWeekday = new Intl.DateTimeFormat([], { weekday: "short" });
-const popLongMonth = new Intl.DateTimeFormat([], { month: "long" });
+const popShortDate = (date) => dayText(date, { day: "numeric", month: "short" });
 
 function popBounds(day, period) {
   const date = new Date(day), year = date.getFullYear(), month = date.getMonth();
@@ -696,16 +684,16 @@ function popBounds(day, period) {
 
 function popRangeLabel(day, period) {
   const date = new Date(day), t = popToday();
-  if (period === "Month") return popLongMonth.format(date);
+  if (period === "Month") return headline(dayText(date, { month: "long" }));
   if (period === "Year") return String(date.getFullYear());
   if (period === "Week") {
     const [s, e] = popBounds(day, "Week");
-    return `${popShortDate.format(s)} – ${popShortDate.format(popAddDays(e, -1))}`;
+    return `${popShortDate(s)} – ${popShortDate(popAddDays(e, -1))}`;
   }
-  if (day === t) return "Today";
-  if (day === popAddDays(t, -1)) return "Yesterday";
-  if (day === popAddDays(t, 1)) return "Tomorrow";
-  return date.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+  if (day === t) return say("Today");
+  if (day === popAddDays(t, -1)) return say("Yesterday");
+  if (day === popAddDays(t, 1)) return say("Tomorrow");
+  return headline(dayText(date, { weekday: "short", day: "numeric", month: "short" }));
 }
 
 function popPointAt(points, ts) {
@@ -749,15 +737,17 @@ export class EnergyFlowPopup {
     this.dialog.innerHTML = `<div class="ef-sheet">
       <div class="ef-grab" aria-hidden="true"></div>
       <header class="ef-topbar">
-        <button type="button" class="ef-top-btn" data-popup-close aria-label="Close">${POP_IC.back}</button>
+        <button type="button" class="ef-top-btn" data-popup-close>${POP_IC.back}</button>
         <h3 class="ef-top-title"></h3>
-        <button type="button" class="ef-top-btn" data-popup-more="" title="Open in Home Assistant" aria-label="Open in Home Assistant">${POP_IC.dots}</button>
+        <button type="button" class="ef-top-btn" data-popup-more="">${POP_IC.dots}</button>
       </header>
       <div class="ef-sheet-body"></div>
-      <nav class="ef-nav-dock" aria-label="Views"><div class="ef-nav-pill"></div></nav>
+      <nav class="ef-nav-dock"><div class="ef-nav-pill"></div></nav>
     </div>`;
     this.sheet = this.dialog.querySelector(".ef-sheet");
     this.titleEl = this.dialog.querySelector(".ef-top-title");
+    this.closeBtn = this.dialog.querySelector("[data-popup-close]");
+    this.navDock = this.dialog.querySelector(".ef-nav-dock");
     this.moreBtn = this.dialog.querySelector("[data-popup-more]");
     this.body = this.dialog.querySelector(".ef-sheet-body");
     this.navPill = this.dialog.querySelector(".ef-nav-pill");
@@ -800,7 +790,7 @@ export class EnergyFlowPopup {
   fmtTemp(c, digits = 1) {
     if (c === null || c === undefined || !Number.isFinite(c)) return "–";
     const v = this.isFahrenheit() ? (c * 9) / 5 + 32 : c;
-    return digits === 0 ? `${Math.round(v)}°` : v.toFixed(digits);
+    return digits === 0 ? `${Math.round(v)}°` : decimals(v, digits);
   }
   windUnitPref() {
     const len = this.card._hass?.config?.unit_system?.length;
@@ -1569,17 +1559,17 @@ export class EnergyFlowPopup {
     if (part === "battery1" || part === "battery2") {
       const c = cfg[part], s = state[part], color = part === "battery1" ? b1Color : b2Color;
       const primary = (c.power || c.discharge || c.charge) ? {
-        id: `${part}-power`, label: "Power", entity: c.power, plus: c.discharge, minus: c.charge,
+        id: `${part}-power`, label: say("Power"), entity: c.power, plus: c.discharge, minus: c.charge,
         invert: !!c.invert, kind: "power", signed: true, color,
-        topCorner: "Discharge", bottomCorner: "Charge",
-        posLabel: "Discharging", negLabel: "Charging",
+        topCorner: say("Discharge"), bottomCorner: say("Charge"),
+        posLabel: say("Discharging"), negLabel: say("Charging"),
       } : null;
       const secondary = c.soc ? {
-        id: `${part}-soc`, label: "Charge Level", entity: c.soc, kind: "raw",
+        id: `${part}-soc`, label: say("Charge Level"), entity: c.soc, kind: "raw",
         unit: "%", digits: 0, min: 0, max: 100, color, live: s.soc,
       } : null;
       return {
-        part, title: c.name || (part === "battery1" ? "Battery 1" : "Battery 2"),
+        part, title: c.name || say("Battery {n}", { n: part.slice(7) }),
         color, primary, secondary, kpiKind: "battery", showFlow: true,
         moreInfo: c.power || c.soc || c.discharge || c.charge || "",
       };
@@ -1588,19 +1578,19 @@ export class EnergyFlowPopup {
     if (part === "grid") {
       const c = cfg.grid;
       const primary = (c.entity || c.import || c.export) ? {
-        id: "grid-power", label: "Power", entity: c.entity, plus: c.import, minus: c.export,
+        id: "grid-power", label: say("Power"), entity: c.entity, plus: c.import, minus: c.export,
         invert: !!c.invert, kind: "power", signed: true, color: gridColor, negColor: "var(--on)",
-        topCorner: "Import", bottomCorner: "Export",
-        posLabel: "Importing", negLabel: "Exporting",
+        topCorner: say("Import"), bottomCorner: say("Export"),
+        posLabel: say("Importing"), negLabel: say("Exporting"),
       } : null;
       const secondary = c.voltage ? {
-        id: "grid-voltage", label: "AC Voltage", entity: c.voltage, kind: "voltage",
+        id: "grid-voltage", label: say("AC Voltage"), entity: c.voltage, kind: "voltage",
         unit: " V", digits: 1, color: "var(--accent)", live: state.gridVoltage,
       } : null;
       return {
-        part, title: c.name || "Grid", color: gridColor, primary, secondary,
+        part, title: c.name || say("Grid"), color: gridColor, primary, secondary,
         kpiKind: "grid", showFlow: true,
-        tags: state.offgrid ? `<div class="sd-tags"><span class="ef-tag ${state.gridVoltage === 0 ? "err" : "warn"}">${state.gridVoltage === 0 ? "Off-grid · Grid voltage lost" : "Off-grid"}</span></div>` : "",
+        tags: state.offgrid ? `<div class="sd-tags"><span class="ef-tag ${state.gridVoltage === 0 ? "err" : "warn"}">${state.gridVoltage === 0 ? `${say("Off-grid")} · ${say("Grid voltage lost")}` : say("Off-grid")}</span></div>` : "",
         moreInfo: c.entity || c.import || c.export || c.voltage || "",
       };
     }
@@ -1611,13 +1601,13 @@ export class EnergyFlowPopup {
       const primary = clickedExtra ? {
         id: `extra-${clickedExtra.entity}`, label: clickedExtra.name || clickedExtra.entity,
         entity: clickedExtra.entity, invert: !!clickedExtra.invert, kind: "power", signed: false,
-        color: "var(--accent)", posLabel: "Drawing",
+        color: "var(--accent)", posLabel: say("Drawing"),
       } : c.entity ? {
-        id: "home-power", label: c.name || "Home", entity: c.entity,
-        invert: !!c.invert, kind: "power", signed: false, color: homeColor, posLabel: "Using",
+        id: "home-power", label: c.name || say("Home"), entity: c.entity,
+        invert: !!c.invert, kind: "power", signed: false, color: homeColor, posLabel: say("Using"),
       } : null;
       return {
-        part, title: clickedExtra ? (clickedExtra.name || this.card._hass?.states?.[clickedExtra.entity]?.attributes?.friendly_name || clickedExtra.entity) : (c.name || "Home"),
+        part, title: clickedExtra ? (clickedExtra.name || this.card._hass?.states?.[clickedExtra.entity]?.attributes?.friendly_name || clickedExtra.entity) : (c.name || say("Home")),
         color: homeColor, primary, secondary: null, kpiKind: "home", showFlow: true, showExtras: c.extras.length > 0,
         moreInfo: clickedExtra?.entity || c.entity || c.extras[0]?.entity || "",
       };
@@ -1626,17 +1616,17 @@ export class EnergyFlowPopup {
     if (part === "ev") {
       const c = cfg.ev;
       const primary = c.entity ? {
-        id: "ev-power", label: "Power", entity: c.entity, invert: !!c.invert,
+        id: "ev-power", label: say("Power"), entity: c.entity, invert: !!c.invert,
         kind: "power", signed: true, color: evColor, negColor: b1Color,
-        topCorner: "Charge", bottomCorner: "Discharge",
-        posLabel: "Charging", negLabel: "Feeding home",
+        topCorner: say("Charge"), bottomCorner: say("Discharge"),
+        posLabel: say("Charging"), negLabel: say("Feeding home"),
       } : null;
       const secondary = c.soc ? {
-        id: "ev-soc", label: "Charge Level", entity: c.soc, kind: "raw",
+        id: "ev-soc", label: say("Charge Level"), entity: c.soc, kind: "raw",
         unit: "%", digits: 0, min: 0, max: 100, color: evColor, live: state.evSoc,
       } : null;
       return {
-        part, title: c.name || "EV", color: evColor, primary, secondary,
+        part, title: c.name || say("EV"), color: evColor, primary, secondary,
         kpiKind: "ev", showFlow: true,
         moreInfo: c.entity || c.soc || "",
       };
@@ -1645,11 +1635,11 @@ export class EnergyFlowPopup {
     if (part === "solar") {
       const c = cfg.solar;
       const primary = c.entity ? {
-        id: "solar-power", label: "Solar", entity: c.entity, abs: true, kind: "power", signed: false,
-        color: solarColor, posLabel: "Generating",
+        id: "solar-power", label: say("Solar"), entity: c.entity, abs: true, kind: "power", signed: false,
+        color: solarColor, posLabel: say("Generating"),
       } : null;
       return {
-        part, title: c.name || "Solar", color: solarColor, primary, secondary: null,
+        part, title: c.name || say("Solar"), color: solarColor, primary, secondary: null,
         kpiKind: "solar", showFlow: true,
         moreInfo: c.entity || "",
       };
@@ -1657,7 +1647,7 @@ export class EnergyFlowPopup {
 
     // Weather view (full weather + solar/sky day pages).
     return {
-      part: "weather", title: "Weather", color: "var(--accent)",
+      part: "weather", title: say("Weather"), color: "var(--accent)",
       primary: null, secondary: null, kpiKind: "weather", showWeatherPanel: true,
       moreInfo: cfg.weather || cfg.temperature || "",
     };
@@ -1688,6 +1678,7 @@ export class EnergyFlowPopup {
 
   mountChartNeighbor(dir, o) {
     o.chartAdjDir = dir;
+    this.card.speak();
     const spec = this.activeSpec;
     const targetDay = spec ? this.stepDate(this.day, this.period, dir) : null;
     o.chartAdjDay = targetDay;
@@ -1713,6 +1704,7 @@ export class EnergyFlowPopup {
   refreshChartNeighbor(targetDay) {
     const spec = this.activeSpec;
     if (!spec || targetDay == null) return;
+    this.card.speak();
     const pairs = [
       ['[data-chart="primary"]', spec.primary, true, "main-adj"],
       ['[data-chart="secondary"]', spec.secondary, false, "sub-adj"],
@@ -1900,13 +1892,13 @@ export class EnergyFlowPopup {
     const h12 = this.hour12();
     const partStart = (i) => (period === "Year" ? new Date(new Date(start).getFullYear(), i, 1).getTime() : popAddDays(start, i));
     const partNames = overview && parts ? Array.from({ length: parts }, (_, i) => {
-      const fmt = period === "Year" ? (W / 12 >= 30 ? popShortMonth : popNarrowMonth) : popShortWeekday;
-      return [(partStart(i) + partStart(i + 1)) / 2, fmt.format(partStart(i))];
+      const names = period === "Year" ? { month: W / 12 >= 30 ? "short" : "narrow" } : { weekday: "short" };
+      return [(partStart(i) + partStart(i + 1)) / 2, dayText(partStart(i), names)];
     }) : [];
     const timeTicks = overview && parts
       ? Array.from({ length: parts - 1 }, (_, i) => [partStart(i + 1), "", true])
       : overview
-        ? ticks.map((offset) => { const dt = popAddDays(start, offset); return [dt, popShortDate.format(dt)]; })
+        ? ticks.map((offset) => { const dt = popAddDays(start, offset); return [dt, popShortDate(dt)]; })
         : Array.from({ length: 23 }, (_, i) => {
           const hour = i + 1, dt = new Date(day).setHours(hour, 0, 0, 0);
           return [dt, hour % 6 === 0 ? fmtPopupHourTick(dt, h12) : ""];
@@ -1974,7 +1966,7 @@ export class EnergyFlowPopup {
     const strokeStyle = signed && tab.negColor ? ` style="stroke:url(#${lineGradId})"` : "";
     const loading = !line.length && !refs.length && entry?.pending && !entry.data;
     const empty = !loading && !line.length && !refs.length
-      ? (entry?.error ? popEsc(entry.error) : `No data for this ${period.toLowerCase()}`)
+      ? popEsc(say(entry?.error || "No data for this period"))
       : "";
 
     return `<svg viewBox="0 0 ${W} ${H}" style="--c:${tab.color || "var(--accent)"};--neg:${negColor};--fill:url(#${fillId})" role="img" aria-label="${popEsc(tab.label)}">
@@ -2004,62 +1996,62 @@ export class EnergyFlowPopup {
       const pPt = popPointAt(pList, ts);
       const val = pPt?.[1] ?? null;
       const clock = this.period === "Day" ? fmtPopupClock(ts, this.hour12())
-        : `${popShortDate.format(ts * 1000)} ${fmtPopupClock(ts, this.hour12())}`;
+        : `${popShortDate(ts * 1000)} ${fmtPopupClock(ts, this.hour12())}`;
       let pText = "–", dirLbl = spec.primary.label;
       if (val !== null) {
         if (spec.primary.kind === "power") {
           pText = fmtPopupPower(Math.abs(val));
-          if (spec.primary.signed) dirLbl = Math.abs(val) < 20 ? "Idle" : val > 0 ? spec.primary.posLabel : spec.primary.negLabel;
+          if (spec.primary.signed) dirLbl = Math.abs(val) < 20 ? say("Idle") : val > 0 ? spec.primary.posLabel : spec.primary.negLabel;
         } else if (spec.primary.format) {
           pText = spec.primary.format(val);
         } else {
-          pText = `${val.toFixed(spec.primary.digits ?? 1)}${spec.primary.unit || ""}`;
+          pText = `${decimals(val, spec.primary.digits ?? 1)}${spec.primary.unit || ""}`;
         }
       }
       const items = [kpi(`${dirLbl} · ${clock}`, pText, "", "", spec.kpiKind === "grid" && val < 0)];
       if (spec.secondary && secondaryEntry?.data) {
         const sList = this.period === "Day" ? (secondaryEntry.data.line || []) : (secondaryEntry.data.averages || []);
         const sPt = popPointAt(sList, ts);
-        if (sPt) items.push(kpi(spec.secondary.label, `${sPt[1].toFixed(spec.secondary.digits ?? 0)}${spec.secondary.unit || ""}`));
+        if (sPt) items.push(kpi(spec.secondary.label, `${decimals(sPt[1], spec.secondary.digits ?? 0)}${spec.secondary.unit || ""}`));
       }
       return items.join("");
     }
 
     const loading = primaryEntry?.pending && !primaryEntry.data;
     const tot = integratePeriodKwh(primaryEntry?.data, this.period);
-    const fmtKwh = (v) => (v === null ? "–" : v >= 100 ? v.toFixed(0) : v.toFixed(1));
+    const fmtKwh = (v) => (v === null ? "–" : decimals(v, v >= 100 ? 0 : 1));
     const skelKpi = (lbl, icon = "") =>
       `<div class="ef-kpi"><span class="ef-kpi-lbl">${icon}${popEsc(lbl)}</span><div class="ef-kpi-val"><span class="ef-skel ef-skel-val" aria-hidden="true"></span></div></div>`;
 
     if (spec.kpiKind === "battery") {
-      if (loading) return skelKpi("Discharged", POP_IC.up) + skelKpi("Charged", POP_IC.down);
-      return kpi("Discharged", fmtKwh(tot.pos), "kWh", POP_IC.up)
-        + kpi("Charged", fmtKwh(tot.neg), "kWh", POP_IC.down);
+      if (loading) return skelKpi(say("Discharged"), POP_IC.up) + skelKpi(say("Charged"), POP_IC.down);
+      return kpi(say("Discharged"), fmtKwh(tot.pos), "kWh", POP_IC.up)
+        + kpi(say("Charged"), fmtKwh(tot.neg), "kWh", POP_IC.down);
     }
     if (spec.kpiKind === "grid") {
-      if (loading) return skelKpi("Imported", POP_IC.down) + skelKpi("Exported", POP_IC.up);
-      return kpi("Imported", fmtKwh(tot.pos), "kWh", POP_IC.down)
-        + kpi("Exported", fmtKwh(tot.neg), "kWh", POP_IC.up, true);
+      if (loading) return skelKpi(say("Imported"), POP_IC.down) + skelKpi(say("Exported"), POP_IC.up);
+      return kpi(say("Imported"), fmtKwh(tot.pos), "kWh", POP_IC.down)
+        + kpi(say("Exported"), fmtKwh(tot.neg), "kWh", POP_IC.up, true);
     }
     if (spec.kpiKind === "solar") {
       const wantExp = this.period === "Day" && this.day === popToday() && (this.card.config.solar.arrays || []).length > 0;
-      if (loading) return skelKpi("Generated", POP_IC.up) + skelKpi(wantExp ? "Expected" : "Peak");
-      const items = [kpi("Generated", fmtKwh(tot.pos), "kWh", POP_IC.up)];
+      if (loading) return skelKpi(say("Generated"), POP_IC.up) + skelKpi(say(wantExp ? "Expected" : "Peak"));
+      const items = [kpi(say("Generated"), fmtKwh(tot.pos), "kWh", POP_IC.up)];
       const exp = wantExp ? this.weatherData?.solar?.days?.[this.dayYmd()] : null;
-      if (exp != null) items.push(kpi("Expected", String(exp), "kWh"));
-      else items.push(kpi("Peak", tot.peak !== null ? fmtPopupPower(tot.peak) : "–"));
+      if (exp != null) items.push(kpi(say("Expected"), plainNumber(exp), "kWh"));
+      else items.push(kpi(say("Peak"), tot.peak !== null ? fmtPopupPower(tot.peak) : "–"));
       return items.join("");
     }
     if (spec.kpiKind === "home") {
-      if (loading) return skelKpi("Consumed", POP_IC.up) + skelKpi("Peak");
-      return kpi("Consumed", fmtKwh(tot.pos), "kWh", POP_IC.up)
-        + kpi("Peak", tot.peak !== null ? fmtPopupPower(tot.peak) : "–");
+      if (loading) return skelKpi(say("Consumed"), POP_IC.up) + skelKpi(say("Peak"));
+      return kpi(say("Consumed"), fmtKwh(tot.pos), "kWh", POP_IC.up)
+        + kpi(say("Peak"), tot.peak !== null ? fmtPopupPower(tot.peak) : "–");
     }
     if (spec.kpiKind === "ev") {
-      if (loading) return skelKpi("Charged", POP_IC.down);
-      const items = [kpi("Charged", fmtKwh(tot.pos), "kWh", POP_IC.down)];
-      if (tot.neg !== null && tot.neg >= 0.05) items.push(kpi("Discharged", fmtKwh(tot.neg), "kWh", POP_IC.up));
-      else if (state.evSoc !== null) items.push(kpi("Charge", String(Math.round(state.evSoc)), "%"));
+      if (loading) return skelKpi(say("Charged"), POP_IC.down);
+      const items = [kpi(say("Charged"), fmtKwh(tot.pos), "kWh", POP_IC.down)];
+      if (tot.neg !== null && tot.neg >= 0.05) items.push(kpi(say("Discharged"), fmtKwh(tot.neg), "kWh", POP_IC.up));
+      else if (state.evSoc !== null) items.push(kpi(say("Charge|level"), String(Math.round(state.evSoc)), "%"));
       return items.join("");
     }
     if (spec.kpiKind === "weather" && spec.primary) {
@@ -2068,8 +2060,8 @@ export class EnergyFlowPopup {
       if (!vals.length) return kpi(spec.primary.label, "–");
       const lo = Math.min(...vals), hi = Math.max(...vals);
       const fmtV = (v) => (spec.primary.kind === "power" ? fmtPopupPower(v)
-        : spec.primary.format ? spec.primary.format(v) : `${v.toFixed(spec.primary.digits ?? 1)}${spec.primary.unit || ""}`);
-      return kpi("Low", fmtV(lo)) + kpi("High", fmtV(hi));
+        : spec.primary.format ? spec.primary.format(v) : `${decimals(v, spec.primary.digits ?? 1)}${spec.primary.unit || ""}`);
+      return kpi(say("Low|level"), fmtV(lo)) + kpi(say("High|level"), fmtV(hi));
     }
     return "";
   }
@@ -2083,11 +2075,11 @@ export class EnergyFlowPopup {
   renderEnergyFlow(state) {
     const cfg = this.card.config;
     const rows = [
-      [cfg.solar.name || "Solar", state.solar, themed(cfg, "solar", "color"), "solar", ""],
-      cfg.battery1.show && [cfg.battery1.name || "Battery 1", state.battery1.power, themed(cfg, "battery1", "color"), "battery1", "charging"],
-      cfg.battery2.show && [cfg.battery2.name || "Battery 2", state.battery2.power, themed(cfg, "battery2", "color"), "battery2", "charging"],
-      [cfg.grid.name || "Grid", state.offgrid ? 0 : state.grid, themed(cfg, "grid", "color"), "grid", "exporting"],
-      state.ev !== null && [cfg.ev.name || "EV", state.ev !== null ? -state.ev : null, themed(cfg, "ev", "color"), "ev", "charging"],
+      [cfg.solar.name || say("Solar"), state.solar, themed(cfg, "solar", "color"), "solar", ""],
+      cfg.battery1.show && [cfg.battery1.name || say("Battery {n}", { n: 1 }), state.battery1.power, themed(cfg, "battery1", "color"), "battery1", "Charging"],
+      cfg.battery2.show && [cfg.battery2.name || say("Battery {n}", { n: 2 }), state.battery2.power, themed(cfg, "battery2", "color"), "battery2", "Charging"],
+      [cfg.grid.name || say("Grid"), state.offgrid ? 0 : state.grid, themed(cfg, "grid", "color"), "grid", "Exporting"],
+      state.ev !== null && [cfg.ev.name || say("EV"), state.ev !== null ? -state.ev : null, themed(cfg, "ev", "color"), "ev", "Charging"],
     ].filter((r) => r && r[1] !== null && r[1] !== undefined && Math.abs(r[1]) >= 20);
     const sources = rows.filter(([, v]) => v > 0);
     const total = sources.reduce((s, [, v]) => s + v, 0);
@@ -2097,16 +2089,16 @@ export class EnergyFlowPopup {
     const tiles = rows.map(([n, v, c, , away]) => `
       <div class="ef-flow-tile" style="--c:${c}">
         <span class="ef-flow-dot"></span>
-        <div class="ef-flow-meta"><small>${popEsc(n)}${v < 0 && away ? ` · ${popEsc(away)}` : ""}</small><b>${fmtPopupPower(Math.abs(v))}</b></div>
+        <div class="ef-flow-meta"><small>${popEsc(n)}${v < 0 && away ? ` · ${popEsc(sayInline(away))}` : ""}</small><b>${fmtPopupPower(Math.abs(v))}</b></div>
       </div>`).join("");
     const isCol = this.collapsed.has("flow");
     return `<section class="ef-section${isCol ? " collapsed" : ""}">
       <button type="button" class="ef-sec-head" data-sec-toggle="flow">
-        <span class="ef-sec-title">Energy Flow <span class="ef-sec-val">${house !== null ? `${fmtPopupPower(house)} home` : ""}</span></span>
+        <span class="ef-sec-title">${say("Energy Flow")} <span class="ef-sec-val">${house !== null ? say("{power} home", { power: fmtPopupPower(house) }) : ""}</span></span>
         <span class="ef-sec-chev">${POP_IC.chevUp}</span>
       </button>
       <div class="ef-sec-body bt-flow">
-        ${total ? `<div class="bt-bar" role="img" aria-label="Power sources">${bar}</div>` : ""}
+        ${total ? `<div class="bt-bar" role="img" aria-label="${say("Power sources")}">${bar}</div>` : ""}
         ${tiles ? `<div class="ef-flow-grid">${tiles}</div>` : ""}
       </div>
     </section>`;
@@ -2119,7 +2111,7 @@ export class EnergyFlowPopup {
     const tiles = [
       cfg.home.entity && `<button type="button" class="ef-flow-tile${!cur ? " active" : ""}" data-extra-select="" style="--c:#4aa5f2">
         <span class="ef-flow-dot"></span>
-        <div class="ef-flow-meta"><small>${popEsc(cfg.home.name || "Home")}</small><b>${fmtPopupPower(state.home)}</b></div>
+        <div class="ef-flow-meta"><small>${popEsc(cfg.home.name || say("Home"))}</small><b>${fmtPopupPower(state.home)}</b></div>
       </button>`,
       ...state.extras.map((ex) => `<button type="button" class="ef-flow-tile${cur === ex.entity ? " active" : ""}" data-extra-select="${popEsc(ex.entity)}" style="--c:var(--accent)">
         <span class="ef-flow-dot"></span>
@@ -2129,7 +2121,7 @@ export class EnergyFlowPopup {
     const isCol = this.collapsed.has("extras");
     return `<section class="ef-section${isCol ? " collapsed" : ""}">
       <button type="button" class="ef-sec-head" data-sec-toggle="extras">
-        <span class="ef-sec-title">Loads <span class="ef-sec-val">${state.extras.length}</span></span>
+        <span class="ef-sec-title">${say("Loads")} <span class="ef-sec-val">${state.extras.length}</span></span>
         <span class="ef-sec-chev">${POP_IC.chevUp}</span>
       </button>
       <div class="ef-sec-body"><div class="ef-flow-grid">${tiles}</div></div>
@@ -2161,7 +2153,7 @@ export class EnergyFlowPopup {
     return `<div class="wx-sky" aria-hidden="true"><div class="wx-sky-icons">${icons.map((i) => i.html).join("")}</div><div class="wx-bands">${bands.join("")}</div></div>`;
   }
 
-  renderPvChart(w, day, state, title = "Solar") {
+  renderPvChart(w, day, state, title = say("Solar")) {
     const date = day?.date;
     if (!date) return "";
     const W = 1000, H = 96;
@@ -2179,9 +2171,10 @@ export class EnergyFlowPopup {
     if (typeof live === "number" && Number.isFinite(live) && actual.length) actual.push([now, Math.max(0, live)]);
     const over = !isToday || (lit.length && now > lit[lit.length - 1][0] + 1800);
     let sumHtml = "";
-    if (rows.length && hasSolarForecast) sumHtml = `<b>${(wh / 1000).toFixed(1)}</b> kWh ${over ? "made" : "so far"} · <b>${expected ?? "–"}</b> expected`;
-    else if (rows.length) sumHtml = `<b>${(wh / 1000).toFixed(1)}</b> kWh ${over ? "made" : "so far"}`;
-    else if (hasSolarForecast) sumHtml = `<b>${expected ?? "–"}</b> kWh expected`;
+    const bold = (v) => ({ kwh: `<b>${v}</b>` }), made = () => say(over ? "{kwh} kWh made" : "{kwh} kWh so far", bold(decimals(wh / 1000, 1)));
+    if (rows.length && hasSolarForecast) sumHtml = `${made()} · ${say("{kwh} expected", bold(plainNumber(expected)))}`;
+    else if (rows.length) sumHtml = made();
+    else if (hasSolarForecast) sumHtml = say("{kwh} kWh expected", bold(plainNumber(expected)));
     const headHtml = (hasSolarForecast || hasSolarSensor)
       ? `<div class="wx-pv-head"><span class="wx-pv-title">${popEsc(title)}</span><span class="wx-pv-sum">${sumHtml}</span></div>` : "";
 
@@ -2232,10 +2225,10 @@ export class EnergyFlowPopup {
           ${nowX !== null ? `<path class="wx-pv-now" d="M${nowX.toFixed(1)},0V${H}"/>` : ""}
           ${curve ? `<path class="wx-pv-expected" d="${curve}"/>` : ""}
         </svg>
-        ${grid ? `<span class="wx-pv-scale" style="top:${((y(grid) / H) * 100).toFixed(1)}%">${grid >= 1000 ? `${grid / 1000} kW` : `${grid} W`}</span>` : ""}
+        ${grid ? `<span class="wx-pv-scale" style="top:${((y(grid) / H) * 100).toFixed(1)}%">${grid >= 1000 ? `${plainNumber(grid / 1000)} kW` : `${grid} W`}</span>` : ""}
         <div class="wx-pv-ticks">${ticks.join("")}</div>
       </div>
-      <div class="wx-pv-key">${area ? '<span class="wx-pv-key-made">Made</span>' : ""}${curve ? '<span class="wx-pv-key-expected">Expected</span>' : ""}${cloudArea ? '<span class="wx-pv-key-cloud">Cloud cover</span>' : ""}</div>
+      <div class="wx-pv-key">${area ? `<span class="wx-pv-key-made">${say("Made")}</span>` : ""}${curve ? `<span class="wx-pv-key-expected">${say("Expected")}</span>` : ""}${cloudArea ? `<span class="wx-pv-key-cloud">${say("Cloud cover")}</span>` : ""}</div>
     </div>`;
   }
 
@@ -2246,32 +2239,32 @@ export class EnergyFlowPopup {
     const stripDates = new Set((w.days || []).map((d) => d.date));
     const arrow = (step, off, d, label) => `<button type="button" class="wx-dv-go" data-wx-go="${step}" aria-label="${label}" ${off ? "disabled" : ""}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg></button>`;
     const html = pages.map((p, i) => {
-      const rain = p.offset < 0 ? (p.precip >= 0.1 ? `<span class="wx-rain">${p.precip} mm</span>` : "") : p.rain >= 10 ? `<span class="wx-rain">${p.rain}%</span>` : "";
+      const rain = p.offset < 0 ? (p.precip >= 0.1 ? `<span class="wx-rain">${plainNumber(p.precip)} mm</span>` : "") : p.rain >= 10 ? `<span class="wx-rain">${p.rain}%</span>` : "";
       const sunStr = p.sunrise && p.sunset ? `${fmtPopupHm(p.sunrise, h12)}–${fmtPopupHm(p.sunset, h12)}` : "";
       // Today's condition, range, rain and daylight are already in the hero and days strip above.
       // Future days in the strip only add their condition text and daylight; past days show the full summary.
       let sumHtml = "";
       if (p.offset > 0 && stripDates.has(p.date)) {
-        sumHtml = `<div class="wx-dv-sum" title="${popEsc(p.text)}">
-          <span>${popEsc(p.text)}</span>
-          ${sunStr ? `<span class="muted">Sun ${popEsc(sunStr)}</span>` : ""}
+        sumHtml = `<div class="wx-dv-sum" title="${popEsc(say(p.text))}">
+          <span>${popEsc(say(p.text))}</span>
+          ${sunStr ? `<span class="muted">${say("Sun")} ${popEsc(sunStr)}</span>` : ""}
         </div>`;
       } else if (p.offset < 0 || !stripDates.has(p.date)) {
-        sumHtml = `<div class="wx-dv-sum" title="${popEsc(p.text)}">
-          ${wxIconSvg(p.icon)}<span>${popEsc(p.text)}</span>
+        sumHtml = `<div class="wx-dv-sum" title="${popEsc(say(p.text))}">
+          ${wxIconSvg(p.icon)}<span>${popEsc(say(p.text))}</span>
           <span class="wx-range"><b>${this.fmtTemp(p.high, 0)}</b><span class="muted">${this.fmtTemp(p.low, 0)}</span></span>
           ${rain}
-          ${sunStr ? `<span class="muted">Sun ${popEsc(sunStr)}</span>` : ""}
+          ${sunStr ? `<span class="muted">${say("Sun")} ${popEsc(sunStr)}</span>` : ""}
         </div>`;
       }
       return `<section class="wx-dv-page${p.offset === 0 ? " today" : ""}" data-wx-date="${popEsc(p.date)}" aria-label="${popEsc(p.label)}">
         <div class="wx-dv-head">
-          ${arrow(-1, i === 0, "m14.5 6-6 6 6 6", "Day before")}
+          ${arrow(-1, i === 0, "m14.5 6-6 6 6 6", say("Day before"))}
           <div class="wx-dv-title"><b>${popEsc(p.label)}</b><span class="muted">${popEsc(p.long)}</span></div>
-          ${arrow(1, i === pages.length - 1, "m9.5 6 6 6-6 6", "Day after")}
+          ${arrow(1, i === pages.length - 1, "m9.5 6 6 6-6 6", say("Day after"))}
         </div>
         ${sumHtml}
-        ${this.renderPvChart(w, p, state, "Solar")}
+        ${this.renderPvChart(w, p, state)}
       </section>`;
     }).join("");
     return `<div class="wx-dv"><div class="wx-dv-pages">${html}</div></div>`;
@@ -2282,13 +2275,13 @@ export class EnergyFlowPopup {
     const pageDates = new Set((w.dayPages || []).map((p) => p.date));
     const showRain = w.days.some((d) => d.rain >= 10);
     const rain = (p) => (showRain ? `<small class="wx-rain">${p >= 10 ? `${p}%` : "&nbsp;"}</small>` : "");
-    return `<div class="wx-days" style="--wx-days:${w.days.length}" aria-label="Next days">${w.days.map((d) => `
-      <div class="wx-day" data-wx-strip="${popEsc(d.date)}" title="${popEsc(d.text)}"${pageDates.has(d.date) ? ` data-wx-jump="${popEsc(d.date)}"` : ""}>
+    return `<div class="wx-days" style="--wx-days:${w.days.length}" aria-label="${say("Next days")}">${w.days.map((d) => `
+      <div class="wx-day" data-wx-strip="${popEsc(d.date)}" title="${popEsc(say(d.text))}"${pageDates.has(d.date) ? ` data-wx-jump="${popEsc(d.date)}"` : ""}>
         <span class="wx-when">${popEsc(d.label)}</span>
         ${wxIconSvg(d.icon)}
         <span class="wx-range"><b>${this.fmtTemp(d.high, 0)}</b><span class="muted">${this.fmtTemp(d.low, 0)}</span></span>
         ${rain(d.rain)}
-        ${w.solar ? `<small class="wx-pv-day" title="Solar expected">${d.solar ?? "–"}<span> kWh</span></small>` : ""}
+        ${w.solar ? `<small class="wx-pv-day" title="${say("Solar expected")}">${plainNumber(d.solar)}<span> kWh</span></small>` : ""}
       </div>`).join("")}</div>`;
   }
 
@@ -2296,7 +2289,7 @@ export class EnergyFlowPopup {
     const w = this.weatherData;
     if (!w) {
       if (this.weatherPending) {
-        return `<div class="ef-skel-wx" aria-busy="true" aria-label="Loading forecast">
+        return `<div class="ef-skel-wx" aria-busy="true" aria-label="${say("Loading forecast")}">
           <div class="ef-skel-row">
             <div class="ef-skel ef-skel-box" style="width:52px;height:52px;border-radius:50%"></div>
             <div class="ef-skel ef-skel-box" style="width:140px;height:46px"></div>
@@ -2305,7 +2298,7 @@ export class EnergyFlowPopup {
           <div class="ef-skel ef-skel-box" style="height:150px"></div>
         </div>`;
       }
-      return `<div class="wx-loading">${popEsc(this.weatherError || "No forecast available")}</div>`;
+      return `<div class="wx-loading">${popEsc(say(this.weatherError || "No forecast available"))}</div>`;
     }
     const c = w.current, today = w.days?.[0], h12 = this.hour12();
     const shownTemp = state.temperature ?? c.temperature;
@@ -2314,10 +2307,10 @@ export class EnergyFlowPopup {
       ? `${c.wind} ${popEsc(w.windUnit || "km/h")}${c.windFrom ? ` ${popEsc(c.windFrom)}` : ""}` : "";
     const sunStr = today?.sunrise && today?.sunset ? `${fmtPopupHm(today.sunrise, h12)}–${fmtPopupHm(today.sunset, h12)}` : "";
     const facts = [
-      c.feelsLike !== null && c.feelsLike !== undefined ? ["Feels like", this.fmtTemp(c.feelsLike, 0)] : null,
-      wind ? ["Wind", wind] : null,
-      c.humidity !== null && c.humidity !== undefined ? ["Humidity", `${c.humidity}%`] : null,
-      sunStr ? ["Sun", popEsc(sunStr)] : null,
+      c.feelsLike !== null && c.feelsLike !== undefined ? [say("Feels like"), this.fmtTemp(c.feelsLike, 0)] : null,
+      wind ? [say("Wind"), wind] : null,
+      c.humidity !== null && c.humidity !== undefined ? [say("Humidity"), `${c.humidity}%`] : null,
+      sunStr ? [say("Sun"), popEsc(sunStr)] : null,
     ].filter(Boolean);
     return `<div class="wx-block">
       <div class="wx-now">
@@ -2325,7 +2318,7 @@ export class EnergyFlowPopup {
           <span class="wx-big">${wxIconSvg(c.icon, c.day)}</span>
           <div>
             <div class="zone-temp">${this.fmtTemp(shownTemp, 1)}<small>${this.tempUnit()}</small></div>
-            <div class="wx-text">${popEsc(c.text)}${!hasStrip && today ? ` · <span class="muted">H ${this.fmtTemp(today.high, 0)} L ${this.fmtTemp(today.low, 0)}</span>` : ""}</div>
+            <div class="wx-text">${popEsc(say(c.text))}${!hasStrip && today ? ` · <span class="muted">${say("High|level")} ${this.fmtTemp(today.high, 0)} ${say("Low|level")} ${this.fmtTemp(today.low, 0)}</span>` : ""}</div>
           </div>
         </div>
         ${facts.length ? `<dl class="wx-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>` : ""}
@@ -2362,13 +2355,13 @@ export class EnergyFlowPopup {
   navItems() {
     const cfg = this.card.config, card = this.card;
     const items = [];
-    if (card.partClickable("home")) items.push(["home", cfg.home.name || "Home", POP_IC.home, "#4aa5f2", ""]);
-    if (cfg.battery1.show && card.partClickable("battery1")) items.push(["battery1", cfg.battery1.name || "Battery 1", POP_IC.battery, themed(cfg, "battery1", "color"), cfg.battery2.show ? "1" : ""]);
-    if (cfg.battery2.show && card.partClickable("battery2")) items.push(["battery2", cfg.battery2.name || "Battery 2", POP_IC.battery, themed(cfg, "battery2", "color"), "2"]);
-    if (cfg.solar.show && card.partClickable("solar")) items.push(["solar", cfg.solar.name || "Solar", POP_IC.solar, themed(cfg, "solar", "color"), ""]);
-    if (card.partClickable("grid")) items.push(["grid", cfg.grid.name || "Grid", POP_IC.grid, themed(cfg, "grid", "color"), ""]);
-    if (card.partClickable("ev")) items.push(["ev", cfg.ev.name || "EV", POP_IC.ev, themed(cfg, "ev", "color"), ""]);
-    items.push(["weather", "Weather", POP_IC.weather, "var(--accent)", ""]);
+    if (card.partClickable("home")) items.push(["home", cfg.home.name || say("Home"), POP_IC.home, "#4aa5f2", ""]);
+    if (cfg.battery1.show && card.partClickable("battery1")) items.push(["battery1", cfg.battery1.name || say("Battery {n}", { n: 1 }), POP_IC.battery, themed(cfg, "battery1", "color"), cfg.battery2.show ? "1" : ""]);
+    if (cfg.battery2.show && card.partClickable("battery2")) items.push(["battery2", cfg.battery2.name || say("Battery {n}", { n: 2 }), POP_IC.battery, themed(cfg, "battery2", "color"), "2"]);
+    if (cfg.solar.show && card.partClickable("solar")) items.push(["solar", cfg.solar.name || say("Solar"), POP_IC.solar, themed(cfg, "solar", "color"), ""]);
+    if (card.partClickable("grid")) items.push(["grid", cfg.grid.name || say("Grid"), POP_IC.grid, themed(cfg, "grid", "color"), ""]);
+    if (card.partClickable("ev")) items.push(["ev", cfg.ev.name || say("EV"), POP_IC.ev, themed(cfg, "ev", "color"), ""]);
+    items.push(["weather", say("Weather"), POP_IC.weather, "var(--accent)", ""]);
     return items;
   }
 
@@ -2478,6 +2471,9 @@ export class EnergyFlowPopup {
   // ---------- Sheet Render & Live Chart Updates ----------
   renderSheet() {
     if (!this.active) return;
+    this.card.speak();
+    for (const [el, text] of [[this.closeBtn, "Close"], [this.moreBtn, "Open in Home Assistant"], [this.navDock, "Views"]]) el.setAttribute("aria-label", say(text));
+    this.moreBtn.title = say("Open in Home Assistant");
     const state = this.card.previewState || (this.card._hass ? this.card.readHass() : null);
     if (!state) return;
     const spec = this.buildSpec(state);
@@ -2496,13 +2492,13 @@ export class EnergyFlowPopup {
     const [, end] = popBounds(this.day, this.period);
     const periodBar = `<div class="ef-period-row">
       <div class="ef-date-nav">
-        <button type="button" data-day-shift="-1" aria-label="Previous">${POP_IC.back}</button>
+        <button type="button" data-day-shift="-1" aria-label="${say("Previous")}">${POP_IC.back}</button>
         <span class="ef-date-title">${popEsc(popRangeLabel(this.day, this.period))}</span>
-        <button type="button" data-day-shift="1" aria-label="Next"${end > this.lastAllowedDay() ? " disabled" : ""}>${POP_IC.next}</button>
+        <button type="button" data-day-shift="1" aria-label="${say("Next")}"${end > this.lastAllowedDay() ? " disabled" : ""}>${POP_IC.next}</button>
       </div>
       <div class="ef-period-wrap">
-        <select class="ef-period-select" data-period-select aria-label="Period">
-          ${POPUP_PERIOD_NAMES.map((p) => `<option value="${p}"${p === this.period ? " selected" : ""}>${p}</option>`).join("")}
+        <select class="ef-period-select" data-period-select aria-label="${say("Period")}">
+          ${POPUP_PERIOD_NAMES.map((p) => `<option value="${p}"${p === this.period ? " selected" : ""}>${say(p)}</option>`).join("")}
         </select>
         ${POP_IC.chevDown}
       </div>
@@ -2512,9 +2508,9 @@ export class EnergyFlowPopup {
       if (this.scrub !== null && sEntry?.data) {
         const list = this.period === "Day" ? (sEntry.data.line || []) : (sEntry.data.averages || []);
         const pt = popPointAt(list, this.scrub / 1000);
-        if (pt) return `${pt[1].toFixed(sec.digits ?? 0)} ${sec.unit?.trim() || ""}`.trim();
+        if (pt) return `${decimals(pt[1], sec.digits ?? 0)} ${sec.unit?.trim() || ""}`.trim();
       }
-      return sec.live !== null && sec.live !== undefined ? `${sec.live.toFixed(sec.digits ?? 0)}${sec.unit || ""}` : "";
+      return sec.live !== null && sec.live !== undefined ? `${decimals(sec.live, sec.digits ?? 0)}${sec.unit || ""}` : "";
     };
 
     const secondarySection = spec.secondary ? `<section class="ef-section${this.collapsed.has("sec") ? " collapsed" : ""}">
@@ -2555,6 +2551,7 @@ export class EnergyFlowPopup {
   // Fast in-place redraw when history finishes loading or user scrubs (keeps scroll & sections untouched!).
   redrawChartsAndKpis() {
     if (!this.open || !this.activeSpec || !this.activeState || this.touchOrigin?.horizontal || this.touchOrigin?.pulling) return;
+    this.card.speak();
     const spec = this.activeSpec, state = this.activeState;
     const pEntry = this.cacheEntry(spec.primary, this.day, this.period, true);
     const sEntry = this.cacheEntry(spec.secondary, this.day, this.period, true);
@@ -2572,11 +2569,11 @@ export class EnergyFlowPopup {
       const valEl = this.body.querySelector("[data-sec-val]");
       if (valEl) {
         let txt = spec.secondary.live !== null && spec.secondary.live !== undefined
-          ? `${spec.secondary.live.toFixed(spec.secondary.digits ?? 0)}${spec.secondary.unit || ""}` : "";
+          ? `${decimals(spec.secondary.live, spec.secondary.digits ?? 0)}${spec.secondary.unit || ""}` : "";
         if (this.scrub !== null && sEntry?.data) {
           const list = this.period === "Day" ? (sEntry.data.line || []) : (sEntry.data.averages || []);
           const pt = popPointAt(list, this.scrub / 1000);
-          if (pt) txt = `${pt[1].toFixed(spec.secondary.digits ?? 0)}${spec.secondary.unit || ""}`;
+          if (pt) txt = `${decimals(pt[1], spec.secondary.digits ?? 0)}${spec.secondary.unit || ""}`;
         }
         valEl.textContent = txt;
       }

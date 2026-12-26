@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dailyAt, dailyScale, dailyTotals, dailyHaHistory, dailyHeights, dailyReading, dailySpring } from "../src/timeline.js";
+import { dailyAt, dailyScale, dailyTotals, dailyHaHistory, dailyHeights, dailyReading, dailySpring, dailyWithin } from "../src/timeline.js";
 
 test("energy keeps import and export separate and counts only the elapsed part of the last bucket", () => {
   const points = [[0, 1200], [300, -2400], [900, 2400]];
@@ -87,6 +87,10 @@ test("charge levels take half a power row, and enlarging any row keeps the total
   }
   assert.equal(sum(dailyHeights(kinds, 650, false, -1)), 650);  // fills the room it has
   assert.deepEqual(dailyHeights(["grid"], 400, false, 0), dailyHeights(["grid"], 400, false, -1));
+  for (const few of [["solar", "grid"], ["solar", "home", "grid"], ["solar", "home", "battery", "soc", "grid"]]) {
+    assert.ok(sum(dailyHeights(few, 400, false, -1)) >= 320, `${few}`);  // also with a few charts
+    assert.ok(dailyHeights(few, 400, false, few.length - 1).at(-1) >= 160, `${few}`);
+  }
 });
 
 test("a spring settles without overshoot, the same at any frame rate, and turns round without a jump in speed", () => {
@@ -110,4 +114,14 @@ test("directions are words, never signs", () => {
   assert.equal(dailyReading("home", 536), "536 W");
   assert.equal(dailyReading("soc", 46.2), "46%");
   assert.equal(dailyReading("battery", null), "–");
+});
+
+test("the weather's hours stay inside the day drawn, also when the home's day starts in another time zone", () => {
+  const H = 3600, sky = Array.from({ length: 24 }, (_, i) => [(i - 1) * H, i * 4]);  // 23:00 the day before to 22:00
+  const drawn = dailyWithin(sky, 0, 24 * H);
+  assert.deepEqual([drawn[0], drawn.at(-1)], [[0, 4], [22 * H, 92]]);
+  const own = dailyWithin(sky.map(([t, v]) => [t + H, v]), 0, 24 * H);  // midnight to 23:00: that hour lasts to midnight
+  assert.deepEqual([own[0], own.at(-1)], [[0, 0], [24 * H, 92]]);
+  assert.deepEqual(dailyWithin([[-H, 10], [H, 30], [2 * H, null]], 0, 24 * H), [[0, 20], [H, 30]]);  // cut between two hours
+  assert.deepEqual(dailyWithin([], 0, 24 * H), []);
 });

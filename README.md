@@ -50,7 +50,7 @@ battery2:
 # ev: sensor.ev_charger_power          # + charging, - discharging (V2H/V2G)
 # garage: on                           # open shutter, or a cover/switch/light entity
 # daily_charts: true                   # 5-minute daily history charts
-# prices: { source: spot, zone: PL }   # buy and sell prices over the grid's daily chart
+# prices: { source: spot, zone: PL }   # import and export rates over the grid's daily chart
 ```
 
 ### Options
@@ -75,18 +75,19 @@ battery2:
 | `latitude`, `longitude` | card | Override Home Assistant's coordinates. |
 | `arrays` | solar | `{ name, size, tilt, azimuth, dc_ac, losses }` for Open-Meteo + PVWatts forecasts. `tilt`: `0-90` degrees or roof pitch (`4/12`); `azimuth`: compass degrees (`180` south); defaults `dc_ac: 1.2`, `losses: 14`. Optional `solar.latitude` / `solar.longitude`. |
 | `fill`, `daily_charts` | card | `fill` fills viewport height (`auto` in panel views, `true`, `false`). `daily_charts: true` adds 5-minute history (also in the `⚙` menu). |
-| `prices` | card | Buy and sell prices over the grid's daily chart: see [Buy and sell prices](#buy-and-sell-prices). |
+| `prices` | card | Import and export rates over the grid's daily chart: see [Energy prices](#energy-prices). |
 | `effects`, `theme` | card | `effects`: `auto` (prompts if choppy), `high`, `medium`, `low`, or `input_select`/`select`. `theme`: `auto`, `light`, `dark`, or `input_select`/`select`/`input_boolean` (`on` = dark). |
 | `popup`, `time_format` | card | `popup: false` opens Home Assistant's entity dialog. `time_format`: `auto` (HA/device locale, 12-hour in the UK), `"24"` or `"12"`. |
+| `language` | card | Language of the words, dates and numbers, such as `pl` or `de-AT`. Without it: Home Assistant's language and number format. Words come in 23 languages; others get English words with their own dates and numbers. |
 | `title`, `time` | card | Optional heading, and an `input_datetime`/timestamp entity to preview another date/time. |
 
 ## Daily charts
 
 Enable `daily_charts: true` (or **Daily charts** in the top-right `⚙` menu) to show 5-minute Home Assistant recorder history beside the house on wide panels and below it on narrow cards. Tap a row to expand, hold and drag to scrub all rows together, use arrows or swipe to change day (swipe left on Solar for tomorrow's forecast), or tap the date for a calendar. Home Assistant keeps 10 days of history unless `purge_keep_days` is higher. Extra packs (`battery3`, `battery4`, etc.) work here in YAML; only batteries 1 and 2 appear on the house.
 
-### Buy and sell prices
+### Energy prices
 
-`prices` draws what a kWh costs you (neutral) and earns you (green) as two dashed lines over the grid's row. Tap the row to enlarge it, then hold it to read both prices for that hour, up to the end of the day. It needs `daily_charts: true`, and those need the 3D house.
+`prices` draws the import rate (neutral), what a kWh from the grid costs you, and the export rate (green), what one sent to it earns you, as two dashed lines over the grid's row. Tap the row to enlarge it, then hold it to read both prices for that hour, up to the end of the day. It needs `daily_charts: true`, and those need the 3D house.
 
 ```yaml
 prices:
@@ -97,10 +98,38 @@ prices:
   sell_offset: -0.02      # you get: the same formula for what you sell
 ```
 
+In the options, `buy` is what you import from the grid and `sell` what you export to it. Each has a type: `dynamic` (the source's price, as above), `fixed`, `tou`, `seasonal` or `off` (no line). Without a dynamic one, no `source` is needed:
+
+```yaml
+prices:
+  currency: PLN
+  buy: seasonal           # tou is the same without the months
+  buy_fixed: 0.65         # at any other time
+  buy_times:              # the first line that fits an hour sets its price
+    - { months: 10-3, days: workdays, start: "15:00", end: "21:00", price: 1.20 }
+    - { days: workdays, start: "06:00", end: "13:00", price: 1.05 }
+  sell: fixed
+  sell_fixed: 0.30
+```
+
+A fee that goes by the hour, such as a network tariff, is added to a dynamic price with `buy_fees`: the same list, with `fee` instead of `price`. If the export rate is dynamic too but follows another market, give it a source of its own with `sell_from`:
+
+```yaml
+prices:
+  source: tibber
+  key: your-token
+  buy_offset: 0.10        # the fee at any other time
+  buy_fees:
+    - { start: "17:00", end: "21:00", fee: 0.35 }
+  sell_from:
+    source: spot
+    zone: DK1
+```
+
 | `source` | Where | Needs |
 | --- | --- | --- |
 | `spot` | Day-ahead market in every EU country except Cyprus and Malta, plus Norway, Switzerland and Serbia. Ireland only the day after. | `zone`: `AT`, `BE`, `BG`, `CH`, `CZ`, `DE_LU` (Germany, Luxembourg), `DK1`, `DK2`, `EE`, `ES`, `FI`, `FR`, `GR`, `HR`, `HU`, `IE_SEM`, `IT-NORTH`, `IT-CENTRE_NORTH`, `IT-CENTRE_SOUTH`, `IT-SOUTH`, `IT-CALABRIA`, `IT-SICILY`, `IT-SARDINIA`, `LT`, `LV`, `NL`, `NO1`-`NO5`, `PL`, `PT`, `RO`, `RS`, `SE1`-`SE4`, `SI`, `SK` |
-| `entity` | Any price sensor in Home Assistant, such as Nord Pool, ENTSO-E, EPEX Spot, Tibber, EnergyZero or Amber: the prices it lists, else its recorder history | `entity`, and `sell_entity` if selling has a sensor of its own |
+| `entity` | Any price sensor in Home Assistant, such as Nord Pool, ENTSO-E, EPEX Spot, Tibber, EnergyZero or Amber: the prices it lists, else its recorder history | `entity`, and `sell_entity` if the export rate has a sensor of its own |
 | `octopus` | UK: Octopus Agile, with Agile Outgoing for export | `region`: your area's letter, `A`-`P`; optional `product`, `sell_product` codes |
 | `edf_uk` | UK: EDF FreePhase Dynamic | `region`; optional `product` |
 | `eon_next` | UK: E.ON Next | `region`, `product` |
@@ -117,7 +146,11 @@ prices:
 | Option | Notes |
 | --- | --- |
 | `buy_multiplier`, `buy_offset`, `sell_multiplier`, `sell_offset` | Price × multiplier + offset. Offsets are in the currency's main unit per kWh: `0.05` is 5 cents or 5p. |
-| `buy_fixed`, `sell_fixed` | One price for every hour instead, such as a fixed export rate. |
+| `buy_fixed`, `sell_fixed` | The `fixed` price, such as a fixed export rate. With `tou` and `seasonal`: the price at any other time. |
+| `buy_times`, `sell_times` | For `tou` and `seasonal`: a list of `price` with `start` and `end` (`"22:00"` to `"06:00"` is overnight), `days` (`all`, `workdays` for Monday to Friday, `weekend`) and, for `seasonal`, `months` (`10-3` is October to March). Hours are the device's. Public holidays count as the weekday they fall on. |
+| `buy_fees`, `sell_fees` | For `dynamic`: a list of `fee` with `start`, `end`, `days` and `months` as above. The offset is the fee at any other time. |
+| `sell_from` | A `source` only for the export rate, with the options that go with it (`zone`, `entity`, `key`, `resolution`...). Without it: the same source. |
+| `sell_zero_floor` | `true` if your contract pays nothing, rather than charging you, when the price is negative (as Polish net-billing usually does). Default `false`. |
 | `currency` | A three-letter code. Prices are converted at the European Central Bank's rate of the day. |
 | `resolution` | Minutes per price: `60`, `30` or `15`. |
 

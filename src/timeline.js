@@ -1,7 +1,8 @@
 // One daily history surface for the Home Assistant card and dashboards using createView().
 // Adapters supply signed watts and percentages, sampled every five minutes (epoch seconds).
 import { onScreen } from "./gpu-layer.js";
-import { localeHour12, resampleHaDay, entityScale, combineDayPairs, popAddDays, popToday, popEsc, fmtPopupClock, fmtPopupHourTick, smoothPath, wxIconSvg, POPUP_BUCKET_S } from "./popup.js";
+import { resampleHaDay, entityScale, combineDayPairs, popAddDays, popToday, popEsc, fmtPopupClock, fmtPopupHourTick, smoothPath, wxIconSvg, POPUP_BUCKET_S } from "./popup.js";
+import { say, decimals, dayText, headline, sayInline, theLocale, useLocale } from "./locale.js";
 import { priceText } from "./prices.js";
 
 const DAILY_CSS = `
@@ -97,6 +98,8 @@ header { display:flex; align-items:center; margin:0 0 .5em -.6em; height:var(--h
 .value { opacity:0 }
 .focus { transform:translateY(calc(var(--half) - 1.1em + .5em*(1 - var(--o)))) }
 .signed .focus { transform:translateY(calc(var(--half) - 1.36em + .5em*(1 - var(--o)))) }
+.grid .name { --lift:2.7em }  /* its three lines below the number, centred with it */
+.grid .focus { transform:translateY(calc(var(--half) - 1.71em + .5em*(1 - var(--o)))) }
 .focus b { display:block; font-size:1.22em; letter-spacing:-.02em; color:var(--tone); font-weight:640 }
 .focus .detail { display:grid; gap:.15em; margin-top:.42em; font-size:var(--fine); color:var(--quiet) }
 /* A charge level is one line, just the percentage under its battery's power. Only a battery without a power
@@ -150,9 +153,10 @@ svg.trace { position:absolute; inset:0; width:100%; height:100%; overflow:visibl
 .key.buy::before { border-color:var(--quiet) }
 .key.sell::before { border-color:var(--green) }
 .grid .low { text-shadow:0 0 1px var(--panel),0 0 2px var(--panel),0 0 2px var(--panel),0 0 3px var(--panel),0 0 3px var(--panel),0 0 4px var(--panel),0 0 6px var(--panel) }  /* cheap hours run through it */
-.tariff { left:auto; right:.5em; transform:translateY(calc(var(--p) + .55em)) }
-.tariff .key { margin-left:.3em }
-@container (width < 480px) { .tariff .key span { display:none } }
+.keys { left:auto; right:.5em }  /* every chart: its scale at the left, what its lines are at the right */
+.keys .key:first-child { margin-left:0 }
+.tariff .short { display:none }
+@container (width < 480px) { .tariff .key span { display:none } .tariff .key .short { display:inline } }
 .grid .detail span.buy { color:var(--quiet) }
 .grid .detail span.sell { color:var(--green) }
 .price { position:absolute; left:-3px; top:-3px; width:6px; height:6px; border-radius:100%; background:var(--quiet); opacity:var(--o); z-index:1 }
@@ -187,16 +191,16 @@ svg.trace { position:absolute; inset:0; width:100%; height:100%; overflow:visibl
 
 const dailyEmpty = [];
 const dailyClamp = (x, lo, hi) => Math.max(lo, Math.min(x, hi));
-const dailyWatts = (v) => Math.abs(v) < 1000 ? Math.round(Math.abs(v)) + " W" : (Math.abs(v) / 1000).toFixed(1) + " kW";
-const dailyKwh = (v) => v.toFixed(1) + " kWh";
+const dailyWatts = (v) => Math.abs(v) < 1000 ? Math.round(Math.abs(v)) + " W" : decimals(Math.abs(v) / 1000, 1) + " kW";
+const dailyKwh = (v) => decimals(v, 1) + " kWh";
 const dailySigned = (kind) => ["ev", "battery", "grid"].includes(kind);
 const dailySides = { grid: ["Import", "Export"], battery: ["Discharge", "Charge"], ev: ["Charge", "Discharge"] };
 const dailyMoved = { grid: ["Imported", "Exported"], battery: ["Discharged", "Charged"], ev: ["Charged", "Discharged"] };
-const dailyDirection = (kind, v) => !Number.isFinite(v) ? "–" : Math.abs(v) < 25 ? "Idle" :
-  ({ grid: ["Importing", "Exporting"], battery: ["Discharging", "Charging"], ev: ["Charging", "Discharging"] })[kind][Number(v < 0)];
+const dailyDirection = (kind, v, word = say) => !Number.isFinite(v) ? "–" : word(Math.abs(v) < 25 ? "Idle" :
+  ({ grid: ["Importing", "Exporting"], battery: ["Discharging", "Charging"], ev: ["Charging", "Discharging"] })[kind][Number(v < 0)]);
 // A reading in words rather than signs: "5.0 kW charging", "Idle".
 export const dailyReading = (kind, v) => !Number.isFinite(v) ? "–" : kind === "soc" ? Math.round(v) + "%" :
-  !dailySigned(kind) ? dailyWatts(v) : Math.abs(v) < 25 ? "Idle" : dailyWatts(v) + " " + dailyDirection(kind, v).toLowerCase();
+  !dailySigned(kind) ? dailyWatts(v) : Math.abs(v) < 25 ? say("Idle") : dailyWatts(v) + " " + dailyDirection(kind, v, sayInline);
 const DAILY_BACK = 400;  // days the calendar goes back
 // A chart's top and bottom in watts: each side a round number just over its own peak, so a small export gets a small
 // share. A side with next to nothing is left out, and one in use keeps at least a sliver of the height.
@@ -234,14 +238,15 @@ export function dailyHeights(kinds, available, coarse, selected) {
   const sum = list => list.reduce((a, b) => a + b, 0);
   const share = kinds.map(k => k === "soc" ? .5 : 1);
   const least = kinds.map(k => k === "soc" ? (coarse ? 34 : 24) : (coarse ? 44 : 32));
-  const unit = Math.max(coarse ? 52 : 42, Math.min(120, available / Math.max(6, sum(share))));
+  // They share all the room there is, a few charts up to a taller row than many.
+  const unit = Math.max(coarse ? 52 : 42, Math.min(sum(share) < 4 ? 200 : 120, available / sum(share)));
   const normal = share.map((s, i) => Math.max(least[i], s * unit));
   // Spend spare space before introducing a scrollbar. Reserve enough height to enlarge a row even on a short display.
   const total = Math.round(Math.max(sum(normal), sum(least) - Math.min(...least) + 112));
   let heights = normal.map(h => h * total / sum(normal));
   if (selected >= 0 && kinds.length > 1) {
     const others = sum(least) - least[selected], spare = sum(share) - share[selected];
-    const want = Math.min(220, Math.max(122, available * .43)) * (kinds[selected] === "soc" ? .8 : 1);
+    const want = Math.max(Math.min(220, Math.max(122, available * .43)) * (kinds[selected] === "soc" ? .8 : 1), 1.3 * normal[selected]);
     const big = Math.min(total - others, Math.max(normal[selected], 112, want));
     heights = least.map((h, i) => i === selected ? big : h + (total - big - others) * share[i] / spare);
   }
@@ -310,29 +315,45 @@ function dailySummary(row, forecast, end) {
   const value = live ?? points.at(-1)?.[1];
   const level = v => Number.isFinite(v) ? Math.round(v) + "%" : "–";
   if (kind === "soc") {
-    const details = points.length ? ["Low " + level(Math.min(...points.map(p => p[1]))), "High " + level(Math.max(...points.map(p => p[1])))] : [];
+    const details = points.length ? [say("Low|level") + " " + level(Math.min(...points.map(p => p[1]))), say("High|level") + " " + level(Math.max(...points.map(p => p[1])))] : [];
     return [level(value), level(value), details];
   }
-  if (!points.length) return ["–", Number.isFinite(live) ? dailyWatts(live) : "–", ["No history"]];
+  if (!points.length) return ["–", Number.isFinite(live) ? dailyWatts(live) : "–", [say("No history")]];
   if (dailySigned(kind)) {
-    const [up, down] = dailyMoved[kind], [incoming, outgoing] = kind === "battery" ? [neg, pos] : [pos, neg];
-    const totals = `<span class="pair" aria-label="${up} ${dailyKwh(pos)}, ${down.toLowerCase()} ${dailyKwh(neg)}"><span class="in">↓${incoming.toFixed(1)}</span><span class="out">↑${outgoing.toFixed(1)}</span><small>kWh</small></span>`;
+    const up = say(dailyMoved[kind][0]), down = sayInline(dailyMoved[kind][1]), [incoming, outgoing] = kind === "battery" ? [neg, pos] : [pos, neg];
+    const totals = `<span class="pair" aria-label="${up} ${dailyKwh(pos)}, ${down} ${dailyKwh(neg)}"><span class="in">↓${decimals(incoming, 1)}</span><span class="out">↑${decimals(outgoing, 1)}</span><small>kWh</small></span>`;
     // A day gone by has only its totals: what flowed at its last minute says nothing.
-    if (!Number.isFinite(live)) return [totals, dailyKwh(pos), [up, dailyKwh(neg) + " " + down.toLowerCase()]];
+    if (!Number.isFinite(live)) return [totals, dailyKwh(pos), [up, dailyKwh(neg) + " " + down]];
     return [kind === "grid" ? totals : dailyReading(kind, value), dailyWatts(value),
       [dailyDirection(kind, value), "↓ " + dailyKwh(incoming), "↑ " + dailyKwh(outgoing)]];
   }
   return [dailyKwh(pos), dailyKwh(pos), kind === "solar" && Number.isFinite(forecast.kwh)
-    ? ["Forecast", dailyKwh(forecast.kwh)] : ["Peak", dailyWatts(peak)]];
+    ? [say("Forecast"), dailyKwh(forecast.kwh)] : [say("Peak"), dailyWatts(peak)]];
 }
 
-// The price lines' own scale: nothing at the bottom (or the lowest price, once that is negative), and room over the
-// dearest hour for the words at the top.
-export function dailyPriceScale({ buy = [], sell = [] } = {}) {
-  const values = [...buy, ...sell].map(r => r[2]), top = Math.max(0, ...values) * 1.2, low = Math.min(0, ...values) * 1.1;
+// The price lines' own scale: nothing at the bottom (or the lowest price, once that is negative), and over the dearest
+// hour the share of the height that the words at the top need.
+export function dailyPriceScale({ buy = [], sell = [] } = {}, words = 1 / 6) {
+  const values = [...buy, ...sell].map(r => r[2]), low = Math.min(0, ...values) * 1.1;
+  const top = (Math.max(0, ...values) - low * words) / (1 - words);
   return v => top > low ? Math.round(1000 * (top - v) / (top - low)) / 10 : 100;
 }
 const dailyPriceAt = (rows, ts) => rows?.find(r => ts >= r[0] && ts < r[1])?.[2];
+
+// Hourly values within the day drawn: cut at its midnights (the weather's day is the home's, which a page read in another
+// time zone draws shifted), and the last hour's value held to its end.
+export function dailyWithin(points, start, end) {
+  const rows = points.filter(([, v]) => Number.isFinite(v)), out = [];
+  const at = (a, b, t) => [t, a[1] + (b[1] - a[1]) * (t - a[0]) / (b[0] - a[0])];
+  rows.forEach((p, i) => {
+    const next = rows[i + 1];
+    if (p[0] >= start && p[0] <= end) out.push(p);
+    for (const edge of [start, end]) if (next && p[0] < edge && next[0] > edge) out.push(at(p, next, edge));
+  });
+  const last = out.at(-1);
+  if (last && last[0] < end && end - last[0] <= 3600) out.push([end, last[1]]);
+  return out;
+}
 
 // Geometry lives in a fixed coordinate space. Resizing rows only changes the matrix it is drawn with
 // (pose), never the paths, the cursor, the pulse phase, or the DOM under a captured pointer.
@@ -367,13 +388,15 @@ function dailyPlot(row, page, index) {
   }
   if (last != null) area += "L" + x(last) + " " + zero + "Z";
   const curve = smoothPath(expected.map(([t, v]) => [x(t), y(v)]));
-  const clouds = solar ? smoothPath(forecast.sky.filter(([, c]) => Number.isFinite(c)).map(([t, c]) => [x(t), 100 - c])) : "";
+  const clouds = solar ? smoothPath(dailyWithin(forecast.sky, start, end).map(([t, c]) => [x(t), 100 - c])) : "";
   // What a kWh costs and earns, hour by hour, over the grid's own trace.
-  const prices = kind === "grid" ? row.prices : null, priceY = row.priceY = prices && dailyPriceScale(prices);
+  const prices = kind === "grid" ? row.prices : null, priceY = row.priceY = prices && dailyPriceScale(prices, row.words);
   const steps = (rows = []) => rows.map(([a, b, v], i) => (i && rows[i - 1][1] === a ? "V" : "M" + x(a) + " ") + priceY(v) + "H" + x(b)).join("");
   const tariff = prices ? [["buy", "var(--quiet)"], ["sell", "var(--green)"]].filter(([side]) => prices[side]?.length) : [];
-  const sides = dailySides[kind], [upper, lower] = sides?.map(s => `<i>${s}</i>`) || [(curve ? '<i class="key">Forecast</i>' : "") +
-    (clouds ? '<i class="key clouds">Cloud cover</i>' : ""), ""];
+  const [upper, lower] = (dailySides[kind] || ["", ""]).map(s => s && `<i>${say(s)}</i>`);
+  const up = `--up:${zero / 100 || 1}`;
+  const keys = (curve ? `<i class="key">${say("Forecast")}</i>` : "") + (clouds ? `<i class="key clouds">${say("Cloud cover")}</i>` : "") +
+    tariff.map(([side], i) => `<i class="key ${side}"><span>${say(side === "buy" ? "Import rate" : "Export rate")}</span><span class="short">${i < tariff.length - 1 ? "" : say("Rate")}</span></i>`).join("");
   let hours = "", quarters = "";
   for (let t = start + 3600; t < end; t += 3600) {
     const tick = "M" + x(t) + " " + zero + "h.01";  // a dot: the round ends of next to nothing
@@ -393,9 +416,9 @@ function dailyPlot(row, page, index) {
       ${tariff.length ? `<g class="extra">${tariff.map(([side, ink]) => `<path d="${steps(prices[side])}" stroke="${ink}" stroke-width="1.6" stroke-dasharray="4 3" stroke-opacity=".9" style="stroke-linecap:butt"/>`).join("")}</g>` : ""}
       ${trace ? `<path d="${trace}" stroke="url(#${id}line)" stroke-width="1.45"/>` : ""}
     </g></svg>
-    <span class="limit high" style="--up:${zero / 100 || 1}">${sides && hi ? upper : ""}<b>${soc ? "100%" : hi ? dailyWatts(hi) : "0"}</b>${sides ? "" : upper}</span>
+    <span class="limit high" style="${up}">${hi ? upper : ""}<b>${soc ? "100%" : hi ? dailyWatts(hi) : "0"}</b></span>
     <span class="limit low" style="--down:${1 - zero / 100 || 1}">${lo ? lower : ""}<b>${soc ? "0%" : lo ? dailyWatts(lo) : "0"}</b></span>
-    ${tariff.length ? `<span class="limit tariff">${tariff.map(([side]) => `<i class="key ${side}">${side}<span> price</span></i>`).join("")}</span>` : ""}`;
+    ${keys ? `<span class="limit high keys${tariff.length ? " tariff" : ""}" style="${up}">${keys}</span>` : ""}`;
   row.space = row.graph.querySelector(".space");
 }
 
@@ -404,11 +427,11 @@ export class DailyTimeline {
     this.host = host;
     this.load = load;
     this.root = host.shadowRoot || host.attachShadow({ mode: "open" });
-    this.root.innerHTML = `<style>${DAILY_CSS}</style><section class="daily" aria-label="Daily energy history">
-      <header><button type="button" class="step" aria-label="Previous day"></button>
+    this.root.innerHTML = `<style>${DAILY_CSS}</style><section class="daily">
+      <header><button type="button" class="step"></button>
         <button type="button" class="day" aria-haspopup="dialog" aria-expanded="false"><strong aria-live="polite"></strong><time></time></button>
-        <button type="button" class="step" aria-label="Next day"></button></header>
-      <div class="calendar" role="dialog" aria-label="Choose a day" hidden></div>
+        <button type="button" class="step"></button></header>
+      <div class="calendar" role="dialog" hidden></div>
       <div class="pages"></div></section>`;
     this.pages = this.root.querySelector(".pages");
     this.head = this.root.querySelector("header");
@@ -445,7 +468,9 @@ export class DailyTimeline {
 
   // Parts arrive in display order. A charge level follows its own power trace.
   // `prices` reads a day's prices for the grid's chart: createPrices() in prices.js, or null.
-  update(parts, weather, { light = false, hour12 = localeHour12(), prices = null } = {}) {
+  update(parts, weather, { light = false, hour12 = null, prices = null, locale = theLocale() } = {}) {
+    this.speak(locale);
+    hour12 ??= locale.hour12;
     if (prices !== this.prices) {
       this.prices = prices;
       this.costs.clear();
@@ -458,7 +483,7 @@ export class DailyTimeline {
       }
       if (soc) {
         const key = id + "-soc";
-        rows.push({ id: key, kind: "soc", name: entity || plus || minus ? "" : name, title: name + " charge level", color, entity: soc });
+        rows.push({ id: key, kind: "soc", name: entity || plus || minus ? "" : name, title: say("{name} charge level", { name }), color, entity: soc });
         live[key] = level;
       }
     }
@@ -467,7 +492,7 @@ export class DailyTimeline {
     this.host.classList.toggle("light", light);
     this.live = live;
     this.weather = weather;
-    const key = JSON.stringify([rows, hour12]);
+    const key = JSON.stringify([rows, hour12, locale.key]);
     if (key !== this.key || this.today !== popToday()) {
       this.cancel();
       this.key = key;
@@ -480,6 +505,18 @@ export class DailyTimeline {
       if (!rows.some(r => r.id === this.active)) this.active = null;
     }
     this.refresh();
+  }
+
+  // Everything the charts write is in the language of the card they belong to.
+  speak(locale = this.locale) {
+    useLocale(locale);
+    if (this.locale === locale) return;
+    this.locale = locale;
+    this.headingPage = null;
+    this.root.querySelector(".daily").setAttribute("aria-label", say("Daily energy history"));
+    this.prev.setAttribute("aria-label", say("Previous day"));
+    this.calendar.setAttribute("aria-label", say("Choose a day"));
+    this.pick(false);
   }
 
   refresh() {
@@ -543,12 +580,12 @@ export class DailyTimeline {
     const { start, end, offset } = page, now = Date.now();
     const entry = this.costs.get(start) || { at: 0 };
     this.costs.set(start, entry);
-    const whole = entry.data && ["buy", "sell"].every(side => !entry.data[side].length || entry.data[side].at(-1)[1] >= end) && entry.data.buy.length + entry.data.sell.length;
+    const whole = entry.data && !entry.data.missing && ["buy", "sell"].every(side => !entry.data[side].length || entry.data[side].at(-1)[1] >= end) && entry.data.buy.length + entry.data.sell.length;
     if (entry.pending || whole || (entry.at && now - entry.at < (entry.error ? 60000 : offset ? 3600000 : 300000))) return;
     entry.pending = true;
     Promise.resolve().then(() => this.prices(start, end)).then(data => {
       entry.data = data;
-      entry.error = false;
+      entry.error = !!data.missing;
     }).catch(() => { entry.error = true; }).finally(() => {
       entry.pending = false;
       entry.at = Date.now();
@@ -558,24 +595,26 @@ export class DailyTimeline {
   }
 
   heading(page = this.page) {
+    this.speak();
     if (this.headingPage === page && this.headingAhead === this.ahead) return;
     this.headingPage = page;
     this.headingAhead = this.ahead;
     const { offset } = page, d = new Date(page.start * 1000);
-    const date = d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short",
+    const date = dayText(d, { weekday: "short", day: "numeric", month: "short",
       year: d.getFullYear() === new Date(this.today).getFullYear() ? undefined : "numeric" });
-    const near = ["Yesterday", "Today", "Tomorrow"][offset + 1], title = near || date;
+    const near = offset < -1 ? "" : say(["Yesterday", "Today", "Tomorrow"][offset + 1]), title = near || headline(date);
     const [strong, time] = this.day.children;
     if (strong.textContent !== title) strong.textContent = title;
     time.textContent = near ? date : "";
     time.hidden = !near;
-    this.day.setAttribute("aria-label", (near ? near + ", " : "") + date + ". Choose a day");
+    this.day.setAttribute("aria-label", (near ? near + ", " : "") + date + ". " + say("Choose a day"));
     this.prev.disabled = !this.can(offset - 1);
     this.next.disabled = !this.can(offset + 1);
-    this.next.setAttribute("aria-label", offset < -1 ? "Next day" : offset < 0 ? "Today" : "Tomorrow’s solar forecast");
+    this.next.setAttribute("aria-label", say(offset < -1 ? "Next day" : offset < 0 ? "Today" : "Tomorrow’s solar forecast"));
   }
 
   build(offset) {
+    this.speak();
     const { start, end, future } = this.span(offset), el = document.createElement("div");
     el.className = "page" + (future ? " forecast" : offset === 0 ? " today" : "");
     el.style.setProperty("--beat", -(performance.now() % 2600) + "ms");
@@ -620,7 +659,7 @@ export class DailyTimeline {
         value: btn.querySelector(".value"), big: btn.querySelector("b"), detail: btn.querySelector(".detail") };
     });
     page.slips = [...el.querySelectorAll(".slip")];
-    if (!page.rows.length) page.stack.innerHTML = '<div class="empty">No energy sensors configured</div>';
+    if (!page.rows.length) page.stack.innerHTML = `<div class="empty">${say("No energy sensors configured")}</div>`;
     this.pages.append(el);
     this.layout(page);
     if (page.viewport && this.page?.viewport) page.viewport.scrollTop = this.page.viewport.scrollTop;
@@ -653,6 +692,15 @@ export class DailyTimeline {
       viewport.style.height = Math.min(total, available) + "px";
       stack.style.height = total + "px";
       if (selected >= 0) stack.style.setProperty("--shrink", Number(rows.some((r, i) => r.spec.kind === "grid" && heights[i] < 48)));
+      rows.forEach((row, i) => {
+        if (row.spec.kind !== "grid") return;
+        // How much of the enlarged chart its key takes (.limit): the price lines stay below it.
+        const height = dailyHeights(rows.map(r => r.spec.kind), available, matchMedia("(pointer:coarse)").matches, i)[i] - 20;
+        const words = Math.round(100 * dailyClamp((1.21 * page.em + 5) / height, 1 / 6, .4)) / 100;
+        if (row.words === words) return;
+        row.words = words;
+        if (page.painted && row.prices) dailyPlot(row, page, i);
+      });
       for (const [i, { btn, motion }] of rows.entries()) {
         const open = i === selected, tight = !open && selected >= 0;
         motion.h.to = heights[i];
@@ -759,6 +807,7 @@ export class DailyTimeline {
   }
 
   paint(page) {
+    this.speak();
     if (this.destroyed || !page.el.isConnected) return;
     const { start, end, offset, future } = page;
     const entry = this.cache.get(start);
@@ -768,7 +817,7 @@ export class DailyTimeline {
     let changed = !page.painted || forecastKey !== page.forecastKey;
     if (future && page.forecastKey !== forecastKey) {
       const peak = forecast.pts.reduce((m, p) => p[1] > m[1] ? p : m, [start, 0]);
-      page.el.querySelector(".topline").innerHTML = `<span>Solar forecast<b></b></span><small>${dailyWatts(peak[1])} peak<br>${fmtPopupClock(peak[0], this.hour12)}</small>`;
+      page.el.querySelector(".topline").innerHTML = `<span>${say("Solar forecast")}<b></b></span><small>${say("{power} peak", { power: dailyWatts(peak[1]) })}<br>${fmtPopupClock(peak[0], this.hour12)}</small>`;
       page.el.querySelector(".weather").innerHTML = forecast.sky.filter(([t]) => {
         const h = new Date(t * 1000).getHours();
         return h >= 6 && h <= 18 && h % 3 === 0;
@@ -795,8 +844,8 @@ export class DailyTimeline {
       row.summary.innerHTML = summary;
       row.reading = value;
       row.details = details;
-      if (!row.points.length && entry?.error) row.details = ["Unavailable"];
-      else if (!row.points.length && !entry?.until) row.details = ["Loading…"];
+      if (!row.points.length && entry?.error) row.details = [say("Unavailable")];
+      else if (!row.points.length && !entry?.until) row.details = [say("Loading…")];
       const name = spec.title || spec.name;
       row.btn.setAttribute("aria-label", name + ", " + (row.summary.firstElementChild?.getAttribute("aria-label") || row.summary.textContent));
     }
@@ -806,6 +855,7 @@ export class DailyTimeline {
   }
 
   indicate(page, at) {
+    this.speak();
     const { axis, cursor, start, end, future, offset, forecast } = page;
     const held = at != null, show = held || offset === 0;
     const ts = held ? at : page.now, pos = dailyClamp((ts - start) / (end - start), 0, 1);
@@ -814,7 +864,7 @@ export class DailyTimeline {
     stamp.hidden = cursor.hidden = !show;
     cursor.style.left = pos * 100 + "%";
     const half = text => (text.length * .56 + .2) * page.em / 2;  // half a label's width
-    const text = held || w > 230 ? fmtPopupClock(ts, this.hour12) : "Now", width = half(text);
+    const text = held || w > 230 ? fmtPopupClock(ts, this.hour12) : say("Now"), width = half(text);
     const left = dailyClamp(pos * w, width, w - width);
     stamp.style.left = left + "px";
     stamp.textContent = text;
@@ -841,7 +891,7 @@ export class DailyTimeline {
       }
       if (future) {
         page.el.querySelector(".topline b").textContent = held ? (known ? dailyWatts(value) : "–") :
-          Number.isFinite(forecast.kwh) ? dailyKwh(forecast.kwh) : forecast.text || "–";
+          Number.isFinite(forecast.kwh) ? dailyKwh(forecast.kwh) : forecast.text ? say(forecast.text) : "–";
         continue;
       }
       const text = dailyReading(spec.kind, value);
@@ -858,7 +908,7 @@ export class DailyTimeline {
         if (tag.hidden) continue;
         tag.mark = [pos, row.priceY(price)];
         this.scale(page, row);
-        markup += `<span class="${side}">${i ? "Sell" : "Buy"} ${popEsc(priceText(price, row.prices.currency))}</span>`;
+        markup += `<span class="${side}">${say(i ? "Export" : "Import")} ${popEsc(priceText(price, row.prices.currency))}</span>`;
       }
       if (row.detail.innerHTML !== markup) row.detail.innerHTML = markup;
     }
@@ -979,9 +1029,10 @@ export class DailyTimeline {
   }
 
   month(date, focus = null) {
+    this.speak();
     const y = date.getFullYear(), m = date.getMonth(), first = new Date(y, m, 1), lead = (first.getDay() + 6) % 7;
     const offsetOf = ms => Math.round((ms - this.today) / 86400000);
-    const text = (d, options) => popEsc(d.toLocaleDateString([], options));
+    const text = (d, options) => popEsc(dayText(d, options));
     let cells = "";
     for (let i = 0; i < 7; i++) cells += `<span aria-hidden="true">${text(new Date(2024, 0, 1 + i), { weekday: "narrow" })}</span>`;
     for (let i = 1, count = new Date(y, m + 1, 0).getDate(); i <= count; i++) {
@@ -992,9 +1043,9 @@ export class DailyTimeline {
     }
     const turn = (dir, name, edge) => `<button type="button" class="step" data-month="${dir}" aria-label="${name}"${this.can(offsetOf(edge)) ? "" : " disabled"}></button>`;
     this.shown = first;
-    this.calendar.innerHTML = `<div class="months">${turn(-1, "Previous month", new Date(y, m, 0))}
-      <b aria-live="polite">${text(first, { month: "long", year: "numeric" })}</b>${turn(1, "Next month", new Date(y, m + 1, 1))}</div>
-      <div class="grid7">${cells}</div>` + (this.offset ? '<button type="button" class="back" data-offset="0">Back to today</button>' : "");
+    this.calendar.innerHTML = `<div class="months">${turn(-1, say("Previous month"), new Date(y, m, 0))}
+      <b aria-live="polite">${headline(text(first, { month: "long", year: "numeric" }))}</b>${turn(1, say("Next month"), new Date(y, m + 1, 1))}</div>
+      <div class="grid7">${cells}</div>` + (this.offset ? `<button type="button" class="back" data-offset="0">${say("Back to today")}</button>` : "");
     if (focus !== null) this.calendar.querySelector(`.grid7 [data-offset="${focus}"]`)?.focus({ preventScroll: true });
   }
 

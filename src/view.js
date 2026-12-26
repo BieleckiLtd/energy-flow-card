@@ -5,6 +5,7 @@ import { CloudSky, GlassDrops, RainFall, SunGlare } from "./skies.js";
 import { onScreen, windStorm } from "./gpu-layer.js";
 import { createEnergyScene } from "./scene/scene.js";
 import { packBody, packGlass } from "./pack-colours.js";
+import { say, decimals, capitals, theLocale } from "./locale.js";
 // The picture of the house and what it does: readings in, moving pulses, labels, sky and weather out.
 // One view per card. It owns the inlined SVG and updates it in place, so its animations run on between updates.
 
@@ -147,7 +148,7 @@ export function themed(cfg, part, key) {
 
 const missing = (v) => v === null || v === undefined || Number.isNaN(v);
 const flow = (v) => (missing(v) || Math.abs(v) < FLOW_MIN ? 0 : v);
-const kw = (v) => (missing(v) ? "–" : Math.abs(v) < FLOW_MIN ? "0 kW" : `${(Math.abs(v) / 1000).toFixed(1)} kW`);
+const kw = (v) => (missing(v) ? "–" : Math.abs(v) < FLOW_MIN ? "0 kW" : `${decimals(Math.abs(v) / 1000, 1)} kW`);
 const skyX = (progress) => 65 + progress * 1040;
 
 function smoothstep(low, high, value) {
@@ -1108,9 +1109,9 @@ class PulseRenderer {
 export const EFFECTS = ["auto", "high", "medium", "low"];
 const LEVELS = {
   // fps: how often the pulse layer draws. The pulses move slowly, and each frame costs a phone's GPU and battery.
-  high: { cap: Infinity, maxWidth: 2048, shimmer: true, fps: Infinity, label: "High" },
+  high: { cap: Infinity, maxWidth: 2048, shimmer: true, fps: Infinity, label: "High|quality" },
   medium: { cap: 1.5, maxWidth: 1280, shimmer: false, fps: 30, label: "Medium" },
-  low: { cap: 1, maxWidth: 640, shimmer: false, fps: 30, label: "Low" },
+  low: { cap: 1, maxWidth: 640, shimmer: false, fps: 30, label: "Low|quality" },
 };
 const OLD_EFFECTS = { full: "high", reduced: "low" };  // the names in 0.4.0
 // The svg's own snow and rain, which stand still on Low (.ef-low in the svg's style).
@@ -1540,7 +1541,7 @@ export class EnergyFlowView {
       for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
       return n;
     };
-    const number = (s) => parseFloat(String(s).replace(/[^\d.-]+/g, " ").trim());
+    const number = (s) => parseFloat(String(s).replace(",", ".").replace(/[^\d.-]+/g, " ").trim());
     // The window, from the line's baseline and font size (the box's height depends on the font's ascent and descent)
     const size = parseFloat(getComputedStyle(line).fontSize) || box.height / 1.25;
     const baseline = parseFloat(line.getAttribute("y"));
@@ -1646,6 +1647,7 @@ export class EnergyFlowView {
   configure(cfg) {
     this.cfg = cfg;
     const svg = this.svg;
+    if (theLocale().words) svg.setAttribute("aria-label", say("Energy Flow"));
     svg.classList.toggle("ef-no-solar", !cfg.solar.show);
     svg.classList.toggle("ef-no-b1", !cfg.battery1.show);
     svg.classList.toggle("ef-no-b2", !cfg.battery2.show);
@@ -1662,7 +1664,7 @@ export class EnergyFlowView {
       if (g.getAttribute("display") !== display) g.setAttribute("display", display);
     }
     this.placeLabels(cfg.battery1.show && cfg.battery2.show);
-    const name = (id, value) => this.text(id, String(value ?? "").toUpperCase(), null);
+    const name = (id, value) => this.text(id, capitals(value), null);
     name("ef-solar-name", cfg.solar.name);
     name("ef-home-name", cfg.home.name);
     name("ef-ev-name", cfg.ev.name);
@@ -1839,7 +1841,7 @@ export class EnergyFlowView {
         + "display:flex;align-items:center;justify-content:center;text-align:center;pointer-events:none;"
         + "font:500 15px/1.4 system-ui,-apple-system,sans-serif;opacity:.75";
       note.style.color = this.noteInk();
-      note.textContent = NO_SCENE;
+      note.textContent = say(NO_SCENE);
       this.overlay(note, 4);
       this.endLoading(true);
     }
@@ -1878,7 +1880,7 @@ export class EnergyFlowView {
     this.loadScene = 0;
     const box = this.loader = document.createElement("div");
     box.setAttribute("role", "progressbar");
-    box.setAttribute("aria-label", "Loading");
+    box.setAttribute("aria-label", say("Loading"));
     box.style.cssText = "position:absolute;left:0;top:0;width:100%;height:100%;display:flex;align-items:center;"
       + "justify-content:center;pointer-events:none;transition:opacity .3s";
     const track = document.createElement("div");
@@ -2225,15 +2227,15 @@ export class EnergyFlowView {
       + "background:rgba(18,19,21,.92);color:#f1f1f1;font:13px/1.3 system-ui,-apple-system,sans-serif;"
       + "text-align:left;box-shadow:0 3px 14px rgba(0,0,0,.45)");
     offer.setAttribute("role", "dialog");
-    offer.setAttribute("aria-label", "Animation detail");
-    offer.append(el("div", "margin:0 0 6px", "Animation looks choppy. Try less detail?"));
+    offer.setAttribute("aria-label", say("Animation detail"));
+    offer.append(el("div", "margin:0 0 6px", say("Animation looks choppy. Try less detail?")));
     const row = el("div", "display:flex;align-items:center;gap:12px;white-space:nowrap");
     const name = "ef-detail-" + Math.random().toString(36).slice(2);
     for (const level of ["high", "medium", "low"]) {
       const option = el("label", "display:flex;align-items:center;gap:5px;cursor:pointer");
       const radio = el("input", "margin:0;accent-color:#f1f1f1;width:15px;height:15px");
       Object.assign(radio, { type: "radio", name, value: level, checked: level === "medium" });
-      option.append(radio, LEVELS[level].label);
+      option.append(radio, say(LEVELS[level].label));
       row.append(option);
     }
     const ok = el("button", "margin-left:4px;border:0;border-radius:12px;padding:5px 16px;"
@@ -2277,14 +2279,15 @@ export class EnergyFlowView {
       + "text-align:left;box-shadow:0 3px 14px rgba(0,0,0,.45);display:flex;align-items:center;gap:12px";
     hint.setAttribute("role", "note");
     const text = document.createElement("div");
-    const path = motionSettingsPath(navigator.userAgent, navigator.platform, navigator.maxTouchPoints);
+    const path = theLocale().language === "en" && motionSettingsPath(navigator.userAgent, navigator.platform, navigator.maxTouchPoints);
     const where = document.createElement("b");
-    where.textContent = path || "your device's accessibility settings";
+    where.textContent = path || say("your device's accessibility settings");
     where.style.fontWeight = "600";
-    text.append("Energy pulses are paused because Reduce Motion is on. To see them move, turn it off in ", where, ".");
+    const [before, after] = say("Energy pulses are paused because Reduce Motion is on. To see them move, turn it off in {where}.").split("{where}");
+    text.append(before, where, after);
     const ok = document.createElement("button");
     ok.type = "button";
-    ok.textContent = "Got it";
+    ok.textContent = say("Got it");
     ok.style.cssText = "flex:none;border:0;border-radius:12px;padding:5px 14px;font:inherit;font-weight:600;"
       + "cursor:pointer;background:#f1f1f1;color:#111";
     hint.append(text, ok);
@@ -2540,7 +2543,7 @@ export class EnergyFlowView {
     this.attr(phase, "transform", `rotate(${moon.tilt})`);
     this.attr(this.part("ef-moon-halo"), "opacity", .3 * fraction ** .65);
     const title = this.part("ef-moon-title");
-    const label = `Moon, ${Math.round(fraction * 100)}% illuminated`;
+    const label = say("Moon, {percent} illuminated", { percent: `${Math.round(fraction * 100)}%` });
     if (title.textContent !== label) title.textContent = label;
   }
 
@@ -2579,7 +2582,7 @@ export class EnergyFlowView {
     }
     this.text("ef-solar", kw(missing(state.solar) ? null : Math.max(0, state.solar)), !solar);
     this.text("ef-home", kw(home), !flow(home));
-    this.text("ef-grid", outage ? "Grid outage" : offgrid ? "Off-grid" : kw(gridPower), !grid && !offgrid);
+    this.text("ef-grid", outage ? say("Grid outage") : offgrid ? say("Off-grid") : kw(gridPower), !grid && !offgrid);
     // The garage is on or off in the config: on, its shutter is up and the car shows, charging or not. The EV label
     // shows whenever there is a power or charge reading for the car (0 kW still shows its charge), the garage shut
     // too: then it points at the door.
@@ -2746,7 +2749,7 @@ export class EnergyFlowView {
         row.className = "ef-extra";
         if (e.entity) row.dataset.entity = e.entity;
         name.className = "ef-extra-name";
-        name.textContent = String(e.name ?? "").toUpperCase();
+        name.textContent = capitals(e.name);
         name.title = String(e.name ?? "");
         value.className = "ef-extra-val";
         row.append(name, value);
