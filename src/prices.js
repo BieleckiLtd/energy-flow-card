@@ -1,6 +1,6 @@
 // The price of electricity for the grid's daily chart: what a kWh from the grid costs and what one sent to it earns.
-// Buying and selling each have a type of their own: dynamic, fixed, by the hour (tou), by the season too (seasonal), or
-// off. For a dynamic one a source gives the price of any day, straight from a public API or from a sensor in Home
+// Buying and selling each have a type of their own: dynamic, fixed, by the hour (tou), or off. Either may have periods:
+// months of the year, or everything from a date on, with a price of any type of their own. For a dynamic one a source gives the price of any day, straight from a public API or from a sensor in Home
 // Assistant, and a formula of your own (price x multiplier + fee, which may go by the hour too) turns it into what you
 // pay or get. Both take the same source, unless selling has one of its own.
 // Times are epoch seconds, a row is [start, end, price].
@@ -317,19 +317,21 @@ const priceMinute = (v, otherwise) => {
   const at = /^(\d{1,2}):(\d{2})/.exec(v ?? "");
   return at ? at[1] * 60 + Number(at[2]) : otherwise;
 };
+// "10-3" is October to March: an end before its start is past New Year. Without months it is all year.
+const priceMonths = (v) => { const [from = 1, to = from] = String(v ?? "").match(/\d+/g)?.map(Number) || [1, 12]; return { from, to }; };
+const priceInMonths = ({ from, to }, month) => from <= to ? month >= from && month <= to : month >= from || month <= to;
+const priceDate = (v) => (v instanceof Date ? v.toISOString() : String(v ?? "")).match(/\d{4}-\d\d-\d\d/)?.[0] || "";  // YAML makes a Date of it
 function priceTimes(rows) {
-  return (Array.isArray(rows) ? rows : []).map(row => {
-    const [from = 1, to = from] = String(row?.months ?? "").match(/\d+/g)?.map(Number) || [1, 12];
-    return { from, to, days: row?.days, start: priceMinute(row?.start, 0), end: priceMinute(row?.end, 1440), price: priceNumber(row?.price ?? row?.fee, null) };
-  }).filter(row => row.price !== null);
+  return (Array.isArray(rows) ? rows : []).map(row => ({ ...priceMonths(row?.months), days: row?.days, start: priceMinute(row?.start, 0),
+    end: priceMinute(row?.end, 1440), price: priceNumber(row?.price ?? row?.fee, null) })).filter(row => row.price !== null);
 }
 // The prices from start to end by the clock here: the first row that fits an hour sets its price, `base` is for the rest.
-// An end before its start is past midnight or New Year.
+// An end before its start is past midnight.
 export function priceTimetable(rows, base, start, end) {
   const out = [];
   for (let at = start; at < end; at += 300) {
     const d = new Date(at * 1000), minute = d.getHours() * 60 + d.getMinutes(), month = d.getMonth() + 1, weekend = d.getDay() % 6 === 0;
-    const row = rows.find(r => (r.from <= r.to ? month >= r.from && month <= r.to : month >= r.from || month <= r.to) &&
+    const row = rows.find(r => priceInMonths(r, month) &&
       (r.days === "workdays" ? !weekend : r.days === "weekend" ? weekend : true) &&
       (r.start < r.end ? minute >= r.start && minute < r.end : minute >= r.start || minute < r.end));
     const price = row ? row.price : base, last = out.at(-1), until = Math.min(end, at + 300);
@@ -353,17 +355,33 @@ export function normalizePrices(config) {
   if (!config || typeof config !== "object") return null;
   const main = priceSource(config), own = config.sell_from?.source ? priceSource(config.sell_from) : main;
   const side = (name, from) => {
-    const fixed = priceNumber(config[name + "_fixed"], null);
-    let type = config[name] === false ? "off" : String(config[name] ?? "").trim() || (fixed !== null ? "fixed" : "dynamic");
-    const rows = priceTimes(config[name + "_times"]).map(row => type === "seasonal" ? row : { ...row, from: 1, to: 12 });
-    const known = { dynamic: from, fixed: fixed !== null, tou: rows.length || fixed !== null, seasonal: rows.length || fixed !== null };
-    if (!known[type]) type = "off";
-    return { type, fixed, rows, from, times: priceNumber(config[name + "_multiplier"], 1), plus: priceNumber(config[name + "_offset"], 0),
-      fees: priceTimes(config[name + "_fees"]), least: config[name + "_zero_floor"] === true ? 0 : -Infinity };
+    const of = (key) => config[`${name}_${key}`];
+    const plan = (p) => {
+      const fixed = priceNumber(p.price, null), rows = priceTimes(p.times), clocked = rows.length || fixed !== null;
+      let type = p.type === false ? "off" : String(p.type ?? "").trim() || (rows.length ? "tou" : fixed !== null ? "fixed" : "dynamic");
+      if (type === "seasonal") type = "tou";  // its name in 0.17, whose times had the months
+      if (!{ dynamic: from, fixed: fixed !== null, tou: clocked }[type]) type = "off";
+      return { ...priceMonths(p.months), since: priceDate(p.since), type, fixed, rows, times: priceNumber(p.multiplier, 1), plus: priceNumber(p.offset, 0),
+        fees: priceTimes(p.fees), least: p.zero_floor === true ? 0 : -Infinity };
+    };
+    // What a period leaves out of its formula is as at any other time.
+    const formula = Object.fromEntries(["multiplier", "offset", "fees", "zero_floor"].map(key => [key, of(key)]));
+    const usual = plan({ ...formula, type: config[name], price: of("fixed"), times: of("times") });
+    const periods = (Array.isArray(of("periods")) ? of("periods") : []).filter(p => p && typeof p === "object")
+      .map(p => plan({ ...formula, ...Object.fromEntries(Object.entries(p).filter(([, v]) => v != null && v !== "")) }));
+    // Those with a date in its order, after those without one: the last that fits a day holds.
+    periods.sort((a, b) => a.since < b.since ? -1 : a.since > b.since ? 1 : 0);
+    return { from, plans: config[name] === false || config[name] === "off" ? [] : [usual, ...periods] };
   };
   const buy = side("buy", main), sell = side("sell", own);
-  if (buy.type === "off" && sell.type === "off") return null;
+  if ([...buy.plans, ...sell.plans].every(p => p.type === "off")) return null;
   return { currency: String(config.currency ?? "").trim().toUpperCase(), buy, sell };
+}
+
+// What holds on the day of `start`.
+function pricePlan({ plans }, start) {
+  const day = priceDay(start), month = Number(day.slice(5, 7));
+  return plans.filter(p => p.since <= day && priceInMonths(p, month)).at(-1) || { type: "off" };
 }
 
 // A reader of one day's prices, (start, end) => { currency, buy, sell }, or null when the config is not enough for one.
@@ -372,11 +390,12 @@ export function normalizePrices(config) {
 export function createPrices(config, { get = priceGet, hass = () => null } = {}) {
   const c = normalizePrices(config);
   if (!c) return null;
-  const sides = [c.buy, c.sell], dynamic = sides.filter(s => s.type === "dynamic");
   const shared = c.buy.from === c.sell.from;
-  // Without a dynamic price a source is only asked for its currency, when none is given.
-  const asked = [...new Set(dynamic.length ? dynamic.map(s => s.from) : c.currency || !c.buy.from ? [] : [c.buy.from])];
   return async (start, end) => {
+    const plans = { buy: pricePlan(c.buy, start), sell: pricePlan(c.sell, start) };
+    const dynamic = ["buy", "sell"].filter(name => plans[name].type === "dynamic");
+    // Without a dynamic price a source is only asked for its currency, when none is given.
+    const asked = [...new Set(dynamic.length ? dynamic.map(name => c[name].from) : c.currency || !c.buy.from ? [] : [c.buy.from])];
     const read = async (from) => {
       const own = !shared && from === c.sell.from ? (url, options) => get(url, { ...options, sell: true }) : get;
       const got = await PRICE_SOURCES[from.source].read(from, start, end, { get: own, hass: hass() }), { currency, scale } = priceUnit(got.unit);
@@ -395,7 +414,7 @@ export function createPrices(config, { get = priceGet, hass = () => null } = {})
       if (!f.rate) throw new Error(`Prices: no exchange rate from ${f.currency} to ${currency}`);
     }
     const side = (name) => {
-      const { type, fixed, rows, from, times, plus, fees, least } = c[name];
+      const { type, fixed, rows, times, plus, fees, least } = plans[name], { from } = c[name];
       if (type === "off") return [];
       if (type === "fixed") return [[start, end, fixed]];
       if (type !== "dynamic") return priceTimetable(rows, fixed, start, end);

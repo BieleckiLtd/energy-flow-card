@@ -960,7 +960,16 @@ export class EnergyFlowCard extends HTMLElement {
     const times = (name, value, label) => ({ name, selector: { object: { multiple: true, label_field: "start", description_field: value, fields: {
       start: { label: "From", selector: time }, end: { label: "To", selector: time },
       days: { label: "Days", selector: { select: { mode: "dropdown", options: [{ value: "all", label: "Every day" }, { value: "workdays", label: "Monday to Friday" }, { value: "weekend", label: "Weekends" }] } } },
-      months: { label: "Months, such as 10-3", selector: text }, [value]: { label, required: true, selector: number } } } } });
+      [value]: { label, required: true, selector: number } } } } });
+    const types = [["dynamic", "Dynamic: follows a price source"], ["fixed", "Fixed: one price"], ["tou", "Time-of-use: by the hour"], ["off", "Don't show"]];
+    const inside = ({ name, selector }, label) => [name, { label, selector }];
+    const periods = (name) => ({ name, selector: { object: { multiple: true, label_field: "type", description_field: "months", fields: Object.fromEntries([
+      ["months", { label: "Months, such as 10-3 for October to March", selector: text }],
+      ["since", { label: "Starting on a date (without months: for good)", selector: { date: {} } }],
+      inside(choice("type", types), "Price type"), ["price", { label: LABELS.buy_fixed, selector: number }],
+      inside(times("times", "price", "Price per kWh"), LABELS.buy_times),
+      ["multiplier", { label: LABELS.buy_multiplier, selector: number }], ["offset", { label: LABELS.buy_offset, selector: number }],
+      inside(times("fees", "fee", "Fee per kWh"), LABELS.buy_fees)]) } } });
     const more = (title, schema) => ({ type: "expandable", name: "", flatten: true, title, schema });
     const source = [choice("source", Object.entries(PRICE_SOURCES).filter(([, s]) => !s.server).map(([value, s]) => [value, s.name])),
       choice("zone", named(PRICE_ZONES)),
@@ -1014,13 +1023,12 @@ export class EnergyFlowCard extends HTMLElement {
           { name: "voltage", selector: { entity: { domain: "sensor", device_class: "voltage" } } },
           { name: "invert", selector: { boolean: {} } }, { name: "name", selector: text }, color("color")] },
         { type: "expandable", name: "prices", title: "Energy prices (in the daily charts)", schema: [
-          ...["buy", "sell"].map(side => choice(side, [["dynamic", "Dynamic: the source's price"], ["fixed", "Fixed: one price"], ["tou", "Time-of-use: by the hour"],
-            ["seasonal", "Seasonal: by the month and hour"], ["off", "Don't show"]])),
+          ...["buy", "sell"].map(side => choice(side, types)),
           ...source,
           ...["buy", "sell"].map(side => more(side === "buy" ? "From grid: what you pay" : "To grid: what you get", [
             ...["multiplier", "offset"].map(name => ({ name: `${side}_${name}`, selector: number })), times(`${side}_fees`, "fee", "Fee per kWh"),
             ...(side === "sell" ? [{ name: "sell_zero_floor", default: false, selector: { boolean: {} } }] : []),
-            { name: `${side}_fixed`, selector: number }, times(`${side}_times`, "price", "Price per kWh"),
+            { name: `${side}_fixed`, selector: number }, times(`${side}_times`, "price", "Price per kWh"), periods(`${side}_periods`),
             ...(side === "sell" ? [{ type: "expandable", name: "sell_from", title: "Dynamic: a source of its own (without one, the same)", schema: source }] : [])])),
           { name: "currency", selector: text }] },
         { type: "expandable", name: "home", title: "Home", schema: [
@@ -1069,7 +1077,8 @@ const LABELS = {
   key: "API key or token", product: "Tariff's product code (UK suppliers), or PG&E's rate", sell_product: "Export tariff's product code (UK suppliers)",
   grid: "Grid operator (Grid Status)", location: "Pricing location (Grid Status), or PG&E's circuit", url: "Address of your own API", unit: "Its unit, such as EUR/MWh",
   currency: "Currency, such as PLN (without one, the country's)", resolution: "A price for", buy_multiplier: "Dynamic: multiplier", buy_offset: "Dynamic: fixed fee per kWh",
-  buy: "From grid", sell: "To grid", buy_times: "Time-of-use or seasonal: the times and their prices", sell_times: "Time-of-use or seasonal: the times and their prices",
+  buy: "From grid", sell: "To grid", buy_times: "Time-of-use: the times and their prices", sell_times: "Time-of-use: the times and their prices",
+  buy_periods: "Seasons, or a new price from a date", sell_periods: "Seasons, or a new price from a date",
   buy_fees: "Dynamic: fees that go by the hour", sell_fees: "Dynamic: fees that go by the hour",
   buy_fixed: "Fixed price, or the price at any other time", sell_multiplier: "Dynamic: multiplier", sell_offset: "Dynamic: fixed fee per kWh", sell_fixed: "Fixed price, or the price at any other time", sell_zero_floor: "Dynamic: never below zero",
   daily_charts: "Daily charts", language: "Language",
@@ -1088,6 +1097,8 @@ const HELPERS = {
   buy_offset: "Network fees and the seller's margin, in the currency's main unit: 0.05 is 5 cents or 5p. A negative one is taken off.",
   buy_fees: "Such as a network fee by the time of day, instead of the fixed one. The first line that fits an hour sets its fee.",
   buy_times: "The first line that fits an hour sets its price.", sell_times: "The first line that fits an hour sets its price.",
+  buy_periods: "A price of any type for some months of the year, or from a date on. For a dynamic one, what you leave empty is as above.",
+  sell_periods: "A price of any type for some months of the year, or from a date on. For a dynamic one, what you leave empty is as above.",
   sell_zero_floor: "For a contract that pays nothing, rather than charging you, when the price is negative.",
   url: "Answers with JSON: a list of { start, price } or { start, buy, sell }. {date}, {start}, {end} and {key} are filled in.",
   daily_charts: "Show daily energy history in the 3D scene. Tap a chart to enlarge it, hold to inspect or swipe to change day.",

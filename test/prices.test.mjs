@@ -140,7 +140,7 @@ test("nothing is drawn until a source has what it needs", () => {
   assert.equal(createPrices({ source: "nope" }), null);
   assert.equal(createPrices({ source: "spot" }), null);
   assert.equal(createPrices({ source: "tibber", key: " " }), null);
-  assert.equal(normalizePrices({ source: "pse", buy_multiplier: "" }).buy.times, 1);
+  assert.equal(normalizePrices({ source: "pse", buy_multiplier: "" }).buy.plans[0].times, 1);
 });
 
 test("every country of the EU with an hourly market has a zone", () => {
@@ -183,11 +183,35 @@ test("buying and selling each have a type of their own, and need no source witho
 
 test("a price by the clock: working days, over midnight, over New Year, the first line first", async () => {
   const winter = [{ months: "10-3", days: "workdays", start: "15:00", end: "21:00", price: 2 }, { days: "workdays", start: "06:00:00", end: "13:00", price: 1 }, { start: 1320, end: "06:00", price: .5 }];
-  const read = (y, m, d, type = "seasonal") => createPrices({ buy: type, buy_fixed: .8, buy_times: winter, sell: "off", currency: "PLN" })(local(y, m, d), local(y, m, d + 1)).then(day => clock(day.buy));
+  const read = (y, m, d, type = "tou") => createPrices({ buy: type, buy_fixed: .8, buy_times: winter, sell: "off", currency: "PLN" })(local(y, m, d), local(y, m, d + 1)).then(day => clock(day.buy));
   assert.deepEqual(await read(2026, 1, 14), ["00:00-06:00 0.5", "06:00-13:00 1", "13:00-15:00 0.8", "15:00-21:00 2", "21:00-22:00 0.8", "22:00-00:00 0.5"]);
   assert.deepEqual(await read(2026, 7, 15), ["00:00-06:00 0.5", "06:00-13:00 1", "13:00-22:00 0.8", "22:00-00:00 0.5"]);
   assert.deepEqual(await read(2026, 1, 17), ["00:00-06:00 0.5", "06:00-22:00 0.8", "22:00-00:00 0.5"]);
-  assert.deepEqual((await read(2026, 7, 15, "tou"))[3], "15:00-21:00 2");  // months are only for a seasonal one
+  assert.deepEqual(await read(2026, 1, 14, "seasonal"), await read(2026, 1, 14));  // its name in 0.17
+});
+
+test("a season has a price of any type, and so has everything from a date on", async () => {
+  const pse = "https://api.raporty.pse.pl", noon = (y, m, d) => iso(local(y, m, d, 12, 15)).replace("T", " ").slice(0, 19);
+  const read = async (config, y, m, d) => {
+    const { get, asked } = answers({ [pse]: { value: [{ dtime_utc: noon(y, m, d), rce_pln: 400 }] } });
+    const day = await createPrices({ currency: "PLN", source: "pse", resolution: 15, sell: "off", ...config }, { get })(local(y, m, d), local(y, m, d + 1));
+    return [clock(day.buy.length ? day.buy : day.sell), asked.length > 0];
+  };
+  // By the hour in January and February, else dynamic; the source is only asked when its prices are wanted.
+  const winter = { buy: "dynamic", buy_multiplier: 2, buy_offset: .1, buy_periods: [{ months: "1-2", type: "tou", price: .5, times: [{ start: "15:00", end: "21:00", price: 1.5 }] }] };
+  assert.deepEqual(await read(winter, 2026, 2, 28), [["00:00-15:00 0.5", "15:00-21:00 1.5", "21:00-00:00 0.5"], false]);
+  assert.deepEqual(await read(winter, 2026, 3, 1), [["12:00-12:15 0.9"], true]);
+  // The other way round: a formula of its own, and what it leaves out is as at any other time.
+  const summer = { buy: "fixed", buy_fixed: .8, buy_multiplier: 2, buy_offset: .1, buy_periods: [{ months: "4-9", type: "dynamic", offset: .3 }] };
+  assert.deepEqual((await read(summer, 2026, 4, 1))[0], ["12:00-12:15 1.1"]);
+  assert.deepEqual((await read(summer, 2026, 10, 1))[0], ["00:00-00:00 0.8"]);
+  // Rates that change on a date, in any order; a season with a date starts with the first of its months after it.
+  const dated = { buy: "off", sell: "fixed", sell_fixed: .13, sell_periods: [{ since: "2027-04-01", price: .14 }, { since: new Date("2027-01-01"), price: .135 }, { since: "2027-06-01", months: "7", type: "off" }] };
+  for (const [y, m, d, want] of [[2026, 12, 31, .13], [2027, 1, 1, .135], [2027, 3, 31, .135], [2027, 4, 1, .14], [2027, 8, 1, .14]]) assert.deepEqual((await read(dated, y, m, d))[0], ["00:00-00:00 " + want]);
+  assert.deepEqual((await read(dated, 2027, 7, 1))[0], []);
+  // A side that is off stays off, and one with nothing but a period still has that.
+  assert.equal(createPrices({ buy: "off", buy_periods: [{ months: "1", price: 1 }], sell: "off" }), null);
+  assert.ok(createPrices({ buy_periods: [{ months: "1", price: 1 }], sell: "off" }));
 });
 
 test("a dynamic price has fees by the hour on top, before the floor and the hour's average", async () => {

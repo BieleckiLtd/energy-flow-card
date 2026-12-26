@@ -98,18 +98,39 @@ prices:
   sell_offset: -0.02      # you get: the same formula for what you sell
 ```
 
-In the options, `buy` is what you import from the grid and `sell` what you export to it. Each has a type: `dynamic` (the source's price, as above), `fixed`, `tou`, `seasonal` or `off` (no line). Without a dynamic one, no `source` is needed:
+In the options, `buy` is what you import from the grid and `sell` what you export to it. Each has a type: `dynamic` (follows a price source, as above), `fixed`, `tou` (time-of-use: by the hour) or `off` (no line). Without a dynamic one, no `source` is needed:
 
 ```yaml
 prices:
   currency: PLN
-  buy: seasonal           # tou is the same without the months
+  buy: tou
   buy_fixed: 0.65         # at any other time
   buy_times:              # the first line that fits an hour sets its price
-    - { months: 10-3, days: workdays, start: "15:00", end: "21:00", price: 1.20 }
+    - { days: workdays, start: "15:00", end: "21:00", price: 1.20 }
     - { days: workdays, start: "06:00", end: "13:00", price: 1.05 }
   sell: fixed
   sell_fixed: 0.30
+```
+
+A season, or a new price from a date on, is a period with a type of its own. Here the import rate is time-of-use in January and February and dynamic for the rest of the year, and the export rate goes up on 1 January:
+
+```yaml
+prices:
+  source: spot
+  zone: PL
+  buy: dynamic
+  buy_multiplier: 1.23
+  buy_offset: 0.45
+  buy_periods:
+    - months: 1-2
+      type: tou
+      price: 0.65         # at any other time
+      times:
+        - { start: "15:00", end: "21:00", price: 1.20 }
+  sell: fixed
+  sell_fixed: 0.30
+  sell_periods:
+    - { since: 2027-01-01, type: fixed, price: 0.35 }
 ```
 
 A fee that goes by the hour, such as a network tariff, is added to a dynamic price with `buy_fees`: the same list, with `fee` instead of `price`. If the export rate is dynamic too but follows another market, give it a source of its own with `sell_from`:
@@ -146,9 +167,10 @@ prices:
 | Option | Notes |
 | --- | --- |
 | `buy_multiplier`, `buy_offset`, `sell_multiplier`, `sell_offset` | Price × multiplier + offset. Offsets are in the currency's main unit per kWh: `0.05` is 5 cents or 5p. |
-| `buy_fixed`, `sell_fixed` | The `fixed` price, such as a fixed export rate. With `tou` and `seasonal`: the price at any other time. |
-| `buy_times`, `sell_times` | For `tou` and `seasonal`: a list of `price` with `start` and `end` (`"22:00"` to `"06:00"` is overnight), `days` (`all`, `workdays` for Monday to Friday, `weekend`) and, for `seasonal`, `months` (`10-3` is October to March). Hours are the device's. Public holidays count as the weekday they fall on. |
-| `buy_fees`, `sell_fees` | For `dynamic`: a list of `fee` with `start`, `end`, `days` and `months` as above. The offset is the fee at any other time. |
+| `buy_fixed`, `sell_fixed` | The `fixed` price, such as a fixed export rate. With `tou`: the price at any other time. |
+| `buy_times`, `sell_times` | For `tou`: a list of `price` with `start` and `end` (`"22:00"` to `"06:00"` is overnight) and `days` (`all`, `workdays` for Monday to Friday, `weekend`). Hours are the device's. Public holidays count as the weekday they fall on. |
+| `buy_fees`, `sell_fees` | For `dynamic`: a list of `fee` with `start`, `end` and `days` as above. The offset is the fee at any other time. |
+| `buy_periods`, `sell_periods` | A list of periods, each with `months` (`10-3` is October to March), a date it starts on (`since`) or both, and a `type` with `price`, `times`, or `multiplier`, `offset`, `fees` and `zero_floor`. A dynamic one uses the same source, and what it leaves out of the formula is as at any other time. The last to start of those that fit a day counts. |
 | `sell_from` | A `source` only for the export rate, with the options that go with it (`zone`, `entity`, `key`, `resolution`...). Without it: the same source. |
 | `sell_zero_floor` | `true` if your contract pays nothing, rather than charging you, when the price is negative (as Polish net-billing usually does). Default `false`. |
 | `currency` | A three-letter code. Prices are converted at the European Central Bank's rate of the day. |
