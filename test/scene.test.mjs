@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ANCHORS, arcFor, beatTints, body, flowAnimator, houseRuns, newLook, orient, pace, project, RAIN_SLANT, skyPoint, SNOW_DRIFT, tapOutlines, windAim, windDrive, uniforms } from "../src/scene/scene.js";
+import { ANCHORS, arcFor, beatTints, body, flowAnimator, frostLight, houseRuns, newLook, orient, pace, project, RAIN_SLANT, skyPoint, SNOW_DRIFT, tapOutlines, windAim, windDrive, uniforms } from "../src/scene/scene.js";
 import { windPush, windStorm } from "../src/gpu-layer.js";
 import { shadowVertex } from "../src/scene/shaders.js";
 import { finishes, firMesh, garageBay, houseMesh, panelHeight, shutterPose } from "../src/scene/model.js";
@@ -363,4 +363,25 @@ test("only a new look dissolves: other weather, light or dark, or a leap of the 
   assert.equal(newLook(state, { sky: sky(-10) }), true);
   assert.equal(newLook(state, { sky: sky(41), solar: 2, light: true, weather: "sunny" }), false);
   assert.equal(newLook(state, {}), false);
+});
+
+test("frost needs a visible light source, including on a freezing night", () => {
+  const v = { size: [1170,1408], width: 10.05, target: [3.55,2.36,0], skyShift: [0,0],
+    sun: 0, flare: 0, disc: [.72,.1], moonlight: 0, moon: [.72,.1,.5,0] };
+  orient(v,45,30);
+  assert.equal(frostLight(v),0,"moon below the horizon");
+  v.moonlight = 1;
+  assert.equal(frostLight(v),1,"clear moon");
+  v.moon[2] = 0;
+  assert.equal(frostLight(v),0,"new moon");
+  v.moon = [.25,.44,.5,0];
+  assert.equal(frostLight(v),0,"behind the roof");
+  v.moon = [.72,.1,.5,0];
+  v.skyShift = [.4,0];
+  assert.equal(frostLight(v),0,"off screen");
+  v.skyShift = [0,0];
+  v.sun = 1;
+  assert.equal(frostLight(v),0,"sun hidden by the roof");
+  v.flare = 1;
+  assert.equal(frostLight(v),1,"clear sun");
 });

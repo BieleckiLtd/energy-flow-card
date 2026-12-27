@@ -229,7 +229,6 @@ export function uniforms(state) {
   const packPulse = [[.48,.915,.634],[.436,.675,1]].map((tint,i) => state.packColours?.["pulse"+(i+1)] ?? tint);
   const sources = { solar: SOLAR_PULSE, b1: packPulse[0], b2: packPulse[1], grid: GRID_PULSE, ev: evTint };
   return {
-    frost: state.frost ?? 0,
     runs: houseRuns(state.fed,[battery1?.power,battery2?.power]),
     ...(sky?.horizon && starView(sky)),
     firGoal: +!!state.festive, festive: +!!state.festive, bulbs: +!!state.bulbs,
@@ -341,11 +340,26 @@ function outside(q, poly) {
 }
 // How much of the Sun's disc shows past the buildings in this frame (0 to 1), in the sky shader's units (the frame's
 // height is 1.204, see sky in shaders.js): its glare and lens flare go as it goes behind a roof.
-export function sunShows(values) {
+export function sunShows(values, disc = values.disc, radius = .035) {
   const [w,h] = values.size, aspect = 1.204*w/h;
-  const sun = [(values.disc[0]+values.skyShift[0])*aspect,values.disc[1]+values.skyShift[1]];
+  const centre = [(disc[0]+values.skyShift[0])*aspect,disc[1]+values.skyShift[1]];
   const at = point => { const [x,y] = project(point,values); return [x*aspect,y*1.204]; };
-  return BUILDINGS.reduce((shows,corners) => shows*smooth(-.035,.035,outside(sun,hull(corners.map(at)))),1);
+  return BUILDINGS.reduce((shows,corners) => shows*smooth(-radius,radius,outside(centre,hull(corners.map(at)))),1);
+}
+
+// Cold glass catches light only from a visible disc. Use the projected roof outline
+// and frame edges for both the halo and the extra panel sheen, without dimming the scene.
+export function frostLight(values) {
+  const { sun, moonlight, moon, disc, skyShift, size } = values;
+  const solar = sun>0;
+  const light = solar ? sun*values.flare : moonlight*smooth(0,.10,moon[2]);
+  if (!light) return 0;
+  const [x,y] = solar ? disc : moon;
+  const radius = solar ? .035 : .028;
+  const u = x+skyShift[0], v = y+skyShift[1];
+  const edge = Math.min(Math.min(u,1-u)*1.204*size[0]/size[1],v,1.204-v);
+  if (edge<=-radius) return 0;
+  return light*smooth(-radius,radius,edge)*(solar ? 1 : sunShows(values,moon,radius));
 }
 
 // The car as a box (metres) for what it hides on the bay wall, and whether a box lies on the ray from a point
@@ -1379,6 +1393,7 @@ export function sceneEngine(canvas, post, init) {
     const resting = [-Math.SQRT1_2*Math.cos(rest),Math.sin(rest),Math.SQRT1_2*Math.cos(rest)];
     values.lift = values.eye.map((v,i) => ELBOW_LIFT*(v-resting[i]));
     values.flare = values.sun>0 ? sunShows(values) : 0;
+    values.frost = state.frost>0 ? state.frost*frostLight(values) : 0;
     values.wallbox = box.at;
     values.lineFade = lineFade(cam.yaw,cam.pitch);
     values.filled = state.fill ? 1 : 0;  // the lying snow fades out towards the frame's foot (shaders.js)

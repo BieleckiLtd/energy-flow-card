@@ -446,7 +446,7 @@ void main() {
     col = nightLight(panel(base*skyTint*.77,n));
     // Measure across the card even when the dashboard extends beyond it.
     if (frost>0. && pass>0.) {
-      float across = (gl_FragCoord.x/size.x-skyShift.x-mix(moon.x,disc.x,day))/box.y;
+      float across = (gl_FragCoord.x/size.x-skyShift.x-(sun>0. ? disc.x : moon.x))/box.y;
       float axis = across*.97+.055*(world.z+2.);
       col += frost*vec3(.125,.211,.29)*exp(-sq(axis*8.5))*(.48+.52*noiseAt(world.xz*6.));
     }

@@ -223,11 +223,11 @@ vec3 sky(vec2 p, float aspect, bool camera) {
   }
   // The ice halo follows the visible disc. Keep it out of the reflected sky:
   // the panels have their own highlight, independent of the halo's strength.
-  if (camera && frost>0. && (sun>0. || moonlight>0.)) {
+  if (camera && frost>0.) {
     bool solar = sun>0.;
     float radius = length((p-(solar ? disc : moon.xy))*vec2(aspect,1.));
     float arcIce = radius-(solar ? .186 : .102);
-    float intensity = frost*(solar ? .50*sun : .25*moonlight);
+    float intensity = frost*(solar ? .50 : .25);
     vec3 prismatic = exp(-pow(abs((vec3(arcIce)+vec3(.003,0.,-.003))*125.),vec3(2.)));
     col += intensity*(.154*prismatic+vec3(.095,.16,.236)*exp(-sq(arcIce*33.))*.59+
       vec3(.094,.15,.227)*exp(-radius*8.));
