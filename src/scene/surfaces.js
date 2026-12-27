@@ -444,6 +444,19 @@ void main() {
   if (light>.5) col = mix(col,vec3(.80)+.18*(1.-exp(-max(col-.80,0.)*5.55)),step(.80,col));
   if (mat==M_glass) {
     col = nightLight(panel(base*skyTint*.77,n));
+    // Frost creeps in from each panel's edges, in feathers and grains, further the colder it gets.
+    if (rime>0.) {
+      vec2 loc = world.xz, u = min(uv,1.-uv);
+      float inset = min(u.x,u.y);
+      float pockets = noiseAt(loc*4.9)+.57*noiseAt(loc*13.);
+      vec2 slant = vec2(loc.x+loc.y*.73,loc.x-loc.y*.73);
+      float feathers = .45*noiseAt(slant*vec2(83.,8.))+.55*noiseAt(slant*vec2(8.,71.));
+      float reach = .009+rime*(.016+.15*sq(max(0.,pockets-.41))+.072*(feathers-.43));
+      float lace = (1.-smoothstep(reach*.25,reach+.017,inset))*(.34+.38*fleck(floor(loc*93.))+.28*feathers);
+      float rim = 1.-smoothstep(.001,.022,inset);
+      col = mix(col,vec3(.76,.89,1.),rime*(.67*lace+.07*rim+.068*noiseAt(loc*4.)));
+      col += rime*lace*iceSparkle(loc,5.)*1.8;
+    }
     // Measure across the card even when the dashboard extends beyond it.
     if (frost>0. && pass>0.) {
       float across = (gl_FragCoord.x/size.x-skyShift.x-(sun>0. ? disc.x : moon.x))/box.y;
@@ -549,10 +562,10 @@ void main() {
     float spill = max(0.,dot(n,normalize(lamp))) * smoothstep(.0,.37,lamp.y);
     col += vec3(1.,.783,.61)*spill*(.28-.183*day)/(.45+dot(lamp,lamp));
   }
-  if (snow>0. && n.y>.45 && (mat<M_shutter || mat>M_indicator) && mat!=M_window) {
+  if (lying>0. && n.y>.45 && (mat<M_shutter || mat>M_indicator) && mat!=M_window) {
     float dust = cloud(world.xz*vec2(1.4,3.2));
     float layer = mat==M_glass ? .76*smoothstep(.59,.81,dust+.22*pow(uv.y,4.)) : .76;
-    col = mix(col,vec3(.81,.857,.93)*skyTint*(.81+.24*dust),layer*snow);
+    col = mix(col,vec3(.81,.857,.93)*skyTint*(.81+.24*dust),layer*lying);
   }
   col = mix(col,vec3(.38,.414,.49)+light*.32,fog*(.12+.28*smoothstep(0.,6.,-world.z)));
   pixel = vec4(mat==M_window || mat==M_door ? col : col+grain()*.012,1.);
@@ -625,7 +638,7 @@ void main() {
     col += (1.-day)*vec3(.065,.08,.1)*tip*reach;
     col += vec3(.17,.106,.034)*leaf.z*max(0.,-n.x)*reach;
     // Catch snow in clumps on the outer fans, leaving shaded needles underneath.
-    if (snow>0.) {
+    if (lying>0.) {
       vec3 skyTint = nightLight(mix(vec3(.66,.737,.916),vec3(1.),day));
       float drift = noiseAt(world.xz*12.+world.y*17.);
       float layer = smoothstep(.77,1.34,.53*drift+.46*n.y+.45*reach+.21*tip);

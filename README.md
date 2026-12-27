@@ -10,7 +10,7 @@ Animated 3D house card for Home Assistant showing solar, batteries, grid, home a
 
 <img src="https://raw.githubusercontent.com/BieleckiLtd/energy-flow-card/main/assets/weather.webp" width="800" alt="Eight skies over the 3D house, each with its day in charts: sunny noon, summer sunset, partly cloudy, foggy morning, heavy rain, frosty midday, snowy evening and moonlit night">
 
-The sun, moon phases and starfield follow your Home Assistant location, with pointer and device-tilt parallax. Add any `weather.*` entity for clouds, fog, rain, snow, storms, wind and frost (below 3 °C, full at -10 °C). Most installs already have `weather.forecast_home` from Met.no (no API key); otherwise add *Met.no* under Settings → Devices & services.
+The sun, moon phases and starfield follow your Home Assistant location, with pointer and device-tilt parallax. Add any `weather.*` entity for clouds, fog, rain, snow, storms, wind and frost. Snow lies at 0 °C and below; without snow, frost settles on the ground and the panels below 0 °C, fully at -10 °C. Icicles hang from -5 °C. Most installs already have `weather.forecast_home` from Met.no (no API key); otherwise add *Met.no* under Settings → Devices & services.
 
 <img src="https://raw.githubusercontent.com/BieleckiLtd/energy-flow-card/main/assets/popups.webp" width="800" alt="Details popups over the 3D house and charts: solar today vs forecast, home use, battery power and charge, and weather with expected solar">
 

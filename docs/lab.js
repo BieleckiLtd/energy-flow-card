@@ -351,8 +351,8 @@
   });
   function setWeather(kind) {
     take();
-    // The temperature follows where it would make no sense: snow melts, rain freezes.
-    const now = house.temperatureAt(hour()), to = kind === "snow" && now > 1 ? -2 : ["drizzle", "rain", "heavy", "storm"].includes(kind) && now < 2 ? 8 : now;
+    // The temperature follows where it would make no sense: snow does not lie above 0 °C, rain freezes.
+    const now = house.temperatureAt(hour()), to = kind === "snow" && now > 0 ? -2 : ["drizzle", "rain", "heavy", "storm"].includes(kind) && now < 2 ? 8 : now;
     state.sky = [[0, kind]];
     state.temp = state.temp.map((t) => t + to - now);
     render();

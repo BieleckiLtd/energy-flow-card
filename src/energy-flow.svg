@@ -263,9 +263,9 @@
 @media (prefers-reduced-motion:reduce){:is(#ef-shutter-slide,#ef-shutter-shade,#ef-ev-lead,#ef-ev-label){transition:none!important}}
 .ef-garage-lamp{opacity:calc(.5 + .5 * var(--ef-darkness,0));transition:opacity .65s ease-out}
 .ef-ev-led{fill:#3ddc97}
-/* Residual snow: shown only while it snows, dimmer at night. */
+/* Residual snow: shown only while it snows and lies (.ef-thaw: above 0 °C it melts), dimmer at night. */
 .ef-snowcap{fill:#e6ebf1;opacity:0;transition:opacity 1.8s ease}
-.ef[data-weather=snow] .ef-snowcap{opacity:calc(.9 - .45 * var(--ef-darkness,0))}
+.ef[data-weather=snow]:not(.ef-thaw) .ef-snowcap{opacity:calc(.9 - .45 * var(--ef-darkness,0))}
 /* Christmas, 6 December to 6 January: twinkling fairy lights under the eaves and a lit tree behind frosted glass (a picture of a room, its bulbs drawn over it). */
 .ef-xmas{display:none}
 .ef-christmas .ef-xmas{display:inline}
@@ -286,7 +286,7 @@
    an iPhone, so the card draws it with WebGL instead: the still parts (.ef-bake) are rasterized onto a canvas behind
    the picture, which bends them through rising noise on the GPU, and the picture hides its own copies (.ef-baked)
    while everything that moves stays live on top. Below 3 °C hoar frost grows over roofs, panels, wall feet,
-   ground and window corners, fully grown at -10 °C (--ef-frost, 0 to 1). */
+   and window corners, fully grown at -10 °C (--ef-frost, 0 to 1), and on the ground (.ef-rime) below 0 °C. */
 .ef-baked .ef-bake{visibility:hidden}
 .ef-frost{opacity:0;transition:opacity 2.4s ease;pointer-events:none}
 .ef-frosty .ef-frost{opacity:calc(var(--ef-frost,1) * (.95 - .4 * var(--ef-darkness,0)))}
@@ -1223,7 +1223,7 @@
   </g>
 </g>
 <!-- frost on the ground, under the house's shadow -->
-<g class="ef-frost"><rect y="860" width="1170" height="548" fill="url(#ef-frost-ground)" filter="url(#ef-frost-rime)"/></g>
+<g class="ef-frost ef-rime"><rect y="860" width="1170" height="548" fill="url(#ef-frost-ground)" filter="url(#ef-frost-rime)"/></g>
 <!-- the house's shadow on the ground -->
 <g id="ef-shadow" class="ef-bake"><polygon points="-100,932.5 290,1071 306,1206 -84,1067.5" fill="url(#ef-sh-g0)"/><polygon points="290,1071 947.5,905 963.5,1040 306,1206" fill="url(#ef-sh-f0)"/><polygon points="-100,932.5 290,1071 334,1206 -56,1067.5" fill="url(#ef-sh-g1)"/><polygon points="290,1071 947.5,905 991.5,1040 334,1206" fill="url(#ef-sh-f1)"/><polygon points="-100,932.5 290,1071 364,1206 -26,1067.5" fill="url(#ef-sh-g2)"/><polygon points="290,1071 947.5,905 1021.5,1040 364,1206" fill="url(#ef-sh-f2)"/></g>
 

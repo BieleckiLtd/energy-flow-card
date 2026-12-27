@@ -76,7 +76,7 @@
           <div class="field" id="weather-field"><span class="label" id="weather-label">Weather</span><div class="chips" id="weather" role="group" aria-labelledby="weather-label"></div></div>
           <div class="field"><label for="temperature">Temperature <output id="temperature-out" for="temperature"></output></label><input id="temperature" type="range" min="-15" max="40" step="1"></div>
           <div class="field"><label for="wind">Wind <output id="wind-out" for="wind"></output></label><input id="wind" type="range" min="0" max="90" step="5"></div>
-          <p class="hint">Frost grows below 3 °C. In a gale, snow becomes a blizzard.</p>
+          <p class="hint">Snow lies at 0 °C and below. With no snow, frost settles on the ground and the panels, most at −10 °C. Icicles hang from −5 °C. In a gale, snow becomes a blizzard.</p>
         </div>
 
         <div class="pane" id="pane-energy" role="tabpanel" aria-labelledby="tab-energy" hidden>
@@ -110,7 +110,7 @@
           <li><h3>Choose your sensors</h3><p>Use the visual editor, or paste this YAML into a Manual card and put your own sensors in.</p></li>
         </ol>
         <details><summary>Without HACS</summary>
-          <p><a href="energy-flow-card.js?v=3085c181ca" download>Download energy-flow-card.js</a> into <code>/config/www/</code>, then add <code>/local/energy-flow-card.js</code> as a JavaScript module under Settings → Dashboards → ⋮ → Resources.</p></details>
+          <p><a href="energy-flow-card.js?v=dce4e31fc0" download>Download energy-flow-card.js</a> into <code>/config/www/</code>, then add <code>/local/energy-flow-card.js</code> as a JavaScript module under Settings → Dashboards → ⋮ → Resources.</p></details>
       </div>
       <div class="yaml">
         <div class="yaml-head"><h3>Your card</h3><button class="button" type="button" data-copy>Copy YAML</button></div>
@@ -132,7 +132,7 @@
   </main>
 
   <script src="demo-hass.js?v=32062b4aea"></script>
-  <script src="energy-flow-card.js?v=3085c181ca"></script>
-  <script src="lab.js?v=d09a1759d9"></script>
+  <script src="energy-flow-card.js?v=dce4e31fc0"></script>
+  <script src="lab.js?v=5b81664d0d"></script>
 </body>
 </html>

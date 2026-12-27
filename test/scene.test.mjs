@@ -363,6 +363,53 @@ test("only a new look dissolves: other weather, light or dark, or a leap of the 
   assert.equal(newLook(state, { sky: sky(-10) }), true);
   assert.equal(newLook(state, { sky: sky(41), solar: 2, light: true, weather: "sunny" }), false);
   assert.equal(newLook(state, {}), false);
+  const snowing = { ...state, weather: "snow", celsius: -1 };
+  assert.equal(newLook(snowing, { celsius: 1 }), true, "the lying snow melts");
+  assert.equal(newLook(snowing, { celsius: -4 }), false);
+  assert.equal(newLook({ ...state, celsius: -1 }, { celsius: 1 }), false, "frost comes and goes by itself");
+});
+
+test("icicles hang from -5 °C, longest at -10 °C, and never while the festive string shows", () => {
+  const ice = (celsius) => +uniforms({ weather: "clear", celsius }).ice.toFixed(2);
+  assert.deepEqual([undefined, null, 3, 0, -4.9].map(ice), [0, 0, 0, 0, 0]);
+  assert.deepEqual([-5, -7.5, -10, -20].map(ice), [.35, .68, 1, 1]);
+  const animate = flowAnimator(), at = (now, bulbs) => {
+    const values = uniforms({ weather: "clear", celsius: -10, bulbs });
+    animate(values, now, false);
+    return values;
+  };
+  assert.equal(at(0, false).icicles, 1);
+  // switched on, the string runs round the gable first: it lights at the eave from 56 of its 192 lights on
+  let gone = null;
+  for (let now = 10; now <= 4000; now += 10) {
+    const { icicles, strandRun: [, head] } = at(now, true);
+    if (icicles === 0) gone ??= head;
+    else assert.ok(head < 56 / 192, `ice at the eave with the string lit to ${head}`);
+  }
+  assert.ok(gone < 56 / 192);
+  // switched off, they come back only once all of it is out
+  let back = false;
+  for (let now = 4010; now <= 9000; now += 10) {
+    const { icicles, strandRun: [tail, head] } = at(now, false);
+    if (tail < head) assert.equal(icicles, 0);
+    back = icicles === 1;
+  }
+  assert.ok(back);
+});
+
+test("snow lies at 0 °C and below, or with no temperature; without it frost grows on the ground and the panels from 0 to -10 °C", () => {
+  const ground = (weather, celsius) => { const { snow, lying, rime } = uniforms({ weather, celsius }); return [snow, lying, +rime.toFixed(2)]; };
+  assert.deepEqual(ground("snow", 4), [1, 0, 0], "it falls and melts");
+  assert.deepEqual(ground("snow", .1), [1, 0, 0]);
+  assert.deepEqual(ground("snow", 0), [1, 1, 0]);
+  assert.deepEqual(ground("snow", -8), [1, 1, 0], "snow covers the frost");
+  assert.deepEqual(ground("snow", null), [1, 1, 0]);
+  assert.deepEqual(ground("clear", undefined), [0, 0, 0]);
+  assert.deepEqual(ground("clear", 2), [0, 0, 0]);
+  assert.deepEqual(ground("clear", 0), [0, 0, 0]);
+  assert.deepEqual(ground("clear", -4), [0, 0, .53]);
+  assert.deepEqual(ground("cloudy", -10), [0, 0, 1]);
+  assert.deepEqual(ground("cloudy", -25), [0, 0, 1]);
 });
 
 test("frost needs a visible light source, including on a freezing night", () => {

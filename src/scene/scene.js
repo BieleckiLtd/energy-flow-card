@@ -1,5 +1,5 @@
 import { houseMesh, firMesh, packFir, FIR_STRIDE, firBase, finishes, garageBay, shutterPose, packFront, packLineY, packs, meterBox, lineGap, chargerX, chargerY, bayWallZ, carZ, GLOW_STRIDE, GLOW_REACH, BOX_CROSS } from "./model.js";
-import { ARC, GHOSTS, screenVertex, environment, optics, shadowVertex, firShadowVertex, depthOnly, stillFragment, pastFragment, cableVertices, bulbCount, strandVertex, strandFragment } from "./shaders.js";
+import { ARC, GHOSTS, screenVertex, environment, optics, shadowVertex, firShadowVertex, depthOnly, stillFragment, pastFragment, cableVertices, bulbCount, strandVertex, strandFragment, ICICLE_STRIDE, icicleMesh, icicleVertex, icicleFragment } from "./shaders.js";
 import { vertex, surface, firVertex, firFragment, FIR_CARD, firCardVertex, firCardFragment, names, glowVertex, glowFragment, bloomVertex, bloomFragment, SOLAR_PULSE, GRID_PULSE } from "./surfaces.js";
 import { cars } from "./cars.js";
 import { carSurface } from "./paintwork.js";
@@ -153,6 +153,8 @@ export function flowAnimator() {
       return [run.tail,run.head];
     }
     values.strandRun = strandRun(!!values.bulbs);
+    // Never together with the lit string: gone before its run gets round to the eave, back once it is all out.
+    values.icicles = ease("icicles", strung(values.strandRun) ? 0 : values.ice, 700);
     function firEase(goal) {
       let track = tracks.get("fir");
       if (!track || still || track.goal!==goal) {
@@ -208,13 +210,25 @@ export function beatTints(from, sources, own) {
   return Array.from({ length: 12 },(_,beat) => tints[beat%tints.length]).flat();
 }
 
-// Whether a change turns the scene to another look, which it dissolves into (turnLook): other weather, light to dark or
-// back, or the sun a good way off where it was. Its slow way over the day is drawn as it goes.
+// Snow lies while it snows at 0 °C or below; above that it melts as it lands. With no temperature known, it lies.
+const snowLies = ({ weather, celsius }) => weather==="snow" && !(celsius>0);
+// Frost on the bare ground and the panels: none at 0 °C, all of it from -10 °C, half by -4 °C. Lying snow covers it.
+const RIME_FULL = -10;
+const rimeOn = state => snowLies(state) ? 0 : saturate((state.celsius ?? 0)/RIME_FULL)**.7;
+// Icicles hang from the eave from -5 °C, the longest at -10 °C.
+const ICE_START = -5;
+const iceOn = ({ celsius }) => celsius!=null && celsius<=ICE_START ? .35+.65*saturate((ICE_START-celsius)/(ICE_START-RIME_FULL)) : 0;
+
+// Whether a change turns the scene to another look, which it dissolves into (turnLook): other weather, snow that comes
+// to lie or melts, light to dark or back, or the sun a good way off where it was. Its slow way over the day is drawn as
+// it goes.
 const LOOK_FADE = 900, SUN_LEAP = 15;  // ms, degrees
 export function newLook(state, patch) {
+  const next = {};
+  for (const key of ["weather","celsius"]) next[key] = patch[key]===undefined ? state[key] : patch[key];
   const changed = (key) => key in patch && patch[key]!==undefined && patch[key]!==state[key];
   const height = (s) => (s?.sun ?? defaults.sky.sun).altitude;
-  return changed("weather") || "light" in patch && !!patch.light!==!!state.light ||
+  return changed("weather") || snowLies(next)!==snowLies(state) || "light" in patch && !!patch.light!==!!state.light ||
     !!patch.sky && Math.abs(height(patch.sky)-height(state.sky))>SUN_LEAP;
 }
 
@@ -229,6 +243,7 @@ export function uniforms(state) {
   const packPulse = [[.48,.915,.634],[.436,.675,1]].map((tint,i) => state.packColours?.["pulse"+(i+1)] ?? tint);
   const sources = { solar: SOLAR_PULSE, b1: packPulse[0], b2: packPulse[1], grid: GRID_PULSE, ev: evTint };
   return {
+    lying: +snowLies(state), rime: rimeOn(state), ice: iceOn(state),
     runs: houseRuns(state.fed,[battery1?.power,battery2?.power]),
     ...(sky?.horizon && starView(sky)),
     firGoal: +!!state.festive, festive: +!!state.festive, bulbs: +!!state.bulbs,
@@ -276,7 +291,7 @@ export function pace(values, detail) {
   return {
     moving: flowing || falling || !low && (values.cover>0 || starry || !!values.bulbs),
     // (snow that the card's own layer draws needs no more here than the glints of what lies)
-    fps: flowing || falling ? fps[0] : starry || values.snow ? fps[1] : fps[2],
+    fps: flowing || falling ? fps[0] : starry || values.lying ? fps[1] : fps[2],
   };
 }
 
@@ -848,7 +863,7 @@ function renderer(gl, { lunar, stars }, routes) {
   // The fir on Low (firCardVertex, surfaces.js): its picture is taken from the real one, anti-aliased, and again only
   // when its light changes or the camera has turned FIR_TURN degrees from where it was taken.
   const FIR_TURN = 2, CARD_SIZE = [320,480];
-  const FIR_LIGHT = ["source","sun","day","light","colours","snow","fog","festive","strandRun"];
+  const FIR_LIGHT = ["source","sun","day","light","colours","lying","fog","festive","strandRun"];
   let card;
   function takeFirCard(shaders, values) {
     if (!card) {
@@ -898,6 +913,29 @@ function renderer(gl, { lunar, stars }, routes) {
     }
     gl.colorMask(true,true,true,true);
     gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+    gl.bindVertexArray(null);
+    gl.disable(gl.DEPTH_TEST);
+  }
+  let icicles;
+  function drawIcicles(values, pass) {
+    if (!icicles) {
+      const { vertices, indices } = icicleMesh();
+      icicles = { count: indices.length, array: gl.createVertexArray(), program: program(gl,icicleVertex,icicleFragment) };
+      gl.bindVertexArray(icicles.array);
+      gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.STATIC_DRAW);
+      for (const [at,count,from] of [[0,3,0],[1,4,3],[2,1,7]]) {
+        gl.enableVertexAttribArray(at);
+        gl.vertexAttribPointer(at,count,gl.FLOAT,false,4*ICICLE_STRIDE,4*from);
+      }
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,indices,gl.STATIC_DRAW);
+    }
+    values.pass = pass;
+    icicles.program(values);
+    gl.enable(gl.DEPTH_TEST);
+    gl.bindVertexArray(icicles.array);
+    gl.drawElements(gl.TRIANGLES,icicles.count,gl.UNSIGNED_SHORT,0);
     gl.bindVertexArray(null);
     gl.disable(gl.DEPTH_TEST);
   }
@@ -1144,6 +1182,7 @@ function renderer(gl, { lunar, stars }, routes) {
       drawSolid(shaders,values,-1,[0,from],[to,end]);
       shadeFir(shaders,values,-1);
       drawHouse(lines,values,-1,[from,to]);
+      if (values.icicles>0) drawIcicles(values,-1);
       if (strung(values.strandRun)) drawLights(values,rw);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,resolved);
       gl.blitFramebuffer(0,0,rw,rh,0,0,rw,rh,gl.COLOR_BUFFER_BIT,gl.NEAREST);
@@ -1180,6 +1219,7 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.depthFunc(gl.LESS);
     gl.disable(gl.DEPTH_TEST);
     if (flatFir) drawFirCard(values);
+    if (values.icicles>0) drawIcicles(values,1);
     if (strung(values.strandRun)) drawLights(values,w);
     if (keep) keepStill(values,w,h);
     drawMoving();

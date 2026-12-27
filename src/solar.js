@@ -1,5 +1,5 @@
 // Expected solar generation (PVWatts v8 / Perez 1990 / Sandia cell temp / physical glass reflectance)
-// and Open-Meteo weather forecast shaping. Ported directly from FiveArnhemCorner's solar.py & weather.py.
+// and Open-Meteo weather forecast shaping. Ported from the author's own dashboard (solar.py and weather.py).
 import { say, dayText, headline } from "./locale.js";
 
 const SOLAR_ALBEDO = 0.2;
@@ -271,7 +271,7 @@ function ymdPartsDate(ymd) {
   return new Date(y, m - 1, d, 12, 0, 0);
 }
 
-// Build the full weather + solar forecast view matching FiveArnhemCorner's weather.py.
+// Build the full weather + solar forecast view the way that dashboard's weather.py does.
 export function buildWeatherForecast(raw, { windUnit = "kmh", arrays = [], latitude, longitude, panelsLatitude, panelsLongitude } = {}) {
   const tz = raw?.timezone || "";
   const utcOffset = solarNum(raw?.utc_offset_seconds, 0) || 0;

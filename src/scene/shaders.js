@@ -108,7 +108,8 @@ ${solarProjection}
 uniform vec2 size;
 uniform vec3 right, up, eye, target;
 uniform float width, light, day, dusk, duskGlow, sun, clock, wet, snow, fog;
-uniform float frost;
+uniform float frost; // the cold in the air: the halo and the panels' sheen
+uniform float lying, rime; // snow lying on what faces up, and frost on the bare ground and the panels (scene.js)
 uniform vec4 box;
 uniform float flare; // how much of the Sun's disc shows past the buildings: its glare and lens flare go with it
 uniform float lineFade; // the power lines (and their painted shade) fade out as the camera turns far from rest
@@ -147,6 +148,23 @@ float grain() {
 }
 float sq(float x) { return x*x; }
 float glow(vec2 p) { return exp(-dot(p,p)); }
+float fleck(vec2 p) {
+  vec3 v = fract(p.xyx*vec3(.1031,.11369,.13787));
+  v += dot(v,v.yzx+19.19);
+  return fract((v.x+v.y)*v.z);
+}
+// Frost crystals that catch the light: sparse flashes that stay where they are on what they lie on (p in metres, so
+// many cells to the metre). Not on Low.
+float iceSparkle(vec2 p, float scale) {
+#if DETAIL < 2
+  vec2 t = p*scale, d = abs(fract(t)-.5);
+  float key = fleck(floor(t)+124.8);
+  float flash = pow(max(0.,cos(37.*key+clock*(1.34+key*.85))),14.);
+  return smoothstep(.79,.97,key)*flash*(exp(-dot(d,d)*125.)+.29*exp(-min(d.x,d.y)*38.-length(d)*4.));
+#else
+  return 0.;
+#endif
+}
 `;
 
 // A panoramic sky shared by the backdrop and the materials, on the sky arc (ARC
@@ -302,7 +320,7 @@ float drifted(vec2 p) {
   return h;
 }
 
-// Snow lying on the ground (while it snows), over the bare ground's colour. Shaded as the house is, by the sky's fill
+// Snow lying on the ground (while it snows and freezes), over the bare ground's colour. Shaded as the house is, by the sky's fill
 // (brightest from up and to the left, surfaces.js) and the Sun where it reaches, so its low swells and banks just
 // read; the hollows go a little cooler. Close in under the eaves and under the fir it lies thin, the ground showing in
 // patches. Through the window the room's lamp throws a warm pool on it after dark, the glazing bars' shadows in it.
@@ -339,7 +357,7 @@ vec3 snowCover(vec3 p, vec3 bare, float nearWall, float occlusion) {
     float pool = inside.x*inside.y*bars.x*bars.y*ray.y*ray.y/pow(dot(ray,ray),1.5);
     col += vec3(1.,.66,.36)*pool*(1.-day)*mix(1.5,.5,light);
   }
-  float lying = mix(.42,1.,cover);
+  float hidden = mix(.42,1.,cover);
 #if DETAIL < 2
   vec2 cells = p.xz*34., cell = floor(cells);
   vec2 at = .2+.6*vec2(hash(cell+17.3),hash(cell+31.7));
@@ -350,7 +368,7 @@ vec3 snowCover(vec3 p, vec3 bare, float nearWall, float occlusion) {
   float glint = step(.92,hash(cell))*flash*glow(offset*1.1)*size*cover;
   col += mix(vec3(1.,.95,.86),vec3(.82,.92,1.),at.x)*glint*(.26+.22*day+.14*light);
 #endif
-  return mix(bare,col,lying);
+  return mix(bare,col,hidden);
 }
 
 // The mirror is rendered from below the floor. The cone of reflected light
@@ -365,7 +383,7 @@ vec3 floorColour(vec3 p) {
     if (dot(d,d)<FIR_MARKS*FIR_MARKS) col *= 1.-festive*(.56*glow(d*1.65)+.39*glow(d*10.));
   }
   col *= 1.-mix(.28,.12,light)*(1.-foot)*(sun-daylightAt(p));
-  if (snow*(1.-foot)>0.) col = mix(col,snowCover(p,col,nearWall,occlusion),snow*(1.-foot));
+  if (lying*(1.-foot)>0.) col = mix(col,snowCover(p,col,nearWall,occlusion),lying*(1.-foot));
 #if DETAIL < 2  // Low has no mirror
   vec2 uv = gl_FragCoord.xy/size;
   uv.x += wet*.009*(noiseAt(p.xz*vec2(4.,57.))-.5);
@@ -373,9 +391,18 @@ vec3 floorColour(vec3 p) {
   // MIRROR: the mirror's size as a share of High's (scene.js), for the same blur from a smaller one.
   float lod = log2(max((2.45-.42*wet)*MIRROR,footprint*float(textureSize(mirror,0).x)/width));
   vec4 reflected = textureLod(mirror,uv,lod);
-  float amount = (.35+.15*wet)*exp(-nearWall*(.36-.17*wet))*(1.-.84*snow);
+  float amount = (.35+.15*wet)*exp(-nearWall*(.36-.17*wet))*(1.-.84*lying);
   col += (reflected.rgb-base*reflected.a)*amount;
 #endif
+  // Frost on the bare ground: a fine dusting round the house that thins out to nothing a few metres from it, the
+  // polished floor still showing through, and more of it the colder it gets.
+  if (rime>0.) {
+    float grains = fleck(floor(p.xz*98.));
+    float dust = .65*noiseAt(p.xz*3.4)+.35*noiseAt(p.xz*11.);
+    float amount = rime*(1.-foot)*(1.-smoothstep(.55,5.5,nearWall))*(.74+.26*dust)*(.79-.23*exp(-nearWall*3.));
+    col = mix(col,vec3(.719,.817,.947),amount*(.156+.15*dust+.065*grains));
+    col += amount*(.043*(grains-.45)+.98*iceSparkle(p.xz,4.));
+  }
   if (p.z>.17 && p.x>2.7 && p.x<3.5)
     col *= 1.-.47*lineFade*exp(-sq((p.x-3.09)*11.))*(1.-smoothstep(3.,5.1,p.z))
       *(1.-offgrid*(1.-smoothstep(${(gridCut.half-.03).toFixed(3)},${(gridCut.half+.01).toFixed(3)},abs(p.z-${gridCut.z.toFixed(3)}))));
@@ -466,6 +493,81 @@ void main() {
   float halo = exp(-5.5*r*r);
   vec3 warm = mix(vec3(1.,.59,.16),vec3(1.,.96,.81),core);
   pixel = vec4(warm,min(1.,core+.63*halo)*intensity*(1.-.32*fog));
+}`;
+
+// Icicles under the front eave, where the festive string hangs when it is lit (never both: scene.js, flowAnimator), and
+// along the canopy over the door. Slim rods in clusters, a few long ones among many short, none where the solar conduit
+// comes down the wall; more of them and longer the colder it gets (icicles, 0 to 1). Per vertex: the root (3), the angle
+// round it, how far down it, its length and radius (metres), and a number of its own (0 to 1).
+export const ICICLE_STRIDE = 8;
+export function icicleMesh() {
+  const vertices = [], indices = [], sides = 7, rings = 7;
+  let seed = 4711;
+  const chance = () => (seed = seed*16807%2147483647)/2147483647;
+  function icicle(x,y,z,length,radius) {
+    const start = vertices.length/ICICLE_STRIDE, own = chance();
+    for (let r=0; r<=rings; r++) for (let s=0; s<sides; s++)
+      vertices.push(x,y,z,s/sides*Math.PI*2,r/rings,length,radius,own);
+    for (let r=0; r<rings; r++) for (let s=0; s<sides; s++) {
+      const a = start+r*sides+s, b = start+r*sides+(s+1)%sides;
+      indices.push(a,b,b+sides,a,b+sides,a+sides);
+    }
+  }
+  for (let x=-.17; x<7.4; x+=.045+.075*chance()) {
+    if (x>2.62 && x<3.2) continue;
+    const cluster = .5+.5*Math.sin(x*2.1+.8)*Math.sin(x*5.3+2.), k = chance()**1.7;
+    icicle(x,2.302,.168+.012*chance(),.06+.17*cluster+.5*cluster*k,.015+.02*k+.007*cluster);
+  }
+  for (let z=-8; z<-6.66; z+=.06+.08*chance()) icicle(-.295,2.222,z,.04+.2*chance()**1.6,.011+.01*chance());
+  return { vertices: Float32Array.from(vertices), indices: Uint16Array.from(indices) };
+}
+export const icicleVertex = `#version 300 es
+layout(location=0) in vec3 root;
+layout(location=1) in vec4 shape; // angle, down it, length, radius
+layout(location=2) in float own;
+uniform vec3 right, up, eye, target;
+uniform vec2 size;
+uniform float width, pass, icicles;
+out vec3 world, N;
+out vec2 at; // down it, its own number
+void main() {
+  float grown = clamp(icicles*1.45-own*.45,0.,1.), t = shape.y, len = shape.z*grown;
+  // Rippled down its length, as water freezes over it ring by ring.
+  float ripple = sin(t*len*75.+own*9.);
+  float radius = shape.w*(.45+.55*grown)*pow(1.-t,.72)*(1.+.13*ripple);
+  vec3 way = vec3(cos(shape.x),0.,sin(shape.x));
+  world = root+way*radius-vec3(0.,t*len,0.);
+  N = normalize(way+vec3(0.,.2*ripple-.12,0.));
+  at = vec2(t,own);
+  vec3 p = world*vec3(1.,pass,1.)-target;
+  gl_Position = grown<=0. ? vec4(0.,0.,2.,1.) :
+    vec4(dot(p,right)*2./width,dot(p,up)*2./width*size.x/size.y,-dot(p,eye)/22.,1.);
+}`;
+export const icicleFragment = `#version 300 es
+#define DETAIL 2
+${common}
+${atmosphere}
+in vec3 world, N;
+in vec2 at;
+uniform float pass;
+void main() {
+  vec3 n = normalize(N), view = eye*vec3(1.,pass,1.);
+  float rim = pow(1.-clamp(dot(n,view),0.,1.),1.6), across = dot(n,right);
+  vec3 skyTint = nightLight(mix(vec3(.66,.737,.916),vec3(1.),day));
+  float fill = .83+.246*n.y-.409*n.x-.179*n.z;
+  vec3 col = mix(vec3(.5,.6,.7),vec3(.9,.96,1.),rim)*skyTint*(.5+.5*day)*fill;
+  // The light bent through it: a bright line down one side, a fainter one down the other, a darker core between.
+  float line = exp(-sq((across+.42)*5.5))+.5*exp(-sq((across-.62)*8.));
+  col += line*mix(vec3(.38,.44,.55),vec3(.62,.66,.7),day);
+  float beam = daylightAt(world+.05*eye);
+  col += beam*vec3(1.,.93,.8)*(.35*rim+.9*pow(max(0.,dot(n,normalize(view+source))),24.));
+  // After dark the lit window glows in those round it, and here and there a tip winks.
+  float near = exp(-sq(max(0.,abs(world.x-6.02)-.8)*1.5))*step(0.,world.z);
+  col += (1.-day)*vec3(1.,.63,.3)*near*(.16+.5*line+.25*at.x);
+  float wink = pow(max(0.,sin(at.y*40.+dot(eye,vec3(31.,17.,23.))+clock*(.5+at.y))),14.);
+  col += .6*wink*smoothstep(.5,1.,at.x);
+  col = mix(col,vec3(.38,.414,.49)+light*.32,.12*fog);
+  pixel = vec4(col,mix(.5,.95,clamp(rim+line,0.,1.)));
 }`;
 
 // The lens ghosts: where on the axis from the Sun's disc through the frame's centre (0 at the disc), radius (picture

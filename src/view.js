@@ -28,7 +28,7 @@ const EV_FLOWS = ["ev", "ev2", "ev3", "ev4"];
 const B1_FLOWS = ["b1", "b1-2", "b1-3", "b1-4"], B2_FLOWS = ["b2", "b2-2", "b2-3", "b2-4"];
 const HOT = 30;  // °C: above this the air shimmers
 const FROST_START = 3;  // °C: frost begins to form here...
-const FROST_FULL = -10;  // ...and is fully grown here
+const FROST_FULL = -10;  // ...and is fully grown here; on the ground it starts at 0 °C
 const GARAGE_MOVES = 1800;  // ms the shutter takes to roll up or down, with its delay
 const EXTRA_ROW = 38;  // picture units between the rows of home's other loads (the list's line-height)
 const EXTRA_ROWS = 5.5;  // rows in sight at most, up into the sky above home: the half row shows the list goes on
@@ -2883,12 +2883,13 @@ export class EnergyFlowView {
     const frost = missing(celsius) ? 0 : Math.max(0, Math.min(1, (FROST_START - celsius) / (FROST_START - FROST_FULL)));
     this.svg.classList.toggle("ef-frosty", frost > 0);
     // on the frost's own parts, not the root: a custom property on the root restyles every element of the picture
-    const level = frost.toFixed(2);
+    const level = frost.toFixed(2), ground = missing(celsius) ? 0 : Math.max(0, Math.min(1, celsius / FROST_FULL)).toFixed(2);
     if (level !== this.frostShown) {
       this.frostShown = level;
       this.frostParts ??= [...this.svg.querySelectorAll(".ef-frost")];
-      for (const el of this.frostParts) el.style.setProperty("--ef-frost", level);
+      for (const el of this.frostParts) el.style.setProperty("--ef-frost", el.classList.contains("ef-rime") ? ground : level);
     }
+    this.svg.classList.toggle("ef-thaw", !missing(celsius) && celsius > 0);  // snow melts as it lands
     this.frostLevel = frost;
     if (hot) {
       this.shimmer ??= new HeatShimmer(this.svg, this);
@@ -2913,7 +2914,7 @@ export class EnergyFlowView {
       else this.snow = snow;
     }
     this.snow?.show(snowing, this.level, this.wind);
-    this.sceneUpdate({ snowfall: this.snow && snowing ? 0 : 1, frost: this.frostLevel || 0 });
+    this.sceneUpdate({ snowfall: this.snow && snowing ? 0 : 1, frost: this.frostLevel || 0, celsius: missing(this.celsius) ? null : this.celsius });
     // the svg's own flakes stop (and their animations with them) while the canvas draws the snow
     this.svg.classList.toggle("ef-gl-snow", !!this.snow && snowing);
     // past a gale, the blown snow of a blizzard under the flakes

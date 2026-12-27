@@ -1197,7 +1197,7 @@ const HELPERS = {
   url: "Answers with JSON: a list of { start, price } or { start, buy, sell }. {date}, {start}, {end} and {key} are filled in.",
   daily_charts: "Show daily energy history in the 3D scene. Tap a chart to enlarge it, hold to inspect or swipe to change day.",
   offgrid: "Choose Yes to show the grid disconnected, or enter a binary sensor that turns on while off-grid.",
-  temperature: "Above 30 °C the air shimmers; below 3 °C frost grows, fully at -10 °C. Without a sensor the weather entity's temperature is used.",
+  temperature: "Above 30 °C the air shimmers; snow lies at 0 °C and below; without snow, frost settles on the ground and the panels below 0 °C, fully at -10 °C. Icicles hang from -5 °C. Without a sensor the weather entity's temperature is used.",
   effects: "Auto asks on a device where the animation is choppy, and keeps the answer there.",
   popup: "Show history charts and weather/solar forecasts when you tap a label or the sky. Turn off to open Home Assistant's own entity dialog.",
   time_format: "Clock style used in popup charts and weather forecasts.",
