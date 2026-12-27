@@ -168,6 +168,57 @@ export function packFir(mesh, eye) {
   return packed.buffer;
 }
 
+// The charging cable from the wall box: its middle line, and where its plug is (the plug's middle). plug: 1 in the car's
+// flank, 0 put back on the side of the box, the cable hanging in a loop under it. Unplugged, the plug comes straight
+// out of the car first, then goes over to the box while the cable follows and is taken up.
+const cableZ = bayWallZ+.103;
+export function cablePath(car, plug = 1) {
+  const x = chargerX, y = chargerY, [px,py,pz] = cars[car].plug, port = [px,py,carZ-pz], holster = [x-.155,y-.02,bayWallZ+.085];
+  const ease = t => t*t*(3-2*t), out = 1-plug, pull = ease(Math.min(1,out/.25)), over = ease(Math.max(0,(out-.17)/.83));
+  // each point in the car's flank and on the box
+  const between = (a, b) => a.map((v,i) => v+(b[i]-v)*over);
+  const end = add(between(sub(port,[0,0,.2*pull]),holster),[0,.09*Math.sin(Math.PI*over),0]);
+  const loop = .27;  // the hanging loop's foot
+  const start = [x,y-.232,cableZ], middle = between([x-.58,.095,cableZ+.55],[x-.085,loop,cableZ]);
+  const path = [start];
+  // two tangent cubic curves
+  function curve(b,c,d) {
+    const a = path.at(-1);
+    for (let i=1; i<=16; i++) {
+      const t = i/16, s = 1-t;
+      path.push(a.map((v,j) => s**3*v+3*s*s*t*b[j]+3*s*t*t*c[j]+t**3*d[j]));
+    }
+  }
+  curve(between([x,.24,cableZ],[x,.40,cableZ]),between([x-.32,.095,cableZ+.06],[x-.005,loop,cableZ]),middle);
+  curve(between([x-.84,.095,cableZ+1.04],[x-.155,loop,cableZ]),add(end,between([0,0,-.38],[0,-.28,0])),end);
+  return { path, end };
+}
+// Round the cable: ten corners at each point of its path, { p, n, along (metres from its start) }. The circular section
+// is carried around the bends without twisting.
+const CABLE_SIDES = 10;
+function cableRings({ path }) {
+  let side = X, along = .04;
+  return path.flatMap((p,i) => {
+    const tangent = unit(sub(path[i+1] || p,path[i-1] || p));
+    const depth = unit(cross(tangent,side));
+    side = cross(depth,tangent);
+    if (i) along += Math.hypot(...sub(p,path[i-1]));
+    return Array.from({ length: CABLE_SIDES },(_,j) => {
+      const a = j*2*Math.PI/CABLE_SIDES, n = add(mul(side,Math.cos(a)),mul(depth,Math.sin(a)));
+      return { p: add(p,mul(n,.023)), n, along };
+    });
+  });
+}
+// The plug's and the cable's vertices (houseMesh's, from its cable.from on) with the plug on its way, or as they were.
+export function layCable({ vertices, cable: { from, rings, to } }, car, plug) {
+  const laid = vertices.slice(from,to);
+  if (plug===1) return laid;
+  const pose = cablePath(car,plug), shift = sub(pose.end,cablePath(car).end);
+  for (let i=0; i<rings-from; i+=9) for (let k=0; k<3; k++) laid[i+k] += shift[k];
+  cableRings(pose).forEach(({ p, n },i) => laid.set([...p,...n],rings-from+i*9));
+  return laid;
+}
+
 // A low-headroom door has two tracks. The hinges turn inside the opening,
 // while the top roller takes a tighter bend so the closed door sits flush.
 export function shutterPose(open) {
@@ -205,7 +256,7 @@ export function shutterPose(open) {
   return pose;
 }
 
-// car: the one in the garage, "sedan" or "suv" (cars.js).
+// car: the one in the garage, a key in cars.js.
 export function houseMesh(routes = {}, car = "sedan") {
   // Each face has its own UVs, including a full 0..1 rectangle for each module.
   const vertices = [], indices = [], materials = Object.keys(finishes);
@@ -633,38 +684,14 @@ export function houseMesh(routes = {}, car = "sedan") {
   const feedStart = vertices.length;
   box("evFeed",[wx,feedTop-feedHeight/2,bayWallZ+.05],[.098,feedHeight,.069],.008);
   const feedEnd = vertices.length;
-  const cableZ = bayWallZ+.103;
   box("rubber",[wx,wy-.243,cableZ],[.073,.066,.072],.012);
-  // Two tangent cubic curves through the bottom of the hanging cable.
-  // Carry a circular cross-section around the bend without twisting it.
-  const cable = [[wx,wy-.232,cableZ]];
-  function curve(b,c,d) {
-    const a = cable.at(-1);
-    for (let i=1; i<=16; i++) {
-      const t = i/16, s = 1-t;
-      cable.push(a.map((v,j) => s**3*v+3*s*s*t*b[j]+3*s*t*t*c[j]+t**3*d[j]));
-    }
-  }
-  curve([wx,.24,cableZ],[wx-.32,.095,cableZ+.06],[wx-.58,.095,cableZ+.55]);
   // The plug lands on the quarter panel above the wheel opening.
-  const shape = cars[car], [plugX,plugY,plugZ] = shape.plug;
-  const plug = [plugX,plugY,carZ-plugZ];
-  box("graphite",plug,[.096,.096,.089],.019);
-  curve([wx-.84,.095,cableZ+1.04],add(plug,[0,0,-.38]),plug);
-  const cableStart = vertices.length;
-  let side = X, distance = .04;
-  cable.forEach((p,i) => {
-    const tangent = unit(sub(cable[i+1] || p,cable[i-1] || p));
-    const depth = unit(cross(tangent,side));
-    side = cross(depth,tangent);
-    if (i) distance += Math.hypot(...sub(p,cable[i-1]));
-    const start = vertices.length/9;
-    for (let j=0; j<10; j++) {
-      const a = j*Math.PI/5, n = add(mul(side,Math.cos(a)),mul(depth,Math.sin(a)));
-      vertex(add(p,mul(n,.023)),n,"evCable",distance,0);
-      const u = start+j, v = start+(j+1)%10;
-      if (i) indices.push(u-10,v-10,u,u,v-10,v);
-    }
+  const shape = cars[car], cable = cablePath(car), plugStart = vertices.length;
+  box("graphite",cable.end,[.096,.096,.089],.019);
+  const cableStart = vertices.length, rings = cableRings(cable), distance = rings.at(-1).along;
+  rings.forEach(({ p, n, along },i) => {
+    const u = vertex(p,n,"evCable",along,0), v = u-i%CABLE_SIDES+(i+1)%CABLE_SIDES;
+    if (i>=CABLE_SIDES) indices.push(u-CABLE_SIDES,v-CABLE_SIDES,u,u,v-CABLE_SIDES,v);
   });
 
   const feedLength = feedTop-feedZero;
@@ -674,6 +701,7 @@ export function houseMesh(routes = {}, car = "sedan") {
     vertices[i+6] = (feedLength+along)*evScale;
   }
   for (let i=cableStart+6; i<vertices.length; i+=9) vertices[i] = (feedLength+vertices[i])*evScale;
+  const cableEnd = vertices.length;
 
   // The car, in a shader of its own (paintwork.js): paint, where in the indices it begins.
   const kit = { vertex, face, indices, z: carZ }, paint = indices.length;
@@ -683,6 +711,7 @@ export function houseMesh(routes = {}, car = "sedan") {
   const flatEnd = indices.length;
   carWheels(shape,kit,false);
   return { paint, vertices: new Float32Array(vertices), indices: new Uint16Array(indices), interior, wheels, flatEnd,
+    cable: { from: plugStart, rings: cableStart, to: cableEnd },  // where the plug's and the cable's vertices are (layCable)
     glow: new Float32Array(glow), glowIndices: new Uint16Array(glowIndices), glowSpans,
     lineLag: ["solar","pack1","pack2","grid"].map(name => lags[name]), homeLag: lags.home };
 }

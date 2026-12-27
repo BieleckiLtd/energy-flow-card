@@ -29,6 +29,7 @@ const isOffGrid = (value) => ["yes", "on", "true", "1"].includes(String(value).t
 // festive: an easter egg, not in the editor or the README. Decorations from 6 December to 6 January, on unless
 // festive (or christmas, its name before 0.8) is false.
 export function normalizeConfig(config = {}) {
+  const car = String(config.car ?? "").trim().toLowerCase();
   const tf = String(config.time_format ?? "").trim();
   const out = { title: config.title || "", weather: config.weather || "", temperature: config.temperature || "", latitude: config.latitude, longitude: config.longitude,
     festive: (config.festive ?? config.christmas) !== false, effects: effectsLevel(config.effects),
@@ -61,11 +62,12 @@ export function normalizeConfig(config = {}) {
     // tap on the shutter or the window toggles. Without one a tap toggles the picture alone.
     garage: [true, 1, "1", "open", "on"].includes(config.garage) ? "open" : "closed",
     garageEntity: isEntity(config.garage) ? config.garage.trim() : "",
-    // The car parked in it: an SUV (the default) or a sedan, or saloon.
-    car: ["sedan", "saloon"].includes(String(config.car ?? "").trim().toLowerCase()) ? "sedan" : "suv",
+    // The car parked in it: the hatchback is available in the 3D scene.
+    car: car === "hatchback" ? car : ["sedan", "saloon"].includes(car) ? "sedan" : "suv",
     // its paint in the 3D scene, silver unless another is chosen
     car_color: validColor(config.car_color ?? "") ? String(config.car_color).trim() : "#b9bec4",
-    car_finish: String(config.car_finish ?? "").trim().toLowerCase() === "satin" ? "satin" : "gloss",
+    // and the kind of paint: metallic, unless solid or satin ("gloss", as it was called, is metallic)
+    car_finish: ["solid", "satin"].find((kind) => kind === String(config.car_finish ?? "").trim().toLowerCase()) ?? "metallic",
     lights: [false, 0, "0", "off", "closed"].includes(config.lights) ? "off" : "on",
     lightsEntity: isEntity(config.lights) ? config.lights.trim() : "" };
   for (const key of PARTS) {
@@ -1075,10 +1077,11 @@ export class EnergyFlowCard extends HTMLElement {
         { name: "garage", selector: { select: { mode: "dropdown", custom_value: true, options: [
           { value: "closed", label: "Off: shutter down" }, { value: "open", label: "On: the car and its wall charger" }] } } },
         { name: "car", default: "suv", selector: { select: { mode: "dropdown", options: [
-          { value: "suv", label: "SUV" }, { value: "sedan", label: "Saloon (sedan)" }] } } },
+          { value: "suv", label: "SUV" }, { value: "sedan", label: "Saloon (sedan)" },
+          { value: "hatchback", label: "Hatchback (3D)" }] } } },
         color("car_color"),
-        { name: "car_finish", default: "gloss", selector: { select: { mode: "dropdown", options: [
-          { value: "gloss", label: "Gloss" }, { value: "satin", label: "Satin" }] } } },
+        { name: "car_finish", default: "metallic", selector: { select: { mode: "dropdown", options: [
+          { value: "metallic", label: "Metallic" }, { value: "solid", label: "Solid" }, { value: "satin", label: "Satin" }] } } },
         { name: "lights", default: "on", selector: { select: { mode: "dropdown", custom_value: true, options: [
           { value: "on", label: "On" }, { value: "off", label: "Off" }] } } },
         { name: "effects", selector: { select: { mode: "dropdown", options: [
@@ -1174,7 +1177,7 @@ const LABELS = {
   daily_charts: "Daily charts", language: "Language",
   offgrid: "Off-grid",
   voltage: "Utility-side AC voltage sensor (V)",
-  title: "Title", weather: "Weather entity", temperature: "Outdoor temperature sensor (optional)", garage: "Garage (or a cover, switch or light entity; tap the shutter to toggle)", car: "Car in the garage", car_color: "Car colour (#rrggbb, in the 3D scene)", car_finish: "Car paint finish (in the 3D scene)", lights: "House lights (or a light or switch entity; tap the window to toggle)", scene: "Picture or 3D scene", effects: "Detail", theme: "Theme", popup: "Details popup", time_format: "Time format", arrays: "Solar arrays (for expected generation)", entity: "Power sensor", import: "Import sensor (instead of one signed sensor)",
+  title: "Title", weather: "Weather entity", temperature: "Outdoor temperature sensor (optional)", garage: "Garage (or a cover, switch or light entity; tap the shutter to toggle)", car: "Car in the garage", car_color: "Car colour (#rrggbb, in the 3D scene)", car_finish: "Car paint type (in the 3D scene)", lights: "House lights (or a light or switch entity; tap the window to toggle)", scene: "Picture or 3D scene", effects: "Detail", theme: "Theme", popup: "Details popup", time_format: "Time format", arrays: "Solar arrays (for expected generation)", entity: "Power sensor", import: "Import sensor (instead of one signed sensor)",
   export: "Export sensor", invert: "Flip the sign", name: "Name", color: "Flow colour (#rrggbb)", show: "Show in picture",
   power: "Power sensor", soc: "Charge (%) sensor", discharge: "Discharge sensor (instead of one signed sensor)",
   charge: "Charge sensor", body: "Body colour (#rrggbb)", face: "Glass cover colour (#rrggbb)", glass: "Solar glass", roof: "Roof", wall: "Wall",

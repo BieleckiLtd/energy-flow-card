@@ -1,10 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
-import { bayWallZ, carZ, finishes, garageBay, houseMesh, trackDepth } from "../src/scene/model.js";
+import { bayWallZ, cablePath, carZ, finishes, garageBay, houseMesh, layCable, trackDepth } from "../src/scene/model.js";
 import { cars } from "../src/scene/cars.js";
 import { carSurface } from "../src/scene/paintwork.js";
-import { uniforms } from "../src/scene/scene.js";
+import { cameraFrame, driveOut, uniforms } from "../src/scene/scene.js";
+import { carValet, LOOK_AT } from "../src/scene/valet.js";
 
 const svg = readFileSync(new URL("../src/energy-flow.svg", import.meta.url), "utf8");
 
@@ -42,8 +43,9 @@ const corners = (mesh, names) => {
 };
 const range = (points, axis) => points.reduce(([low, high], p) => [Math.min(low, p[axis]), Math.max(high, p[axis])], [Infinity, -Infinity]);
 
-test("the scene parks the car the config asks for, a saloon unless it is the SUV", () => {
-  assert.deepEqual(names.sort(), ["sedan", "suv"]);
+test("the scene parks the car the config asks for, a saloon by default", () => {
+  assert.deepEqual(names.sort(), ["hatchback", "sedan", "suv"]);
+  assert.equal(uniforms({ battery1: {}, battery2: {}, car: "hatchback" }).car, "hatchback");
   assert.equal(uniforms({ battery1: {}, battery2: {} }).car, "sedan");
   assert.equal(uniforms({ battery1: {}, battery2: {}, car: "suv" }).car, "suv");
   const height = (mesh) => range(corners(mesh, ["pearl"]), 1)[1];
@@ -51,9 +53,120 @@ test("the scene parks the car the config asks for, a saloon unless it is the SUV
   assert.ok(height(houseMesh({}, "suv")) > height(houseMesh()) + .15, "the SUV stands taller");
 });
 
-test("the paint is glossy unless it is satin", () => {
-  assert.equal(uniforms({ battery1: {}, battery2: {} }).satin, 0);
-  assert.equal(uniforms({ battery1: {}, battery2: {}, carSatin: true }).satin, 1);
+test("the paint is metallic unless it is solid or satin", () => {
+  const lacquer = (carFinish) => uniforms({ battery1: {}, battery2: {}, carFinish }).lacquer;
+  assert.deepEqual(["metallic", "satin", "solid"].map(lacquer), [0, 1, 2]);
+  assert.deepEqual([undefined, "gloss", "chrome"].map(lacquer), [0, 0, 0]);  // (gloss: metallic's old name)
+});
+
+// The swap: another car chosen, step by step at 60 frames a second. Each step's state is kept.
+const place = { open: true, ready: true, cable: true, away: 9 };
+const lookOf = (car, paint = "red") => ({ car, paint });
+function swap(valet, seconds, each = () => {}, where = place) {
+  const film = [];
+  for (let i = 0; i < seconds * 60 && valet.busy; i++) {
+    each(i / 60);
+    valet.drive(1 / 60, where);
+    const [x, lean] = valet.ride, [brake, reverse] = valet.lamps, before = film.at(-1);
+    film.push({ t: i / 60, car: valet.look.car, x, lean, brake, reverse, plug: valet.plug, v: before && before.car === valet.look.car ? (x - before.x) * 60 : 0 });
+  }
+  return film;
+}
+
+test("another car: the one there is unplugged, reverses out and leaves, and only then does the new one drive in and get plugged in", () => {
+  const valet = carValet(lookOf("sedan"), () => .38);
+  assert.equal(valet.want(lookOf("suv")), true);
+  const film = swap(valet, 40);
+  assert.equal(valet.busy, false, "it comes to an end");
+  assert.ok(film.length / 60 < 20, `${film.length / 60} s`);
+  const out = film.filter((f) => f.car === "sedan"), back = film.filter((f) => f.car === "suv");
+  assert.ok(film.findIndex((f) => f.car === "suv") === out.length, "one after the other");
+  assert.ok(out.every((f) => f.x === 0 || f.plug === 0), "it does not move with the cable in");
+  assert.ok(back.every((f) => f.plug === 0 || Math.abs(f.x) < .03), "nor is the new one plugged in before it stands");
+  assert.ok(out.at(-1).x < -8, "out of the picture");
+  assert.ok(out.every((f, i) => !i || f.x <= out[i - 1].x + 1e-9), "backwards all the way");
+  assert.ok(back.every((f, i) => !i || f.x >= back[i - 1].x - .03), "and the new one forwards");
+  assert.deepEqual(valet.ride.slice(0, 2), [0, 0]);
+  assert.deepEqual([valet.plug, valet.look.car, ...valet.lamps], [1, "suv", 0, 0]);
+});
+
+test("the brake lamps burn as it slows, the reverse lamps as it backs out, and neither in a parked car", () => {
+  const valet = carValet(lookOf("suv"), () => .39);
+  assert.deepEqual(valet.lamps, [0, 0]);
+  valet.want(lookOf("sedan"));
+  const film = swap(valet, 40);
+  for (const [i, f] of film.entries()) {
+    const slowing = [1, 2, 3, 4, 5, 6].every((k) => film[i - k] && Math.abs(film[i - k].v) - Math.abs(film[i - k + 1].v) > .02 && film[i - k].car === f.car);
+    if (slowing) assert.ok(f.brake > .8, `slowing at ${f.t}: ${f.brake}`);
+    if (f.v < -.3 && f.x > -8) assert.ok(f.reverse > .9, `backwards at ${f.t}`);
+    if (f.v > .3 && f.car === "sedan") assert.ok(f.reverse < .05, `forwards at ${f.t}`);
+  }
+  assert.ok(film.some((f) => f.x > LOOK_AT - .05 && f.x < LOOK_AT + .05 && f.brake > .9 && f.v === 0), "it stops at the door to look");
+});
+
+test("the body leans on its springs: nose down as it brakes going in, tail down as it brakes backwards, level when parked", () => {
+  const valet = carValet(lookOf("suv"), () => .39);
+  valet.want(lookOf("sedan"));
+  const film = swap(valet, 40), leans = film.map((f) => f.lean), degrees = (r) => r * 180 / Math.PI;
+  const going = film.filter((f) => f.car === "sedan"), backing = film.filter((f) => f.car === "suv");
+  assert.ok(degrees(Math.min(...going.map((f) => f.lean))) < -1, "nose down");
+  assert.ok(degrees(Math.max(...backing.map((f) => f.lean))) > 1, "nose up");
+  assert.ok(leans.every((l) => Math.abs(degrees(l)) < 3), "and never like a boat");
+  assert.ok(leans.every((l, i) => !i || film[i].car !== film[i - 1].car || Math.abs(degrees(l - leans[i - 1])) < .5), "without a jerk");
+});
+
+test("a change of mind on the way brings the same car back in; a new paint alone never sets it off", () => {
+  const valet = carValet(lookOf("sedan"), () => .38);
+  assert.equal(valet.want(lookOf("sedan", "blue")), false);
+  assert.equal(valet.look.paint, "blue");
+  valet.want(lookOf("suv", "blue"));
+  let far = 0;
+  const film = swap(valet, 40, (t) => {
+    far = Math.min(far, valet.ride[0]);
+    if (valet.ride[0] < -3 && valet.look.car === "sedan") valet.want(lookOf("sedan", "blue"));
+  });
+  assert.ok(film.every((f) => f.car === "sedan"));
+  assert.ok(far < -3 && far > -6, `it brakes on the drive: ${far}`);
+  assert.deepEqual([valet.busy, valet.plug, valet.ride[0]], [false, 1, 0]);
+  assert.ok(film.every((f, i) => !i || Math.abs(f.v - film[i - 1].v) < .1), "no jump in its speed");
+});
+
+test("a shut garage is waited for, and with no wall charger there is no cable to wait for", () => {
+  const valet = carValet(lookOf("sedan"), () => .38);
+  valet.want(lookOf("suv"));
+  const shut = swap(valet, 3, undefined, { ...place, open: false });
+  assert.ok(shut.every((f) => f.x === 0 && f.plug === 1 && f.brake === 0));
+  const start = (cable) => { const v = carValet(lookOf("sedan"), () => .38); v.want(lookOf("suv")); return swap(v, 40, undefined, { ...place, cable }).find((f) => f.x < 0).t; };
+  assert.ok(start(false) < start(true) - 1);
+});
+
+test("the new car sets off for the garage once it can be drawn", () => {
+  const valet = carValet(lookOf("sedan"), () => .38);
+  valet.want(lookOf("suv"));
+  const film = swap(valet, 30, undefined, { ...place, ready: false });
+  assert.ok(film.at(-1).x === -9 || film.at(-1).x < -9, "the old one is gone");
+  assert.equal(valet.busy, true);
+  assert.deepEqual(valet.lamps, [0, 0]);
+  swap(valet, 20);
+  assert.deepEqual([valet.busy, valet.look.car], [false, "suv"]);
+});
+
+test("chosen where nothing can be seen, the new car is simply there", () => {
+  const valet = carValet(lookOf("sedan"), () => .38);
+  valet.want(lookOf("suv"));
+  valet.settle();
+  assert.deepEqual([valet.busy, valet.look.car, valet.plug, ...valet.ride.slice(0, 2), ...valet.lamps], [false, "suv", 1, 0, 0, 0, 0]);
+});
+
+test("a car has left the picture only when none of it is in the frame", () => {
+  for (const size of [[1440, 900], [390, 760], [760, 390]]) {
+    const values = uniforms({ battery1: {}, battery2: {} });
+    cameraFrame(values, { elevation: 16.26 }, size, 0, 0, 1);
+    for (const car of names) {
+      const out = driveOut(values, car);
+      assert.ok(out > 5 && out < 32, `${car} in ${size}: ${out}`);
+    }
+  }
 });
 
 test("the car's paint is the scene's own unless one is chosen", () => {
@@ -80,7 +193,7 @@ for (const car of names) {
   test(`the ${car} fits the garage: clear of the shutter, the walls, the floor and the lintel`, () => {
     const points = corners(mesh, BODY), [tail, nose] = range(points, 0), [low, high] = range(points, 1), [left, right] = range(points, 2);
     assert.ok(tail > trackDepth + .03, `tail ${tail}`);
-    assert.ok(nose - tail > 4.4 && nose < 6.5, `length ${nose - tail}`);
+    assert.ok((car === "hatchback" ? nose - tail > 3.9 && nose - tail < 4.1 : nose - tail > 4.4) && nose < 6.5, `length ${nose - tail}`);
     assert.ok(low > .1 && high > 1.3 && high < garageBay.height - .3, `height ${low} to ${high}`);
     assert.ok(left > bayWallZ + .6 && right < garageBay.centre + garageBay.width / 2 - .1, `width ${left} to ${right}`);
     assert.ok(Math.abs(left + right - 2 * carZ) < 1e-3, "the same on both sides");
@@ -90,8 +203,8 @@ for (const car of names) {
     const { vertices, indices } = mesh, paint = materials.indexOf("pearl");
     for (let i = 0; i < indices.length; i += 3) {
       const [a, b, c] = [0, 1, 2].map((k) => vertices.subarray(indices[i + k] * 9, indices[i + k] * 9 + 9));
-      // (but the parts off the skin, and under the SUV's spoiler)
-      if (a[8] !== paint || a[6] > 15 || car === "suv" && a[7] <= 1 && a[6] >= 8 && a[6] <= 9) continue;
+      // (but the parts off the skin, and under the spoilers)
+      if (a[8] !== paint || a[6] > 15 || car !== "sedan" && a[7] <= 1 && a[6] >= 8 && a[6] <= 9) continue;
       const u = [0, 1, 2].map((k) => b[k] - a[k]), v = [0, 1, 2].map((k) => c[k] - a[k]);
       const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
       if (Math.hypot(...n) < 1e-7) continue;
@@ -109,6 +222,23 @@ for (const car of names) {
     assert.ok(archRadius > wheelRadius + .02);
     assert.ok(Math.abs(range(tyres, 1)[0]) < .01, `lowest ${range(tyres, 1)[0]}`);
     for (const axle of [rearAxle, frontAxle]) assert.ok(tyres.some((p) => Math.abs(p[0] - axle) < .05 && Math.abs(p[1] - 2 * wheelRadius) < .01), `a tyre's top over ${axle}`);
+  });
+
+  test(`the ${car}'s charging cable stays whole between the car and the wall box`, () => {
+    const at = (plug) => cablePath(car, plug), [x, y, out] = cars[car].plug, rest = at(1);
+    assert.deepEqual(rest.end.map((v) => +v.toFixed(3)), [x, y, carZ - out].map((v) => +v.toFixed(3)), "plugged in");
+    for (let plug = 1; plug >= -1e-9; plug -= .05) {
+      const { path, end } = at(Math.max(0, plug)), next = at(Math.max(0, plug - .05));
+      assert.deepEqual(path[0], rest.path[0], "it hangs from the box");
+      assert.deepEqual(path.at(-1), end, "and ends in the plug");
+      assert.ok(path.every((p) => p[1] > .03 && p[2] > bayWallZ), "over the floor, off the wall");
+      assert.ok(Math.hypot(...end.map((v, i) => next.end[i] - v)) < .25, "in one smooth way");
+    }
+    const { from, to } = mesh.cable;
+    assert.deepEqual(layCable(mesh, car, 1), mesh.vertices.slice(from, to));
+    const laid = layCable(mesh, car, .4);
+    assert.equal(laid.length, to - from);
+    for (let i = 0; i < laid.length; i += 9) assert.ok(Math.abs(Math.hypot(...laid.subarray(i + 3, i + 6)) - 1) < 1e-3);
   });
 
   test(`the ${car}'s shader is written out in full`, () => {

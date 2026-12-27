@@ -1,8 +1,9 @@
-import { houseMesh, firMesh, packFir, FIR_STRIDE, firBase, finishes, garageBay, shutterPose, packFront, packLineY, packs, meterBox, lineGap, chargerX, chargerY, bayWallZ, carZ, GLOW_STRIDE, GLOW_REACH, BOX_CROSS } from "./model.js";
+import { houseMesh, firMesh, packFir, FIR_STRIDE, firBase, finishes, garageBay, shutterPose, packFront, packLineY, packs, meterBox, lineGap, chargerX, chargerY, bayWallZ, carZ, GLOW_STRIDE, GLOW_REACH, BOX_CROSS, layCable } from "./model.js";
 import { ARC, GHOSTS, screenVertex, environment, optics, shadowVertex, firShadowVertex, depthOnly, stillFragment, pastFragment, cableVertices, bulbCount, strandVertex, strandFragment, ICICLE_STRIDE, icicleMesh, icicleVertex, icicleFragment } from "./shaders.js";
-import { vertex, surface, firVertex, firFragment, FIR_CARD, firCardVertex, firCardFragment, names, glowVertex, glowFragment, bloomVertex, bloomFragment, SOLAR_PULSE, GRID_PULSE } from "./surfaces.js";
-import { cars } from "./cars.js";
-import { carSurface } from "./paintwork.js";
+import { vertex, surface, firVertex, firFragment, FIR_CARD, firCardVertex, firCardFragment, names, glowVertex, glowFragment, bloomVertex, bloomFragment, LAMP_SPOTS, lampVertex, lampFragment, SOLAR_PULSE, GRID_PULSE } from "./surfaces.js";
+import { cars, tailLamp } from "./cars.js";
+import { carSurface, BACKING } from "./paintwork.js";
+import { carValet } from "./valet.js";
 import { catalogue, starView, starVertex, starFragment } from "./stars.js";
 import { onScreen, windPush, windStorm, WIND_EASE } from "../gpu-layer.js";
 import { RAIN_WIND } from "../skies.js";
@@ -263,8 +264,8 @@ export function uniforms(state) {
     pack2: state.pack2===false ? 0 : 1,  // battery 2 on the wall, unless the card leaves it out
     panels: state.panels===false ? 0 : 1,  // solar panels and roof conduit, unless the card leaves them out
     evBox: state.evBox===false ? 0 : 1,  // wallbox, feed pipe and cable, unless EV is off
-    car: state.car==="suv" ? "suv" : "sedan",  // which one is in the garage (model.js)
-    satin: state.carSatin ? 1 : 0,  // its lacquer
+    car: sceneCar(state.car),  // which one is in the garage (model.js)
+    lacquer: Math.max(0,["metallic","satin","solid"].indexOf(state.carFinish)),  // its paint (paintwork.js)
     evTint, packPulse: packPulse.flat(),
     lineTints: ["b1","b2","grid"].flatMap(name => beatTints(state.lineFrom?.[name],sources,name)),
   };
@@ -379,7 +380,18 @@ export function frostLight(values) {
 
 // The car as a box (metres) for what it hides on the bay wall, and whether a box lies on the ray from a point
 // towards the camera (slab test).
+const sceneCar = car => typeof car==="string" && Object.hasOwn(cars,car) ? car : "sedan";
 const carBoxes = car => (cars[car] ?? cars.sedan).boxes.map(([[x,y,out],[far,top]]) => [[x,y,carZ-out],[far,top,carZ+out]]);
+// How far out along the drive (metres) a car must be to have left this frame (values, see project), its shade and the
+// glow of its lamps too.
+export function driveOut(values, car = values.car) {
+  const corners = carBoxes(car).flatMap(([lo,hi]) => block(lo,hi)), clear = .7/values.width, tall = clear*values.size[0]/values.size[1];
+  for (let out=5; out<32; out += .5) {
+    const seen = corners.map(([x,y,z]) => project([x-out,y,z],values));
+    if (seen.every(([u]) => u<-clear) || seen.every(([u]) => u>1+clear) || seen.every(([,v]) => v>1+tall)) return out;
+  }
+  return 32;
+}
 function blocks([lo,hi], from, eye) {
   let near = 0, far = Infinity;
   for (let i=0; i<3; i++) {
@@ -545,11 +557,16 @@ function program(gl, vs, fs) {
   });
   gl.linkProgram(id);
   let setters;
-  return values => {
+  function use(values) {
     setters ??= programUniforms(gl,id,shaders);
     gl.useProgram(id);
     for (const set of setters) set(values);
-  };
+  }
+  // Whether the browser has built it, seconds for a large one the first time; to use it before that holds up everything.
+  // (true too where the browser won't say)
+  const parallel = gl.getExtension("KHR_parallel_shader_compile");
+  use.built = () => !!setters || !parallel || !!gl.getProgramParameter(id,parallel.COMPLETION_STATUS_KHR);
+  return use;
 }
 function programUniforms(gl, id, shaders) {
   if (!gl.getProgramParameter(id,gl.LINK_STATUS))
@@ -765,16 +782,54 @@ function renderer(gl, { lunar, stars }, routes) {
   }
   // The house with the car that is in its garage: each car's made the first time it is drawn, and kept.
   const houses = {};
-  let mesh, vao, all, from, to, near;
-  function parkCar(car = "sedan") {
-    houses[car] ??= (() => {
+  let mesh, vao, all, from, to, near, parked;
+  function houseWith(car) {
+    return houses[car] ??= (() => {
       const mesh = houseMesh(routes,car), near = occluders(mesh), vao = vertexArray(mesh.vertices);
+      const vertices = gl.getParameter(gl.ARRAY_BUFFER_BINDING);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,gl.createBuffer());
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,Uint16Array.from([...mesh.indices,...near]),gl.STATIC_DRAW);  // the occluders after
       gl.bindVertexArray(null);
-      return { mesh, near, vao, all: mesh.indices.length, span: linesSpan(mesh) };
+      const spots = tailLamp(car).slice(0,LAMP_SPOTS), { rearAxle, frontAxle, wheelRadius } = cars[car];
+      return { mesh, near, vao, vertices, plug: 1, all: mesh.indices.length, span: linesSpan(mesh),
+        axles: [rearAxle,frontAxle,wheelRadius], spots: spots.length,
+        lampSpots: Array.from({ length: LAMP_SPOTS },(_,i) => spots[i] ?? [0,0,0]).flat() };
     })();
-    ({ mesh, near, vao, all, span: [from,to] } = houses[car]);
+  }
+  // plug: where its charging cable's is (model.js, cablePath).
+  function parkCar(car = "sedan", plug = 1) {
+    parked = houseWith(car);
+    ({ mesh, near, vao, all, span: [from,to] } = parked);
+    if (parked.plug===plug) return;
+    parked.plug = plug;
+    gl.bindBuffer(gl.ARRAY_BUFFER,parked.vertices);
+    gl.bufferSubData(gl.ARRAY_BUFFER,mesh.cable.from*4,layCable(mesh,car,plug));
+  }
+  // Another car made ready before it is needed: its mesh, its shader and its lamps'. Returns whether it is.
+  const fetched = new Set();
+  function fetch(car) {
+    lampProgram ??= program(gl,lampVertex,lampFragment);
+    if (!fetched.has(car) && carPaint(car).built() && lampProgram.built()) fetched.add(car);
+    houseWith(car);
+    return fetched.has(car);
+  }
+  // The glow round its lamps as they burn (lampVertex), over everything opaque.
+  let lampProgram, lampArray;
+  function drawLamps(values, pass) {
+    if (!(values.lamps[0]+values.lamps[1]>.004) || !values.opening) return;
+    lampArray ??= gl.createVertexArray();
+    values.pass = pass;
+    lampProgram(values);
+    gl.bindVertexArray(lampArray);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthMask(false);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE,gl.ONE);
+    gl.drawArrays(gl.TRIANGLES,0,6*parked.spots);
+    gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(true);
+    gl.disable(gl.DEPTH_TEST);
+    gl.bindVertexArray(null);
   }
   // The power lines' halos (glowVertex): their own ribbons, indices and program, made the first time one is drawn.
   let halo, haloProgram;
@@ -986,14 +1041,25 @@ function renderer(gl, { lunar, stars }, routes) {
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,sunDepth,0);
   gl.drawBuffers([gl.NONE]);
   gl.readBuffer(gl.NONE);
+  // The indices from a to b by what moves together (shaders.js, moveCar): the house, the car's body and its wheels.
+  function byPart(values, [a,b], draw) {
+    const { paint, wheels } = mesh;
+    [[a,Math.min(b,paint)],[Math.max(a,paint),Math.min(b,wheels)],[Math.max(a,wheels),b]].forEach(([start,end],part) => {
+      if (end<=start) return;
+      values.part = part;
+      draw(start,end);
+    });
+    values.part = 0;
+  }
   let lastSun, lastShadowDoor, lastFir, lastPack2, lastPanels, lastCar;
   function updateShadow(values) {
-    if (!values.sun || lastFir===values.festive && lastPack2===values.pack2 && lastPanels===values.panels && lastCar===values.car
+    const car = [values.car,values.plug,...values.ride].join();
+    if (!values.sun || lastFir===values.festive && lastPack2===values.pack2 && lastPanels===values.panels && lastCar===car
       && lastShadowDoor===values.rollers && lastSun?.every((v,i) => v===values.source[i])) return;
     lastFir = values.festive;
     lastPack2 = values.pack2;
     lastPanels = values.panels;
-    lastCar = values.car;
+    lastCar = car;
     lastSun = values.source;
     lastShadowDoor = values.rollers;
     gl.bindFramebuffer(gl.FRAMEBUFFER,sunBuffer);
@@ -1003,8 +1069,10 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(1.3,2);
     gl.bindVertexArray(vao);
-    shadow(values);
-    gl.drawElements(gl.TRIANGLES,mesh.flatEnd,gl.UNSIGNED_SHORT,0);
+    byPart(values,[0,mesh.flatEnd],(start,end) => {
+      shadow(values);
+      gl.drawElements(gl.TRIANGLES,end-start,gl.UNSIGNED_SHORT,start*2);
+    });
     if (values.festive) {
       firShadow ??= program(gl,firShadowVertex,depthOnly);
       firShadow(values);
@@ -1050,8 +1118,10 @@ function renderer(gl, { lunar, stars }, routes) {
   function drawSolid(shaders,values,pass,...spans) {
     const start = mesh.paint;
     drawHouse(shaders.house,values,pass,...spans.map(([a,b]) => [a,Math.min(b,start)]));
+    const paint = carPaint(values.car);
     // (with the garage shut too, drawing nothing: its shader is then ready before the shutter first goes up)
-    drawHouse(carPaint(values.car),values,pass,...spans.map(([a,b]) => [Math.max(a,start),b]));
+    paint(values);
+    for (const [a,b] of spans) byPart(values,[Math.max(a,start),b],(from,to) => drawHouse(paint,values,pass,[from,to]));
   }
   // The occluders' depth alone first, a little further off. The mesh lies some three deep where the arrays are, and
   // what they hide is then not worked out; the nearest surface still passes, and of equally near ones the first drawn,
@@ -1117,7 +1187,7 @@ function renderer(gl, { lunar, stars }, routes) {
   function layStill(values,...spans) {
     drawStill(values);
     gl.colorMask(false,false,false,false);
-    drawHouse(depthPass,values,1,...spans);
+    for (const span of spans) byPart(values,span,(from,to) => drawHouse(depthPass,values,1,[from,to]));
     gl.colorMask(true,true,true,true);
   }
   // The frame just drawn, held as the last look of the scene; drawPast lays it over a frame of the new one, as strong
@@ -1142,9 +1212,14 @@ function renderer(gl, { lunar, stars }, routes) {
   }
   // keep: hold on to the still part of this frame; reuse: take it from the last frame that did, instead of drawing it;
   // mirrored: draw the floor's mirror afresh, or leave it as it was last drawn.
-  return Object.assign(render, { hold });
+  return Object.assign(render, { hold, fetch });
   function render(values, detail, { keep = false, reuse = false, mirrored = true } = {}) {
-    parkCar(values.car);
+    parkCar(values.car,values.plug);
+    values.axles = parked.axles;
+    values.lampSpots = parked.lampSpots;
+    values.backing = BACKING[values.car];
+    values.carShadow = cars[values.car].shadow ?? [2.72,2.12,.89];
+    values.part = 0;
     values.lineLag = mesh.lineLag;  // the pulses' wait in the meter box (surfaces.js, wirePulse)
     values.homeLag = mesh.homeLag;
     const [w,h] = values.size;
@@ -1180,6 +1255,7 @@ function renderer(gl, { lunar, stars }, routes) {
       gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
       gl.enable(gl.BLEND);
       drawSolid(shaders,values,-1,[0,from],[to,end]);
+      drawLamps(values,-1);
       shadeFir(shaders,values,-1);
       drawHouse(lines,values,-1,[from,to]);
       if (values.icicles>0) drawIcicles(values,-1);
@@ -1218,6 +1294,7 @@ function renderer(gl, { lunar, stars }, routes) {
     gl.depthMask(true);
     gl.depthFunc(gl.LESS);
     gl.disable(gl.DEPTH_TEST);
+    drawLamps(values,1);
     if (flatFir) drawFirCard(values);
     if (values.icicles>0) drawIcicles(values,1);
     if (strung(values.strandRun)) drawLights(values,w);
@@ -1312,7 +1389,13 @@ export function sceneEngine(canvas, post, init) {
     ? () => document.timeline.currentTime ?? performance.now() : () => performance.now();
   let draw = null, loaded = null, gone = false;
   const state = { ...defaults, ...init.state };
-  let values = uniforms(state), frame = 0, last = 0, due = 0, time = 0;
+  // The car in the garage, which another one chosen sends off first (valet.js); what is drawn is the one that is there.
+  const lookNow = () => ({ car: sceneCar(state.car), carPaint: state.carPaint, carFinish: state.carFinish });
+  const valet = carValet(lookNow(),car => cars[car].wheelRadius);
+  const seen = () => uniforms({ ...state, ...valet.look, ev: valet.charging || state.ev==null ? state.ev : 0 });
+  const shutterUp = () => !!state.garage || valet.busy;
+  let there = valet.look, charging = true, rodeAt = 0;
+  let values = seen(), frame = 0, last = 0, due = 0, time = 0;
   let visible = !!init.visible, still = !!init.still, size = init.size ?? [0,0];
   if (size[0] && size[1]) { canvas.width = size[0]; canvas.height = size[1]; }
   let cam = { yaw: 0, pitch: 0, zoom: 1, settled: true, ...init.camera }, turned = false, dirty = true;
@@ -1326,9 +1409,9 @@ export function sceneEngine(canvas, post, init) {
   // Keep the travel clock separate from the weather and readings. A second
   // tap reverses from the last position, even in an otherwise idle scene.
   let travel, doorTime = 0, rollers = shutterPose(0), openedAt = null;
-  const previewCable = now => values.evBox>.5 && values.ev == null && openedAt!=null && now-openedAt<5000 && !still;
+  const previewCable = now => values.evBox>.5 && values.ev == null && !valet.busy && openedAt!=null && now-openedAt<5000 && !still;
   function moveDoor(now) {
-    const goal = state.garage ? 1 : 0;
+    const goal = shutterUp() ? 1 : 0;
     const delta = Math.max(0,now-doorTime)/1800;
     const next = still || travel==null ? goal :
       goal ? Math.min(1,travel+delta) : Math.max(0,travel-delta);
@@ -1338,6 +1421,32 @@ export function sceneEngine(canvas, post, init) {
     else openedAt ??= now;
     doorTime = now;
   }
+  // The car on its way, if one is; what is drawn follows it.
+  function moveCars(now) {
+    const riding = valet.busy;
+    if (riding) {
+      const ready = draw.fetch(lookNow().car);
+      if (still) valet.settle();
+      else valet.drive(rodeAt ? Math.max(0,now-rodeAt)/1000 : 0,{ open: travel===1, ready, cable: values.evBox>.5, away: driveOut(cameraNow()) });
+      rodeAt = now;
+      if (!valet.busy) {
+        rodeAt = 0;
+        openedAt = travel===1 ? now : null;  // the connection traced again, with no meter to tell
+      }
+    }
+    if (there!==valet.look || charging!==valet.charging) {
+      there = valet.look;
+      charging = valet.charging;
+      values = seen();
+    }
+    return riding;
+  }
+  function cameraNow() {
+    cameraFrame(gate,state,size,cam.yaw,cam.pitch,cam.zoom);
+    gate.car = valet.look.car;
+    return gate;
+  }
+  const gate = {};
   // The wind now, eased to the reading's over a few seconds (at once while held still), the way it last blew, and
   // how far it has carried the snow across and brought it down (seconds of still air's fall).
   let blow = null, way = 0, carried = 0, fallen = 0, drive = null;
@@ -1401,6 +1510,12 @@ export function sceneEngine(canvas, post, init) {
   function frameValues(now) {
     fading = animateFlow(values,now,still);
     values.veil = veilNow(now);
+    values.plug = valet.plug;
+    values.ride = valet.ride;
+    values.lamps = valet.lamps;
+    // Running lights as the hatchback leaves its spot, dipped beams as daylight fades.
+    const running = values.car==="hatchback" ? smooth(0,.12,-values.ride[0]) : 0;
+    values.headlights = [running,running*smooth(.78,.38,values.day)];
     values.rollers = rollers;
     values.opening = travel;
     // Use the picture's absolute beat even after a skipped frame, poll or scene switch.
@@ -1470,7 +1585,7 @@ export function sceneEngine(canvas, post, init) {
     const { moving: busy, fps } = pace(values,state.detail);
     const tracing = previewCable(now);
     const moving = !still && (busy || tracing);
-    const lifting = travel!==(state.garage ? 1 : 0);
+    const lifting = travel!==(shutterUp() ? 1 : 0) || valet.busy;
     const detail = detailOf(state);
     const turning = turnAt!=null;
     if (moving || lifting || gliding || fading || turning) frame = nextFrame(render);
@@ -1486,6 +1601,7 @@ export function sceneEngine(canvas, post, init) {
     const interval = 1000/rate;
     due = last && now-due<interval ? due+interval : now+interval;
     moveDoor(now);
+    if (moveCars(now) && !frame) frame = nextFrame(render);
     const dt = moving && last ? Math.min(.2,(now-last)/1000) : 0;
     time += dt;
     windNow(dt,moving);
@@ -1529,7 +1645,16 @@ export function sceneEngine(canvas, post, init) {
     if ("garage" in patch && !!patch.garage!==!!state.garage) doorTime = performance.now();
     turnLook(patch);
     Object.assign(state,patch);
-    values = uniforms(state);
+    // Another car: seen to come and go where the scene is seen, else simply there.
+    const riding = valet.busy;
+    if (valet.want(lookNow()) && !(shown && visible && !still && draw)) valet.settle();
+    if (valet.busy && !riding) {
+      rodeAt = 0;
+      if (!state.garage) doorTime = performance.now();
+    }
+    there = valet.look;
+    charging = valet.charging;
+    values = seen();
     if (shown) fading = animateFlow(values,clock(),still);
     refresh();
   }
@@ -1965,7 +2090,7 @@ export function createEnergyScene(canvas, options={}) {
     // overhead. Null before the canvas has its size.
     taps() {
       if (!sized) return null;
-      const values = frameHere(), car = state.car==="suv" ? "suv" : "sedan";
+      const values = frameHere(), car = sceneCar(state.car);
       return Object.fromEntries(Object.entries(tapOutlines({ ...values, car })).map(([name,outlines]) =>
         [name,outlines.map(outline => outline.map(point => inBox(point,values.box)))]));
     },

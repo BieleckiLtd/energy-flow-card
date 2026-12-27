@@ -27,7 +27,7 @@
   const LOOK = {
     solar: { name: "Solar", color: "#d6a62c" }, home: { name: "Home" }, grid: { name: "Grid", color: "#cfd3d6" },
     battery1: { name: "Battery 1", color: "#4dbd80", face: "#eeeeee" }, battery2: { name: "Battery 2", color: "#4aa5f2", face: "#4b4e54" },
-    ev: { name: "EV", color: "#9b7bea" }, car: "suv", car_color: "#b9bec4", car_finish: "gloss",
+    ev: { name: "EV", color: "#9b7bea" }, car: "suv", car_color: "#b9bec4", car_finish: "metallic",
   };
 
   const state = {
@@ -594,18 +594,20 @@
       }));
       return row;
     }));
-    const body = Object.assign(document.createElement("select"), {}), satin = Object.assign(document.createElement("label"), { className: "toggle", textContent: "Satin" });
-    body.setAttribute("aria-label", "Car");
-    for (const [value, label] of [["suv", "SUV"], ["sedan", "Saloon"]]) body.add(new Option(label, value));
-    body.value = state.look.car;
+    const choice = (label, chosen, options) => {
+      const select = document.createElement("select");
+      select.setAttribute("aria-label", label);
+      for (const [value, name] of options) select.add(new Option(name, value));
+      select.value = chosen;
+      return select;
+    };
+    const body = choice("Car", state.look.car, [["suv", "SUV"], ["sedan", "Saloon"], ["hatchback", "Hatchback (3D)"]]);
+    const paint = choice("Paint type", state.look.car_finish, [["solid", "Solid"], ["metallic", "Metallic"], ["satin", "Satin"]]);
     // a car is seen with its garage open
     const show = () => { take(); state.ev = true; state.garage = "open"; buildParts(); };
     body.onchange = () => { show(); state.look.car = body.value; render(); };
-    const s = Object.assign(document.createElement("input"), { type: "checkbox", className: "switch", checked: state.look.car_finish === "satin" });
-    s.setAttribute("role", "switch");
-    s.onchange = () => { show(); state.look.car_finish = s.checked ? "satin" : "gloss"; render(); };
-    satin.append(s);
-    $("car").replaceChildren(body, colour(state.look.car_color, "Paint", (v) => { if (!state.ev || state.garage !== "open") show(); state.look.car_color = v; }), satin);
+    paint.onchange = () => { show(); state.look.car_finish = paint.value; render(); };
+    $("car").replaceChildren(body, colour(state.look.car_color, "Paint", (v) => { if (!state.ev || state.garage !== "open") show(); state.look.car_color = v; }), paint);
   }
   for (const [key, label] of [["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]]) button($("theme"), key, label, () => { take(); devicePref("theme"); state.theme = key === "auto" ? "" : key; render(); });
   for (const [key, label] of [["auto", "Auto"], ["high", "High"], ["medium", "Medium"], ["low", "Low"]]) button($("effects"), key, label, () => { mine = true; devicePref("effects"); state.effects = key; render(); });

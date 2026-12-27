@@ -34,6 +34,30 @@ export const cars = {
     nose: [[4.74,.225],[4.85,.360],[4.91,.520],[4.92,.680],[4.91,.830],[4.895,.890],[4.870,.935],[4.835,.965],[4.790,.985],[4.730,1.003],[4.660,1.022]],
     top: [[1.33,1.612],[1.72,1.638],[2.14,1.648],[2.58,1.630],[2.98,1.555],[3.72,1.208],[4.26,1.128]],
   },
+  // Five-door city car, 3.97 m long. Short overhangs, a nearly upright hatch under a projecting lip
+  // and a high, flat roof. The shoulders flare out above the two wheels.
+  hatchback: {
+    fullDetail: true, bonnet: [3.28,4.17], aero: true, shadow: [2.30,1.74,.81],
+    snug: 7, track: .865, rearAxle: 1.04, frontAxle: 3.59, wheelRadius: .332, archRadius: .365, plug: [1.17,.832,.898],
+    foot: .158, sill: .242, arch: ["gloss",.46], mirror: [3.02,1.082,.844], boxes: [[[.32,0,.90],[4.30,1.04]],[[.59,1.04,.72],[3.29,1.49]]],
+    crisp: { tail: [[2,1],[3,1],[5,2],[6,1],[8,1],[9,2],[10,2]], flank: [[2,1,1],[5,1,1],[5,2,1],[5,3,1],[10,1,1],[10,2,1]] },
+    rows: [
+      [[.575,.72,1.06,1.64,2.28,2.91,3.56,3.92,4.10], [.158,.158,.158,.158,.158,.158,.158,.158,.158], [.728,.774,.800,.793,.788,.790,.800,.770,.653]],
+      [[.495,.69,1.06,1.64,2.28,2.91,3.56,3.94,4.17], [.267,.267,.267,.267,.267,.267,.267,.267,.267], [.780,.842,.865,.822,.816,.825,.864,.813,.705]],
+      [[.440,.66,1.06,1.64,2.28,2.91,3.56,3.95,4.18], [.410,.410,.410,.410,.410,.410,.410,.405,.388], [.803,.871,.890,.838,.826,.840,.883,.846,.737]],
+      [[.455,.66,1.06,1.64,2.28,2.91,3.56,3.95,4.18], [.594,.594,.594,.590,.590,.590,.586,.565,.532], [.807,.885,.906,.854,.842,.855,.899,.851,.740]],
+      [[.480,.67,1.06,1.64,2.28,2.91,3.56,3.94,4.16], [.810,.803,.798,.780,.770,.764,.762,.730,.686], [.798,.881,.906,.866,.850,.861,.896,.829,.700]],
+      [[.530,.73,1.09,1.64,2.28,2.91,3.56,3.91,4.11], [1.015,1.018,1.010,.982,.953,.934,.936,.875,.791], [.762,.839,.878,.859,.843,.845,.864,.799,.647]],
+      [[.605,.81,1.14,1.67,2.28,2.91,3.49,3.87,4.08], [1.073,1.079,1.070,1.044,1.015,.997,.965,.906,.842], [.708,.777,.808,.814,.814,.808,.807,.742,.635]],
+      [[.698,.89,1.19,1.69,2.26,2.82,3.41,3.83,4.04], [1.228,1.248,1.258,1.250,1.238,1.177,.997,.928,.867], [.674,.729,.752,.760,.761,.750,.751,.686,.581]],
+      [[.796,.98,1.25,1.72,2.25,2.72,3.36,3.79,4.01], [1.362,1.380,1.395,1.402,1.393,1.310,1.018,.949,.880], [.632,.678,.694,.702,.700,.678,.704,.636,.548]],
+      [[.704,.96,1.26,1.74,2.24,2.66,3.32,3.76,3.96], [1.389,1.412,1.428,1.439,1.427,1.352,1.031,.956,.895], [.601,.640,.657,.663,.660,.634,.655,.584,.512]],
+      [[.687,.95,1.26,1.74,2.24,2.62,3.29,3.71,3.90], [1.427,1.445,1.455,1.465,1.453,1.384,1.045,.969,.914], [.567,.594,.614,.620,.615,.591,.610,.549,.469]],
+    ],
+    tail: [[.487,.158],[.366,.267],[.320,.425],[.352,.594],[.428,.810],[.405,1.015],[.472,1.072],[.561,1.234],[.705,1.374],[.565,1.403],[.550,1.443]],
+    nose: [[4.243,.158],[4.305,.236],[4.312,.410],[4.280,.549],[4.254,.659],[4.267,.785],[4.255,.841],[4.224,.875],[4.168,.902],[4.096,.924],[4.000,.946]],
+    top: [[.94,1.470],[1.26,1.484],[1.74,1.495],[2.24,1.481],[2.62,1.418],[3.29,1.068],[3.71,1.010]],
+  },
   // An electric saloon, a fastback: a narrow cabin set in between broad haunches, its roof running down in one long arc to
   // the lip of a short tail. 4.80 m long, 2.00 m wide and 1.39 m high.
   sedan: {
@@ -58,6 +82,29 @@ export const cars = {
     top: [[1.995,1.360],[2.180,1.378],[2.460,1.388],[2.820,1.384],[3.200,1.316],[3.700,1.052],[4.240,.955]],
   },
 };
+// Where a car's tail lamps glow, from one corner round the tail to the other: points about the lamp's height, [x, y, out
+// from the centreline], near enough to run together.
+const LAMP_HEIGHTS = { suv: 1.029, sedan: .87 };
+export function tailLamp(car) {
+  // The hatch has separate upright lights, so there is no glow across the middle of the boot.
+  if (car==="hatchback") return [-1,1].flatMap(side => [[.465,.80,.66*side],[.49,.89,.73*side],[.51,.98,.70*side]]);
+  const { rows, tail } = cars[car], y = LAMP_HEIGHTS[car];
+  const at = list => {
+    const i = list.findIndex(p => p[1]>y), [a,b] = [list[i-1],list[i]], t = (y-a[1])/(b[1]-a[1]);
+    return a.map((v,k) => v+(b[k]-v)*t);
+  };
+  const [back] = at(tail), [edge,side] = [0,1].map(c => at(rows.map(row => row.map(list => list[c]))));
+  const half = [...ACROSS.map(([out,along]) => [back+(edge[0]-back)*along,edge[2]*out]),[side[0],side[2]]];
+  const way = [...half.slice(1).reverse().map(([x,z]) => [x,-z]),...half], spots = [];
+  // every .12 m along it
+  let left = 0;
+  for (let i=1; i<way.length; i++) {
+    const [[x,z],[u,w]] = [way[i-1],way[i]], span = Math.hypot(u-x,w-z);
+    for (; left<span; left += .12) spots.push([x+(u-x)*left/span,y,z+(w-z)*left/span]);
+    left -= span;
+  }
+  return spots;
+}
 const ease = (a, b, x) => { const t = Math.max(0,Math.min(1,(x-a)/(b-a))); return t*t*(3-2*t); };
 const range = (n, f) => Array.from({ length: n+1 }, (_, i) => f(i/n));
 
@@ -174,11 +221,12 @@ function skinOf(car, steps) {
   for (let i=0; i<car.snug; i++) {
     const now = settle(net,touching);
     // (the nose, whose rows lie close together, only roughly: pressed further it would fold over itself)
-    net.points = net.points.map((p, k) => i && wanted[k][0]>4.2 ? p : add(p,sub(wanted[k],now[k])));
+    net.points = net.points.map((p, k) => i && wanted[k][0]>(car.bonnet?.[0] ?? 4.2) ? p : add(p,sub(wanted[k],now[k])));
   }
   let rough = net;
   for (let i=1; i<steps; i++) rough = finer(rough);
   const skin = finer(rough), points = settle(skin), quarters = f => skin.faces.slice(4*f,4*f+4);
+  if (car.fullDetail) return {points, faces: skin.faces};
   // The last step leaves the front half as it is: the garage hides it, or shows it from afar. Along the seam the finer
   // side's extra points go onto the rougher side's straight edges, so there is no gap.
   const faces = rough.faces.flatMap((face, f) => {
@@ -234,6 +282,16 @@ export function carBody(car, { vertex, face, indices, z: centre }) {
 
   // The skin, each part's faces wound one way: whichever has it look outwards.
   const { points, faces } = skinOf(car,3), normals = points.map(() => [0,0,0]);
+  // Stamp the paired ribs into the bonnet before the shared vertex normals are computed.
+  if (car.bonnet) {
+    const [base,tip] = car.bonnet;
+    for (const p of points) {
+      const [x,y,z] = p;
+      if (x<base || x>tip || y<.85) continue;
+      const ridge = (z-.52+.165*(x-base))/.101;
+      p[1] += .020*Math.exp(-ridge*ridge)*ease(base,base+.23,x)*ease(tip,tip-.24,x)*ease(.85,.938,y);
+    }
+  }
   const looks = { tail: [-1,0,0], nose: [1,0,0], top: Y, flank: Z }, turns = { tail: 0, nose: 0, top: 0, flank: 0 };
   const across = ([a,b,c,d]) => cross(sub(points[c],points[a]),sub(points[d],points[b]));
   for (const { quad, name } of faces) turns[name] += dot(across(quad),looks[name]);
@@ -332,11 +390,14 @@ export function carBody(car, { vertex, face, indices, z: centre }) {
 // flat: the few flat faces that do for the shadow, the floor's reflection and Low.
 // Drawn for a tyre of wheelSize and scaled to the car's.
 export const wheelSize = .39;
-export function carWheels({ rearAxle, frontAxle, wheelRadius, track }, { vertex, face, indices, z: centre }, flat) {
+export function carWheels({ rearAxle, frontAxle, wheelRadius, track, aero }, { vertex, face, indices, z: centre }, flat) {
   const segments = flat ? 32 : 64, rim = .272, out = track, size = wheelRadius/wheelSize;
   for (const axle of [rearAxle,frontAxle]) for (const side of [-1,1]) {
     const outward = mul(Z,side);
-    const point = (a,r,d) => [axle+size*r*Math.cos(a),wheelRadius+side*size*r*Math.sin(a),centre+side*d];
+    // The full wheel profile is drawn for the wide cars. Set it inboard for the narrower hatch,
+    // keeping its original depth coordinates for the material shader.
+    const inset = flat ? 0 : Math.max(0,.955-track);
+    const point = (a,r,d) => [axle+size*r*Math.cos(a),wheelRadius+side*size*r*Math.sin(a),centre+side*(d-inset)];
     // A profile of [radius, depth] turned about the axle, its edges crisp.
     function lathe(finish, ...profile) {
       for (let k=1; k<profile.length; k++) {
@@ -354,7 +415,7 @@ export function carWheels({ rearAxle, frontAxle, wheelRadius, track }, { vertex,
     const disc = (finish,r,d) => face(finish,Array.from({ length: segments }, (_, i) => point(2*Math.PI*i/segments,r,d)),outward);
     // A flat piece, its UVs (radius, depth) as the lathe's are.
     function plate(finish, points, normal) {
-      const n = unit(normal), at = points.map(p => vertex(p,n,finish,Math.hypot(p[0]-axle,p[1]-wheelRadius)/size,side*(p[2]-centre)));
+      const n = unit(normal), at = points.map(p => vertex(p,n,finish,Math.hypot(p[0]-axle,p[1]-wheelRadius)/size,side*(p[2]-centre)+inset));
       const m = cross(sub(points[1],points[0]),sub(points[2],points[0]));
       for (let i=2; i<at.length; i++) indices.push(...dot(m,n)<0 ? [at[0],at[i],at[i-1]] : [at[0],at[i-1],at[i]]);
     }
@@ -380,13 +441,15 @@ export function carWheels({ rearAxle, frontAxle, wheelRadius, track }, { vertex,
     }
     // Five pairs of blades, each splitting on its way out and broadening to the rim: a face turned bright on the lathe,
     // its edges cut back at a slant and painted, over deep painted sides.
+    // The city car wears five broad, swept aero blades in the same rim.
     const steps = flat ? 2 : 9;
-    for (let i=0; i<5; i++) for (const way of [-1,1]) {
+    for (let i=0; i<5; i++) for (const way of aero ? [1] : [-1,1]) {
       const mid = i*2*Math.PI/5+.31;
       const rows = range(steps,t => {
         const r = .042+(rim-.009-.042)*t, apart = way*(.0105+.028*t+.047*t*t+.0175*t*t*t);  // metres from the pair's middle
         const w = .0185-.0045*Math.sin(Math.PI*Math.min(1,t*1.15))+.0070*t*t;
-        return { r, a: mid+Math.atan2(apart,r)+way*.035*t, w: w/r, d: flat ? out-.014 : .905+.046*Math.sin(Math.min(1,.12+t*.95)*1.5708) };
+        const angle = aero ? mid+.32*t*t : mid+Math.atan2(apart,r)+way*.035*t;
+        return { r, a: angle, w: aero ? .42-.18*Math.sin(Math.PI*t) : w/r, d: flat ? out-.014 : .905+.046*Math.sin(Math.min(1,.12+t*.95)*1.5708) };
       });
       for (let k=1; k<rows.length; k++) {
         const [p,q] = [rows[k-1],rows[k]], on = (o,s,drop) => point(o.a+s*o.w,o.r,o.d-drop);

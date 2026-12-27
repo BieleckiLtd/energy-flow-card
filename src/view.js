@@ -1692,12 +1692,11 @@ export class EnergyFlowView {
     svg.classList.toggle("ef-no-b1", !cfg.battery1.show);
     svg.classList.toggle("ef-no-b2", !cfg.battery2.show);
     this.sceneUpdate({ pack2: !!cfg.battery2.show, panels: !!cfg.solar.show,  // 3D scene parts leave too
-      car: cfg.car === "suv" ? "suv" : "sedan", carPaint: rgb(cfg.car_color)?.map(c => c/255) ?? null,
-      carSatin: cfg.car_finish === "satin" });
+      car: cfg.car, carPaint: rgb(cfg.car_color)?.map(c => c/255) ?? null,
+      carFinish: cfg.car_finish });
     const relit = !!cfg.light !== svg.classList.contains("ef-light");
     svg.classList.toggle("ef-light", !!cfg.light);  // changes seldom: restyling the whole picture once is fine
-    // the car in the garage, a sedan or an SUV: one picture shows (an attribute, written only when it changes);
-    // a config without a car, such as one a page builds for the view itself, gets the sedan
+    // The 2D picture has two cut-outs. Keep the saloon as its fallback for 3D-only models.
     const car = cfg.car === "suv" ? "suv" : "sedan";
     for (const g of svg.querySelectorAll("#ef-car > [data-car]")) {
       const display = g.dataset.car === car ? "inline" : "none";

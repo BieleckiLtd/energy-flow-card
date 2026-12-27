@@ -1,4 +1,4 @@
-import { finishes, panelHeight, trackDepth, firBase, FIR_SPAN, gridCut } from "./model.js";
+import { finishes, panelHeight, trackDepth, firBase, FIR_SPAN, gridCut, carZ } from "./model.js";
 import { FOOT_FADE } from "../gpu-layer.js";
 
 // The sky arc, shared by the Sun and Moon discs (scene.js) and the sky the glass reflects. Azimuth sweeps east to west
@@ -41,6 +41,23 @@ void articulate(inout vec3 p, inout vec3 n) {
   n.xy = turn*n.xy;
 }
 `;
+// The car on its way in or out (valet.js): the whole of it along the drive, its body leaning on its springs, its wheels
+// turning, but for their brake calipers (gloss, as is the hub's cap, which looks the same however it is turned).
+export const moveCar = `
+uniform float part; // what is drawn: 0 the house, 1 the car's body, 2 its wheels
+uniform vec3 ride;  // how far the car is from its place (metres), its body's lean and its wheels' turn (radians)
+uniform vec3 axles; // the rear one's and the front one's place, and their height
+void moveCar(inout vec3 p, inout vec3 n) {
+  if (part<.5) return;
+  bool wheel = part>1.5;
+  float a = !wheel ? ride.y : int(id)==${Object.keys(finishes).indexOf("gloss")} ? 0. : ride.z;
+  vec2 hub = vec2(!wheel ? .5*(axles.x+axles.y) : abs(p.x-axles.x)<abs(p.x-axles.y) ? axles.x : axles.y,axles.z);
+  mat2 turn = mat2(cos(a),sin(a),-sin(a),cos(a));
+  p.xy = hub+turn*(p.xy-hub);
+  n.xy = turn*n.xy;
+  p.x += ride.x;
+}
+`;
 // The power lines (every finish from "solar" on, see model.js) cast no sun shadow: they are put beyond the map's far
 // side, where they are clipped away. Their soft contact shade on the wall and the ground is painted (surfaces.js).
 export const growFir = `
@@ -60,10 +77,12 @@ layout(location=2) in vec2 tex;
 layout(location=3) in float id;
 ${solarProjection}
 ${moveShutter}
+${moveCar}
 uniform float pack2, panels; // 0 when battery 2 or solar panels are not there: neither casts a shadow
 void main() {
   vec3 p = position, n = vec3(0.);
   articulate(p,n);
+  moveCar(p,n);
   int m = int(id);
   bool gone = pack2<.5 && (${["body2","face2","led2"].map(n => `m==${Object.keys(finishes).indexOf(n)}`).join(" || ")})
     || panels<.5 && (m==${Object.keys(finishes).indexOf("frame")} || m==${Object.keys(finishes).indexOf("glass")}
@@ -285,6 +304,9 @@ ${atmosphere}
 in vec2 film;
 uniform sampler2D mirror;
 uniform float festive;
+uniform vec3 ride;  // the car's way out (moveCar)
+uniform vec2 lamps; // its brake and reverse lamps, 0 to 1
+uniform vec2 headlights; // running lights and dipped beams
 
 // How far a point on the ground is from the buildings' walls, in metres.
 float wallDistance(vec2 p) {
@@ -402,6 +424,23 @@ vec3 floorColour(vec3 p) {
     float amount = rime*(1.-foot)*(1.-smoothstep(.55,5.5,nearWall))*(.74+.26*dust)*(.79-.23*exp(-nearWall*3.));
     col = mix(col,vec3(.719,.817,.947),amount*(.156+.15*dust+.065*grains));
     col += amount*(.043*(grains-.45)+.98*iceSparkle(p.xz,4.));
+  }
+  // The car out on the drive: the shade under it. And what its lamps throw on the ground behind it.
+  if (ride.x<0.) {
+    vec2 off = max(abs(p.xz-vec2(2.72+ride.x,${carZ}))-vec2(2.05,.80),0.);
+    col *= 1.-.84*smoothstep(0.,.7,-ride.x)*exp(-length(off)/.24);
+  }
+  // The two dipped beams widen and overlap on the drive ahead of the hatchback.
+  if (headlights.y>0. && ride.x<-4.2) {
+    vec2 q = p.xz-vec2(4.24+ride.x,${carZ});
+    float spread = .27+.24*max(0.,q.x);
+    float pool = smoothstep(4.2,4.75,-ride.x)*smoothstep(.03,.84,q.x)*exp(-sq((q.x-1.22)/1.73));
+    col += headlights.y*pool*vec3(.23,.26,.30)*(exp(-sq((q.y-.61)/spread))+exp(-sq((q.y+.61)/spread)));
+  }
+  if (lamps.x+lamps.y>0.) {
+    vec2 q = p.xz-vec2(.38+ride.x,${carZ});
+    float pool = smoothstep(.12,-.5,q.x)*exp(-sq(min(0.,q.x+.35)/1.15)-sq(q.y/1.25));
+    col += (1.-.7*light)*pool*(lamps.x*vec3(.27,.018,.012)+lamps.y*vec3(.21,.205,.19));
   }
   if (p.z>.17 && p.x>2.7 && p.x<3.5)
     col *= 1.-.47*lineFade*exp(-sq((p.x-3.09)*11.))*(1.-smoothstep(3.,5.1,p.z))

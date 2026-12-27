@@ -1,5 +1,5 @@
 import { finishes, firBase, trackDepth, bayWallZ, chargerX, chargerY, carZ, GLOW_REACH, meterBox, gridCut, garageBay } from "./model.js";
-import { common, atmosphere, moveShutter, firPlace, strandLit } from "./shaders.js";
+import { common, atmosphere, moveShutter, moveCar, firPlace, strandLit } from "./shaders.js";
 
 export const names = Object.keys(finishes);
 export const materialNames = names.map((name,i) => `const int M_${name} = ${i};`).join("\n");
@@ -223,12 +223,14 @@ uniform vec3 colours[${names.length}];
 uniform vec2 wallbox; // how far the wallbox moves on the bay wall to stay in view (scene.js): along, up
 uniform vec3 lift; // how far the solar line's elbow moves from where it is laid, to face the camera as it turns
 out vec3 world, N, base;
+out vec3 own; // where it is on the car as it stands parked and level (paintwork.js)
 out vec2 uv;
 flat out int mat;
 ${moveShutter}
+${moveCar}
 void main() {
   mat = int(id);
-  world = position;
+  world = own = position;
   if (mat==${names.indexOf("home")}) {
     float height = houseY[int(tex.y)];
     if (height==0.) {
@@ -239,6 +241,7 @@ void main() {
   }
   N = normal;
   articulate(world,N);
+  moveCar(world,N);
   // The elbow is lifted towards the camera at rest (model.js); it follows the camera, so from any side it clears the
   // eave the same way and keeps its smoke-pipe look.
   if (mat==${names.indexOf("solar")} && world.y>2.05) world += lift;
@@ -247,16 +250,18 @@ void main() {
     gl_Position = vec4(0.,0.,2.,1.);
     return;
   }
+  bool isPlug = part<.5 && mat==${names.indexOf("graphite")};
   bool isWallbox = mat==${names.indexOf("charger")} || mat==${names.indexOf("indicator")} || mat==${names.indexOf("evFeed")}
-      || mat==${names.indexOf("rubber")} && world.z<${bayWallZ+.2} && world.y>.4 && world.y<1.2 && abs(world.x-${chargerX})<.25;
-  if (evBox<.5 && (isWallbox || mat==${names.indexOf("evCable")} || mat==${names.indexOf("graphite")} && world.y>.7)) {
+      || part<.5 && mat==${names.indexOf("rubber")} && world.z<${bayWallZ+.2} && world.y>.4 && world.y<1.2 && abs(world.x-${chargerX})<.25;
+  if (evBox<.5 && (isWallbox || mat==${names.indexOf("evCable")} || isPlug)) {
     gl_Position = vec4(0.,0.,2.,1.);
     return;
   }
-  // The wallbox, its feed and the top of its cable slide along the bay wall; the cable keeps its plug on the car.
+  // The wallbox, its feed and the top of its cable slide along the bay wall; the cable keeps its plug on the car, or,
+  // unplugged, on the box.
   if (isWallbox)
     world.xy += wallbox;
-  else if (mat==${names.indexOf("evCable")})  // the cable's top rises with the box, its run on the floor stays down
+  else if (mat==${names.indexOf("evCable")} || isPlug)  // the cable's top rises with the box, its run on the floor stays down
     world.xy += wallbox*(1.-smoothstep(${bayWallZ+.15},${carZ-1.3},world.z))*vec2(1.,smoothstep(.25,.6,world.y));
   uv = tex;
   base = colours[mat];
@@ -307,7 +312,9 @@ uniform vec2 charge;
 uniform vec4 houseAlpha;
 uniform vec2 evMotion; // direction and beat, negative holds a steady light
 uniform vec2 wallbox;
+uniform vec3 carShadow; // centre along the bay and half the shaded length and width
 uniform float pack2, panels, evBox;
+uniform vec3 ride; // the car's way out (shaders.js, moveCar)
 ${strandLit}
 
 float shadow(vec2 p,vec2 halfSize,float spread) {
@@ -491,7 +498,7 @@ void main() {
       col = base*(.45+.42*pool)*(.58+.42*smoothstep(.0,.46,world.y));
       if (n.z>.9) col *= 1.-.61*evBox*shadow(world.xy-vec2(${chargerX},${chargerY})-wallbox,vec2(.16,.204),.086);
     } else if (mat==M_slab) {
-      col = base*(.68+.32*pool)*(1.-.86*shadow(world.xz-vec2(2.72,${carZ}),vec2(2.12,.89),.3));
+      col = base*(.68+.32*pool)*(1.-.86*shadow(world.xz-vec2(carShadow.x+ride.x,${carZ}),carShadow.yz,.3));
       col *= .63+.37*smoothstep(.0,.3,world.z-(${bayWallZ}));
     } else if (mat==M_graphite) {
       float glint = exp(-sq((reflect(-view,n).y+.26)*5.));
@@ -571,6 +578,44 @@ void main() {
   pixel = vec4(mat==M_window || mat==M_door ? col : col+grain()*.012,1.);
 }
 #endif`;
+
+// The glow round a car's lamps as they burn: soft round spots over the tail, close enough to run together, added over the
+// picture. Each faces the camera, a little in front of the lamp, so the body does not cut it but what hides the lamp does.
+export const LAMP_SPOTS = 24;
+export const lampVertex = `#version 300 es
+uniform vec3 right, up, eye, target;
+uniform vec2 size, lamps;
+uniform float width, pass;
+uniform vec3 ride, axles;
+uniform vec3 lampSpots[${LAMP_SPOTS}]; // x and y, and how far out from the car's centreline
+uniform vec2 backing; // how far out the white lengths are, from and to
+out vec2 at;
+flat out vec3 colour;
+void main() {
+  vec3 p = lampSpots[gl_VertexID/6];
+  int corner = gl_VertexID%6;
+  at = vec2(corner==0 || corner==3 || corner==5 ? -1. : 1.,corner<2 || corner==3 ? -1. : 1.);
+  float out_ = abs(p.z), white = lamps.y*step(backing.x-.03,out_)*step(out_,backing.y+.03);
+  colour = lamps.x*(1.-white)*vec3(.30,.016,.010)+white*vec3(.27,.265,.25);
+  // turned away with the tail
+  colour *= smoothstep(-.1,.35,-eye.x);
+  p.y += (p.x-.5*(axles.x+axles.y))*ride.y;
+  p += vec3(ride.x,0.,${carZ})+at.x*.34*right+at.y*.34*up+.34*eye;
+  if (pass<0.) p.y = -p.y;
+  p -= target;
+  gl_Position = dot(colour,colour)<1e-6 ? vec4(0.,0.,2.,1.) :
+    vec4(dot(p,right)*2./width,dot(p,up)*2./width*size.x/size.y,-dot(p,eye)/22.,1.);
+}`;
+export const lampFragment = `#version 300 es
+precision highp float;
+in vec2 at;
+flat in vec3 colour;
+uniform float light;
+out vec4 pixel;
+void main() {
+  float r = length(at);
+  pixel = vec4(colour*(1.-.35*light)*(.62*exp(-r*r*26.)+.38*exp(-r*r*6.))*(1.-smoothstep(.7,1.,r)),1.);
+}`;
 
 // The fir on Low: a flat picture of it on a card that always faces the camera, as old games drew their trees (scene.js,
 // drawFirCard). The card stands upright on the fir's foot: where it shows on screen is the same, and the string's
