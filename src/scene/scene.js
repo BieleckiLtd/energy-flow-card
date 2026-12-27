@@ -1629,6 +1629,15 @@ export function createEnergyScene(canvas, options={}) {
       asked.delete(msg.id);
     }
   }
+  // What one change of the card brings (update) goes to the engine together, once the card is through with it. Sent piece
+  // by piece, one in a worker drew the steps between: a dark house under the last sky, or the scene's own snow for a
+  // moment before the card's layer took over. Sooner only where a frame is asked for (capture).
+  let unsent = null;
+  function sendState() {
+    if (!unsent) return;
+    send({ type: "state", patch: unsent });
+    unsent = null;
+  }
   const asked = new Map();  // stats asked for, by id
   const start = () => ({ state, routes, size, camera: camera(), visible: shown(), still: still.matches,
     origin: performance.timeOrigin, assets: sceneBytes() });
@@ -1862,8 +1871,10 @@ export function createEnergyScene(canvas, options={}) {
     update(patch) {
       const detail = detailOf(state);
       Object.assign(state,patch);
-      send({ type: "state", patch });
+      if (!unsent) queueMicrotask(sendState);
+      unsent = { ...unsent, ...patch };
       if (detailOf(state)!==detail) {
+        sendState();
         resize();  // drawn at the new level's resolution
         if (tilt.aim && !detailOf(state).tilt) { tilt.rest = tilt.aim = null; centre(); }
       }
@@ -1906,6 +1917,7 @@ export function createEnergyScene(canvas, options={}) {
     // On the page it is drawn and copied at once. From a worker it comes a moment later: asked for now (false), then
     // copied on the next call (true), as long as it is fresh.
     capture(context, width, height) {
+      sendState();
       if (engine) return engine.capture(context,width,height);
       if (!handed || !ready) return false;
       if (snap && performance.now()-snap.at<1500 && snap.bitmap.width===width && snap.bitmap.height===height) {
