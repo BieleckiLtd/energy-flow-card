@@ -1,0 +1,38 @@
+name: Verify and publish v0.22.4
+on:
+  push:
+    branches: [release-ice-halo-0.22.4]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1a807f7013b029a88abcabc4785789454244628d
+          persist-credentials: false
+      - name: Check the published bundle and run the card tests
+        run: |
+          echo '3085c181cae7910a2d24d884b78de2a33dd8ad9cebd55fe846605a54f8832aa4  dist/energy-flow-card.js' | sha256sum -c -
+          cmp dist/energy-flow-card.js docs/energy-flow-card.js
+          node --check dist/energy-flow-card.js
+          npm test
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 1a807f7013b029a88abcabc4785789454244628d
+          persist-credentials: false
+      - name: Publish the tested Home Assistant card
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          echo '3085c181cae7910a2d24d884b78de2a33dd8ad9cebd55fe846605a54f8832aa4  dist/energy-flow-card.js' | sha256sum -c -
+          test "$(gh api repos/BieleckiLtd/energy-flow-card/branches/main --jq .commit.sha)" = "1a807f7013b029a88abcabc4785789454244628d"
+          gh release create v0.22.4 dist/energy-flow-card.js --target 1a807f7013b029a88abcabc4785789454244628d --title "v0.22.4" --notes "The cold sheen on the solar panels and the ice halo now fade when the moon or sun is hidden. This fixes glowing panels on moonless nights in the 3D scene. Update through HACS or download the attached energy-flow-card.js for manual installation."
