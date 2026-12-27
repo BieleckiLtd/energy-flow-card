@@ -108,6 +108,8 @@ ${solarProjection}
 uniform vec2 size;
 uniform vec3 right, up, eye, target;
 uniform float width, light, day, dusk, duskGlow, sun, clock, wet, snow, fog;
+uniform float frost;
+uniform vec4 box;
 uniform float flare; // how much of the Sun's disc shows past the buildings: its glare and lens flare go with it
 uniform float lineFade; // the power lines (and their painted shade) fade out as the camera turns far from rest
 uniform float offgrid; // 1 off grid: the grid's pipe is cut on the ground, a red cross over the cut (model.js, gridCut)
@@ -218,6 +220,17 @@ vec3 sky(vec2 p, float aspect, bool camera) {
     float ring = (r-.264)*81.;
     vec3 spectrum = exp(-pow(abs(vec3(ring)+vec3(1.13,0.,-1.13)),vec3(2.)));
     col += clear*flare*(spectrum*.031+beam*(.192*rays*exp(-r*9.)+.062*exp(-r*2.)));
+  }
+  // The ice halo follows the visible disc. Keep it out of the reflected sky:
+  // the panels have their own highlight, independent of the halo's strength.
+  if (camera && frost>0. && (sun>0. || moonlight>0.)) {
+    bool solar = sun>0.;
+    float radius = length((p-(solar ? disc : moon.xy))*vec2(aspect,1.));
+    float arcIce = radius-(solar ? .186 : .102);
+    float intensity = frost*(solar ? .50*sun : .25*moonlight);
+    vec3 prismatic = exp(-pow(abs((vec3(arcIce)+vec3(.003,0.,-.003))*125.),vec3(2.)));
+    col += intensity*(.154*prismatic+vec3(.095,.16,.236)*exp(-sq(arcIce*33.))*.59+
+      vec3(.094,.15,.227)*exp(-radius*8.));
   }
   if (moonlight > 0.) {
     vec2 q = (p-moon.xy)*vec2(aspect,1.)/.028;

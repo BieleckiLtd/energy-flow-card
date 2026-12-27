@@ -444,6 +444,12 @@ void main() {
   if (light>.5) col = mix(col,vec3(.80)+.18*(1.-exp(-max(col-.80,0.)*5.55)),step(.80,col));
   if (mat==M_glass) {
     col = nightLight(panel(base*skyTint*.77,n));
+    // Measure across the card even when the dashboard extends beyond it.
+    if (frost>0. && pass>0.) {
+      float across = (gl_FragCoord.x/size.x-skyShift.x-mix(moon.x,disc.x,day))/box.y;
+      float axis = across*.97+.055*(world.z+2.);
+      col += frost*vec3(.125,.211,.29)*exp(-sq(axis*8.5))*(.48+.52*noiseAt(world.xz*6.));
+    }
   } else if (mat==M_roof && n.y>.5) {
     vec2 centre = world.z < -4.48 ? vec2(3.95,-6.08) : vec2(3.61,-1.42);
     col *= 1.-.74*panels*shadow(world.xz-centre,vec2(3.305,1.317),.054);

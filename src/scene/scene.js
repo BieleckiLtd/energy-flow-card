@@ -229,6 +229,7 @@ export function uniforms(state) {
   const packPulse = [[.48,.915,.634],[.436,.675,1]].map((tint,i) => state.packColours?.["pulse"+(i+1)] ?? tint);
   const sources = { solar: SOLAR_PULSE, b1: packPulse[0], b2: packPulse[1], grid: GRID_PULSE, ev: evTint };
   return {
+    frost: state.frost ?? 0,
     runs: houseRuns(state.fed,[battery1?.power,battery2?.power]),
     ...(sky?.horizon && starView(sky)),
     firGoal: +!!state.festive, festive: +!!state.festive, bulbs: +!!state.bulbs,

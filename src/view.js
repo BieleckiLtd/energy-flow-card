@@ -2900,8 +2900,8 @@ export class EnergyFlowView {
     this.skies();
   }
 
-  // Snow on the GPU on Medium and High (Low keeps the svg's still flakes), and frost on the glass at every level: it
-  // is drawn once and costs nothing while the picture moves (see winter.js).
+  // Snow on the GPU on Medium and High (Low keeps the svg's still flakes).
+  // The 3D scene uses the cold for the halo and panel sheen. Only the 2D picture frosts the glass.
   winter() {
     if (!this.svg.isConnected) return;
     const fancy = this.level !== "low";
@@ -2913,7 +2913,7 @@ export class EnergyFlowView {
       else this.snow = snow;
     }
     this.snow?.show(snowing, this.level, this.wind);
-    this.sceneUpdate({ snowfall: this.snow && snowing ? 0 : 1 });
+    this.sceneUpdate({ snowfall: this.snow && snowing ? 0 : 1, frost: this.frostLevel || 0 });
     // the svg's own flakes stop (and their animations with them) while the canvas draws the snow
     this.svg.classList.toggle("ef-gl-snow", !!this.snow && snowing);
     // past a gale, the blown snow of a blizzard under the flakes
@@ -2925,7 +2925,7 @@ export class EnergyFlowView {
       else this.blizzard = blizzard;
     }
     this.blizzard?.show(blowing, this.level, this.wind);
-    const frost = this.frostLevel || 0;
+    const frost = this.scene ? 0 : this.frostLevel || 0;
     if (frost > 0 && !this.glass) this.glass = new GlassFrost(this);
     this.glass?.show(frost);
   }
