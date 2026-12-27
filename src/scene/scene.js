@@ -88,10 +88,11 @@ export function body({progress, altitude}) {
 }
 
 // Only sources allocated to the house participate. A zero height hides a run. A lone run lies in line with the one
-// battery that has power flowing, charging too (storage: the batteries' watts), else halfway between their lines.
-export function houseRuns({ solar, b1, b2, ev, grid } = {}, storage = []) {
+// battery that has power flowing, charging too (storage: the batteries' watts), else halfway between their lines; with
+// one battery on the wall (single), always in line with it.
+export function houseRuns({ solar, b1, b2, ev, grid } = {}, storage = [], single = false) {
   const [busy1,busy2] = [0,1].map(i => Math.abs(storage[i] ?? 0)>=50);
-  const lone = busy1===busy2 ? packLineY-lineGap/2 : busy1 ? packLineY : packLineY-lineGap;
+  const lone = single ? packLineY : busy1===busy2 ? packLineY-lineGap/2 : busy1 ? packLineY : packLineY-lineGap;
   const heights = [0,0,0,0];
   if (b1 || b2 || ev) {
     if (b1 || !b2) heights[1] = packLineY;
@@ -114,6 +115,10 @@ export const STRAND_RUN = 3500;
 // Whether any of the string is lit: [tail, head] of its run. And whether it is on its way on or off.
 const strung = ([tail, head]) => tail<head;
 const stringing = ({ strandRun: [tail, head] = [0,0], bulbs }) => bulbs ? tail>0 || head<1 : tail<head;
+
+// The frost's crystals glint only while the Sun moves: how far it has to go (degrees) for all of it, and how soon they
+// are dull again once it stands (ms). A leap to another time of day (SUN_LEAP) is no movement: the look dissolves.
+const GLINT_TURN = 3, GLINT_FADE = 350;
 
 // Animate the display, never the readings. Repeated meter samples with the
 // same direction don't restart a fade. A reversal passes through darkness.
@@ -153,6 +158,16 @@ export function flowAnimator() {
       if (on ? run.tail>0 || run.head<1 : strung([run.tail,run.head])) moving = true;
       return [run.tail,run.head];
     }
+    // How much the Sun is on the move, 0 (it stands) to 1.
+    function sunTurn(at) {
+      const last = tracks.get("sun"), turned = last && !still ? Math.hypot(...at.map((v,i) => v-last.at[i]))*180/Math.PI : 0;
+      const left = last && !still ? last.turn*Math.exp(-Math.max(0,now-last.now)/GLINT_FADE) : 0;
+      const turn = Math.min(1,left+(turned>SUN_LEAP ? 0 : turned/GLINT_TURN));
+      tracks.set("sun",{ at, now, turn: turn<.01 ? 0 : turn });
+      if (turn>=.01) moving = true;
+      return tracks.get("sun").turn;
+    }
+    values.sunTurn = values.source ? sunTurn(values.source) : 0;
     values.strandRun = strandRun(!!values.bulbs);
     // Never together with the lit string: gone before its run gets round to the eave, back once it is all out.
     values.icicles = ease("icicles", strung(values.strandRun) ? 0 : values.ice, 700);
@@ -245,7 +260,7 @@ export function uniforms(state) {
   const sources = { solar: SOLAR_PULSE, b1: packPulse[0], b2: packPulse[1], grid: GRID_PULSE, ev: evTint };
   return {
     lying: +snowLies(state), rime: rimeOn(state), ice: iceOn(state),
-    runs: houseRuns(state.fed,[battery1?.power,battery2?.power]),
+    runs: houseRuns(state.fed,[battery1?.power,battery2?.power],state.pack2===false),
     ...(sky?.horizon && starView(sky)),
     firGoal: +!!state.festive, festive: +!!state.festive, bulbs: +!!state.bulbs,
     offgrid: +!!state.offgrid,  // the grid's pipe cut, a red cross over the cut (model.js, gridCut)
@@ -813,6 +828,11 @@ function renderer(gl, { lunar, stars }, routes) {
     houseWith(car);
     return fetched.has(car);
   }
+  // Every car's shader set to work beforehand, so that whichever is chosen next need not be waited for.
+  function warm() {
+    lampProgram ??= program(gl,lampVertex,lampFragment);
+    for (const car of Object.keys(cars)) carPaint(car);
+  }
   // The glow round its lamps as they burn (lampVertex), over everything opaque.
   let lampProgram, lampArray;
   function drawLamps(values, pass) {
@@ -1212,7 +1232,7 @@ function renderer(gl, { lunar, stars }, routes) {
   }
   // keep: hold on to the still part of this frame; reuse: take it from the last frame that did, instead of drawing it;
   // mirrored: draw the floor's mirror afresh, or leave it as it was last drawn.
-  return Object.assign(render, { hold, fetch });
+  return Object.assign(render, { hold, fetch, warm });
   function render(values, detail, { keep = false, reuse = false, mirrored = true } = {}) {
     parkCar(values.car,values.plug);
     values.axles = parked.axles;
@@ -1513,9 +1533,10 @@ export function sceneEngine(canvas, post, init) {
     values.plug = valet.plug;
     values.ride = valet.ride;
     values.lamps = valet.lamps;
-    // Running lights as the hatchback leaves its spot, dipped beams as daylight fades.
-    const running = values.car==="hatchback" ? smooth(0,.12,-values.ride[0]) : 0;
+    // Running lights as the car leaves its spot, dipped beams as daylight fades; and where those shine from.
+    const running = smooth(0,.12,-values.ride[0]), [front,high,out] = cars[values.car].beams;
     values.headlights = [running,running*smooth(.78,.38,values.day)];
+    values.beams = [front+values.ride[0],high,out];
     values.rollers = rollers;
     values.opening = travel;
     // Use the picture's absolute beat even after a skipped frame, poll or scene switch.
@@ -1646,6 +1667,7 @@ export function sceneEngine(canvas, post, init) {
     turnLook(patch);
     Object.assign(state,patch);
     // Another car: seen to come and go where the scene is seen, else simply there.
+    if (state.choosing) draw?.warm();  // a car is about to be chosen: its menu is open
     const riding = valet.busy;
     if (valet.want(lookNow()) && !(shown && visible && !still && draw)) valet.settle();
     if (valet.busy && !riding) {

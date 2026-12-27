@@ -41,6 +41,15 @@ void articulate(inout vec3 p, inout vec3 n) {
   n.xy = turn*n.xy;
 }
 `;
+// The car's two dipped beams on level ground: they widen and overlap ahead of it.
+export const beamPool = `
+uniform vec3 beams; // how far in the lamps are, how high, and how far to either side of the car's middle
+vec3 beamPool(vec2 p) {
+  vec2 q = p-vec2(beams.x,${carZ});
+  float spread = .27+.24*max(0.,q.x);
+  return vec3(.23,.26,.30)*smoothstep(.03,.84,q.x)*exp(-sq((q.x-1.22)/1.73))
+    *(exp(-sq((q.y-beams.z)/spread))+exp(-sq((q.y+beams.z)/spread)));
+}`;
 // The car on its way in or out (valet.js): the whole of it along the drive, its body leaning on its springs, its wheels
 // turning, but for their brake calipers (gloss, as is the hub's cap, which looks the same however it is turned).
 export const moveCar = `
@@ -129,6 +138,7 @@ uniform vec3 right, up, eye, target;
 uniform float width, light, day, dusk, duskGlow, sun, clock, wet, snow, fog;
 uniform float frost; // the cold in the air: the halo and the panels' sheen
 uniform float lying, rime; // snow lying on what faces up, and frost on the bare ground and the panels (scene.js)
+uniform float sunTurn; // how much the Sun is on the move, 0 to 1: the frost glints only then (scene.js, flowAnimator)
 uniform vec4 box;
 uniform float flare; // how much of the Sun's disc shows past the buildings: its glare and lens flare go with it
 uniform float lineFade; // the power lines (and their painted shade) fade out as the camera turns far from rest
@@ -172,14 +182,16 @@ float fleck(vec2 p) {
   v += dot(v,v.yzx+19.19);
   return fract((v.x+v.y)*v.z);
 }
-// Frost crystals that catch the light: sparse flashes that stay where they are on what they lie on (p in metres, so
-// many cells to the metre). Not on Low.
+// Frost crystals that catch the Sun as it moves: sparse flashes that stay where they are on what they lie on (p in
+// metres, so many cells to the metre), each as its own face comes round to the Sun, and none while it stands still.
+// Weigh them by the sunlight that reaches there. Not on Low.
 float iceSparkle(vec2 p, float scale) {
 #if DETAIL < 2
+  if (sunTurn<=0.) return 0.;
   vec2 t = p*scale, d = abs(fract(t)-.5);
   float key = fleck(floor(t)+124.8);
-  float flash = pow(max(0.,cos(37.*key+clock*(1.34+key*.85))),14.);
-  return smoothstep(.79,.97,key)*flash*(exp(-dot(d,d)*125.)+.29*exp(-min(d.x,d.y)*38.-length(d)*4.));
+  float flash = pow(max(0.,cos(370.*key+dot(source,vec3(13.,17.,11.))*(.5+key))),14.);
+  return sunTurn*smoothstep(.79,.97,key)*flash*(exp(-dot(d,d)*125.)+.29*exp(-min(d.x,d.y)*38.-length(d)*4.));
 #else
   return 0.;
 #endif
@@ -307,6 +319,7 @@ uniform float festive;
 uniform vec3 ride;  // the car's way out (moveCar)
 uniform vec2 lamps; // its brake and reverse lamps, 0 to 1
 uniform vec2 headlights; // running lights and dipped beams
+${beamPool}
 
 // How far a point on the ground is from the buildings' walls, in metres.
 float wallDistance(vec2 p) {
@@ -404,7 +417,8 @@ vec3 floorColour(vec3 p) {
     vec2 d = p.xz-vec2(${firBase[0]},${firBase[2]});
     if (dot(d,d)<FIR_MARKS*FIR_MARKS) col *= 1.-festive*(.56*glow(d*1.65)+.39*glow(d*10.));
   }
-  col *= 1.-mix(.28,.12,light)*(1.-foot)*(sun-daylightAt(p));
+  float beam = daylightAt(p);
+  col *= 1.-mix(.28,.12,light)*(1.-foot)*(sun-beam);
   if (lying*(1.-foot)>0.) col = mix(col,snowCover(p,col,nearWall,occlusion),lying*(1.-foot));
 #if DETAIL < 2  // Low has no mirror
   vec2 uv = gl_FragCoord.xy/size;
@@ -417,26 +431,23 @@ vec3 floorColour(vec3 p) {
   col += (reflected.rgb-base*reflected.a)*amount;
 #endif
   // Frost on the bare ground: a fine dusting round the house that thins out to nothing a few metres from it, the
-  // polished floor still showing through, and more of it the colder it gets.
+  // polished floor still showing through, and more of it the colder it gets. Close in under the eaves there is little
+  // of it, in patches, as with the snow.
   if (rime>0.) {
     float grains = fleck(floor(p.xz*98.));
     float dust = .65*noiseAt(p.xz*3.4)+.35*noiseAt(p.xz*11.);
-    float amount = rime*(1.-foot)*(1.-smoothstep(.55,5.5,nearWall))*(.74+.26*dust)*(.79-.23*exp(-nearWall*3.));
+    float open = mix(.16,1.,smoothstep(.05,1.5,nearWall+.7*(noiseAt(p.xz*2.3)-.5)));
+    float amount = rime*(1.-foot)*(1.-smoothstep(.55,5.5,nearWall))*(.74+.26*dust)*.79*open;
     col = mix(col,vec3(.719,.817,.947),amount*(.156+.15*dust+.065*grains));
-    col += amount*(.043*(grains-.45)+.98*iceSparkle(p.xz,4.));
+    col += amount*(.043*(grains-.45)+.98*beam*iceSparkle(p.xz,4.));
   }
   // The car out on the drive: the shade under it. And what its lamps throw on the ground behind it.
   if (ride.x<0.) {
     vec2 off = max(abs(p.xz-vec2(2.72+ride.x,${carZ}))-vec2(2.05,.80),0.);
     col *= 1.-.84*smoothstep(0.,.7,-ride.x)*exp(-length(off)/.24);
   }
-  // The two dipped beams widen and overlap on the drive ahead of the hatchback.
-  if (headlights.y>0. && ride.x<-4.2) {
-    vec2 q = p.xz-vec2(4.24+ride.x,${carZ});
-    float spread = .27+.24*max(0.,q.x);
-    float pool = smoothstep(4.2,4.75,-ride.x)*smoothstep(.03,.84,q.x)*exp(-sq((q.x-1.22)/1.73));
-    col += headlights.y*pool*vec3(.23,.26,.30)*(exp(-sq((q.y-.61)/spread))+exp(-sq((q.y+.61)/spread)));
-  }
+  // Its dipped beams on the drive ahead of it, until its nose is through the door (surfaces.js has them inside).
+  if (headlights.y>0. && beams.x<0.) col += headlights.y*smoothstep(0.,-.5,beams.x)*beamPool(p.xz);
   if (lamps.x+lamps.y>0.) {
     vec2 q = p.xz-vec2(.38+ride.x,${carZ});
     float pool = smoothstep(.12,-.5,q.x)*exp(-sq(min(0.,q.x+.35)/1.15)-sq(q.y/1.25));
@@ -535,8 +546,8 @@ void main() {
 }`;
 
 // Icicles under the front eave, where the festive string hangs when it is lit (never both: scene.js, flowAnimator), and
-// along the canopy over the door. Slim rods in clusters, a few long ones among many short, none where the solar conduit
-// comes down the wall; more of them and longer the colder it gets (icicles, 0 to 1). Per vertex: the root (3), the angle
+// along the canopy over the door. Slim rods in a few loose clusters with bare eave between them, some long ones among the
+// short, none where the solar conduit comes down the wall; more of them and longer the colder it gets (icicles, 0 to 1). Per vertex: the root (3), the angle
 // round it, how far down it, its length and radius (metres), and a number of its own (0 to 1).
 export const ICICLE_STRIDE = 8;
 export function icicleMesh() {
@@ -552,12 +563,12 @@ export function icicleMesh() {
       indices.push(a,b,b+sides,a,b+sides,a+sides);
     }
   }
-  for (let x=-.17; x<7.4; x+=.045+.075*chance()) {
-    if (x>2.62 && x<3.2) continue;
+  for (let x=-.17; x<7.4; x+=.07+.13*chance()) {
     const cluster = .5+.5*Math.sin(x*2.1+.8)*Math.sin(x*5.3+2.), k = chance()**1.7;
+    if (x>2.62 && x<3.2 || cluster<.45 && chance()<.8) continue;
     icicle(x,2.302,.168+.012*chance(),.06+.17*cluster+.5*cluster*k,.015+.02*k+.007*cluster);
   }
-  for (let z=-8; z<-6.66; z+=.06+.08*chance()) icicle(-.295,2.222,z,.04+.2*chance()**1.6,.011+.01*chance());
+  for (let z=-8; z<-6.66; z+=.13+.18*chance()) icicle(-.295,2.222,z,.04+.2*chance()**1.6,.011+.01*chance());
   return { vertices: Float32Array.from(vertices), indices: Uint16Array.from(indices) };
 }
 export const icicleVertex = `#version 300 es

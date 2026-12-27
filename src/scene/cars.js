@@ -9,10 +9,11 @@ import { Y, Z, add, sub, mul, unit, dot, cross } from "./vectors.js";
 // sharp, [row, how sharp] across the tail and [row, column, how sharp] along the flank. A smooth skin is then drawn
 // through it all (skinOf). snug: how many times it is drawn closer to the net's points; fewer leave it fairer, without a
 // ripple. track: how far out the wheels' faces stand. arch: what the lips round the wheels are made of, and how broad.
-// plug: where the charging plug sits on the flank: x, y and how far out.
+// plug: where the charging plug sits on the flank: x, y and how far out. beams: the same of its two front lamps.
 export const cars = {
   // An electric SUV with a falling roof, 4.6 m long, 1.95 m wide and 1.65 m high.
   suv: {
+    beams: [4.86,.84,.72],
     snug: 12, track: .955, rearAxle: 1.1, frontAxle: 4.02, wheelRadius: .39, archRadius: .43, plug: [1.03,.90,.96],
     foot: .225, sill: .370, arch: ["cladding",1], mirror: [3.42,1.228,.945], boxes: [[[.33,0,.99],[4.92,1.17]],[[.85,1.17,.76],[3.5,1.64]]],
     crisp: { tail: [[2,1],[5,1],[9,2],[10,2]], flank: [[5,1,1],[5,2,1],[5,3,1],[10,1,1],[2,1,1]] },
@@ -37,7 +38,7 @@ export const cars = {
   // Five-door city car, 3.97 m long. Short overhangs, a nearly upright hatch under a projecting lip
   // and a high, flat roof. The shoulders flare out above the two wheels.
   hatchback: {
-    fullDetail: true, bonnet: [3.28,4.17], aero: true, shadow: [2.30,1.74,.81],
+    beams: [4.24,.71,.61], fullDetail: true, bonnet: [3.28,4.17], aero: true, shadow: [2.30,1.74,.81],
     snug: 7, track: .865, rearAxle: 1.04, frontAxle: 3.59, wheelRadius: .332, archRadius: .365, plug: [1.17,.832,.898],
     foot: .158, sill: .242, arch: ["gloss",.46], mirror: [3.02,1.082,.844], boxes: [[[.32,0,.90],[4.30,1.04]],[[.59,1.04,.72],[3.29,1.49]]],
     crisp: { tail: [[2,1],[3,1],[5,2],[6,1],[8,1],[9,2],[10,2]], flank: [[2,1,1],[5,1,1],[5,2,1],[5,3,1],[10,1,1],[10,2,1]] },
@@ -61,6 +62,7 @@ export const cars = {
   // An electric saloon, a fastback: a narrow cabin set in between broad haunches, its roof running down in one long arc to
   // the lip of a short tail. 4.80 m long, 2.00 m wide and 1.39 m high.
   sedan: {
+    beams: [4.99,.655,.72],
     snug: 3, track: .972, rearAxle: 1.24, frontAxle: 4.14, wheelRadius: .380, archRadius: .412, plug: [1.52,.815,.955],
     foot: .165, sill: .300, arch: ["pearl",.30], mirror: [3.44,1.010,.905], boxes: [[[.31,0,.99],[5.10,.98]],[[.95,.98,.70],[3.6,1.39]]],
     crisp: { tail: [[2,1],[3,1],[5,2]], flank: [[5,1,2],[5,2,1],[5,3,1],[5,4,1],[2,1,1],[3,1,1]] },

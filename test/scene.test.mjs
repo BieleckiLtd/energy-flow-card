@@ -41,6 +41,16 @@ test("a lone house run lies in line with the one battery that is charging", () =
   assert.equal(Math.round(runs.houseY[3]*1000),1264);
 });
 
+test("with one battery on the wall a lone house run is in line with it, idle too", () => {
+  const heights = (more) => uniforms({weather:"clear",battery1:{power:0},battery2:{power:0},...more}).runs.houseY;
+  const lone = (more) => heights({pack2:false,...more});
+  assert.equal(Math.round(lone({fed:{solar:true}})[0]*1000),1414);
+  assert.equal(Math.round(lone({fed:{grid:true}})[3]*1000),1414);
+  assert.equal(Math.round(lone({fed:{}})[3]*1000),1414);
+  assert.equal(Math.round(lone({fed:{grid:true},battery1:{power:-900}})[3]*1000),1414);
+  assert.equal(Math.round(heights({fed:{solar:true}})[0]*1000),1339,"between two idle ones");
+});
+
 test("runs fade in place, slide together and reverse through zero without restarting on polls", () => {
   const sample = flowAnimator();
   const v = {runs:houseRuns({b1:true,b2:true,grid:true}), power:[0,900,300],
@@ -410,6 +420,23 @@ test("snow lies at 0 °C and below, or with no temperature; without it frost gro
   assert.deepEqual(ground("clear", -4), [0, 0, .53]);
   assert.deepEqual(ground("cloudy", -10), [0, 0, 1]);
   assert.deepEqual(ground("cloudy", -25), [0, 0, 1]);
+});
+
+test("frost glints only while the sun moves", () => {
+  const animate = flowAnimator(), at = (now, progress, still = false) => {
+    const values = uniforms({ weather: "clear", celsius: -10, sky: { sun: { altitude: 25, progress } } });
+    return [animate(values, now, still), +values.sunTurn.toFixed(2)];
+  };
+  assert.deepEqual(at(0, .5), [false, 0], "it stands");
+  assert.deepEqual(at(5000, .5), [false, 0]);
+  for (let i = 1; i <= 20; i++) at(5000+16*i, .5+.004*i);  // the time dragged
+  assert.deepEqual(at(5336, .584), [true, 1]);
+  const [fading, left] = at(5700, .584);
+  assert.ok(fading && left>.2 && left<.5, `dying away: ${left}`);
+  assert.deepEqual(at(8000, .584), [false, 0], "it stands again");
+  assert.ok(at(9000, .5854)[1]<.12, "a minute of the real sun is next to nothing");
+  assert.deepEqual(at(12000, .2), [false, 0], "another time of day at a leap");
+  assert.deepEqual(at(12016, .21, true), [false, 0], "with reduced motion never");
 });
 
 test("frost needs a visible light source, including on a freezing night", () => {

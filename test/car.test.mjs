@@ -5,7 +5,7 @@ import { bayWallZ, cablePath, carZ, finishes, garageBay, houseMesh, layCable, tr
 import { cars } from "../src/scene/cars.js";
 import { carSurface } from "../src/scene/paintwork.js";
 import { cameraFrame, driveOut, uniforms } from "../src/scene/scene.js";
-import { carValet, LOOK_AT } from "../src/scene/valet.js";
+import { carValet } from "../src/scene/valet.js";
 
 const svg = readFileSync(new URL("../src/energy-flow.svg", import.meta.url), "utf8");
 
@@ -78,7 +78,7 @@ test("another car: the one there is unplugged, reverses out and leaves, and only
   assert.equal(valet.want(lookOf("suv")), true);
   const film = swap(valet, 40);
   assert.equal(valet.busy, false, "it comes to an end");
-  assert.ok(film.length / 60 < 20, `${film.length / 60} s`);
+  assert.ok(film.length / 60 < 11, `${film.length / 60} s`);
   const out = film.filter((f) => f.car === "sedan"), back = film.filter((f) => f.car === "suv");
   assert.ok(film.findIndex((f) => f.car === "suv") === out.length, "one after the other");
   assert.ok(out.every((f) => f.x === 0 || f.plug === 0), "it does not move with the cable in");
@@ -101,16 +101,23 @@ test("the brake lamps burn as it slows, the reverse lamps as it backs out, and n
     if (f.v < -.3 && f.x > -8) assert.ok(f.reverse > .9, `backwards at ${f.t}`);
     if (f.v > .3 && f.car === "sedan") assert.ok(f.reverse < .05, `forwards at ${f.t}`);
   }
-  assert.ok(film.some((f) => f.x > LOOK_AT - .05 && f.x < LOOK_AT + .05 && f.brake > .9 && f.v === 0), "it stops at the door to look");
 });
 
-test("the body leans on its springs: nose down as it brakes going in, tail down as it brakes backwards, level when parked", () => {
+test("it backs out in one go: once it moves it neither stops nor slows until it is gone", () => {
+  const valet = carValet(lookOf("suv"), () => .39);
+  valet.want(lookOf("sedan"));
+  const film = swap(valet, 40), out = film.filter((f) => f.car === "suv" && f.x < 0);
+  assert.ok(film.find((f) => f.brake > .9 && f.x === 0), "with its foot on the brake until then");
+  assert.ok(out.length > 60 && out.every((f, i) => !i || f.v <= out[i - 1].v + 1e-6));
+});
+
+test("the body leans on its springs: nose down as it brakes going in and as it pulls away backwards, level when parked", () => {
   const valet = carValet(lookOf("suv"), () => .39);
   valet.want(lookOf("sedan"));
   const film = swap(valet, 40), leans = film.map((f) => f.lean), degrees = (r) => r * 180 / Math.PI;
   const going = film.filter((f) => f.car === "sedan"), backing = film.filter((f) => f.car === "suv");
   assert.ok(degrees(Math.min(...going.map((f) => f.lean))) < -1, "nose down");
-  assert.ok(degrees(Math.max(...backing.map((f) => f.lean))) > 1, "nose up");
+  assert.ok(degrees(Math.min(...backing.map((f) => f.lean))) < -.6, "nose down as it pulls away backwards");
   assert.ok(leans.every((l) => Math.abs(degrees(l)) < 3), "and never like a boat");
   assert.ok(leans.every((l, i) => !i || film[i].car !== film[i - 1].car || Math.abs(degrees(l - leans[i - 1])) < .5), "without a jerk");
 });
@@ -137,7 +144,7 @@ test("a shut garage is waited for, and with no wall charger there is no cable to
   const shut = swap(valet, 3, undefined, { ...place, open: false });
   assert.ok(shut.every((f) => f.x === 0 && f.plug === 1 && f.brake === 0));
   const start = (cable) => { const v = carValet(lookOf("sedan"), () => .38); v.want(lookOf("suv")); return swap(v, 40, undefined, { ...place, cable }).find((f) => f.x < 0).t; };
-  assert.ok(start(false) < start(true) - 1);
+  assert.ok(start(false) < start(true) - .8);
 });
 
 test("the new car sets off for the garage once it can be drawn", () => {
@@ -197,6 +204,11 @@ for (const car of names) {
     assert.ok(low > .1 && high > 1.3 && high < garageBay.height - .3, `height ${low} to ${high}`);
     assert.ok(left > bayWallZ + .6 && right < garageBay.centre + garageBay.width / 2 - .1, `width ${left} to ${right}`);
     assert.ok(Math.abs(left + right - 2 * carZ) < 1e-3, "the same on both sides");
+  });
+
+  test(`the ${car}'s front lamps are on its nose, either side of the middle`, () => {
+    const [x, y, out] = cars[car].beams, near = corners(mesh, ["pearl"]).filter((p) => Math.abs(p[1] - y) < .12 && Math.abs(Math.abs(p[2] - carZ) - out) < .12);
+    assert.ok(near.length && Math.abs(Math.max(...near.map((p) => p[0])) - x) < .2, `${x} against ${Math.max(...near.map((p) => p[0]))}`);
   });
 
   test(`the ${car}'s faces look outwards and its charging plug sits on its flank`, () => {

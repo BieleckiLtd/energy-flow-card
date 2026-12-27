@@ -1,5 +1,5 @@
 import { finishes, firBase, trackDepth, bayWallZ, chargerX, chargerY, carZ, GLOW_REACH, meterBox, gridCut, garageBay } from "./model.js";
-import { common, atmosphere, moveShutter, moveCar, firPlace, strandLit } from "./shaders.js";
+import { common, atmosphere, moveShutter, moveCar, beamPool, firPlace, strandLit } from "./shaders.js";
 
 export const names = Object.keys(finishes);
 export const materialNames = names.map((name,i) => `const int M_${name} = ${i};`).join("\n");
@@ -315,6 +315,19 @@ uniform vec2 wallbox;
 uniform vec3 carShadow; // centre along the bay and half the shaded length and width
 uniform float pack2, panels, evBox;
 uniform vec3 ride; // the car's way out (shaders.js, moveCar)
+uniform vec2 headlights; // its running lights and dipped beams
+${beamPool}
+// What the dipped beams throw on the garage's walls: bright up to the lamps' own height, where they are cut off.
+float beamsOn(vec3 p, vec3 n) {
+  float sum = 0.;
+  for (int i=0; i<2; i++) {
+    vec3 d = p-vec3(beams.x,beams.y,${carZ}+(i==0 ? beams.z : -beams.z));
+    float ahead = max(d.x,.05), up = d.y/ahead;
+    sum += smoothstep(0.,.6,d.x)*exp(-sq(d.z/(ahead*.72)))*smoothstep(.035,-.03,up)*exp(-sq(min(0.,up+.03)/.42))
+      *max(0.,-dot(n,d))/(length(d)*(.55+.09*dot(d,d)));
+  }
+  return sum;
+}
 ${strandLit}
 
 float shadow(vec2 p,vec2 halfSize,float spread) {
@@ -462,7 +475,7 @@ void main() {
       float lace = (1.-smoothstep(reach*.25,reach+.017,inset))*(.34+.38*fleck(floor(loc*93.))+.28*feathers);
       float rim = 1.-smoothstep(.001,.022,inset);
       col = mix(col,vec3(.76,.89,1.),rime*(.67*lace+.07*rim+.068*noiseAt(loc*4.)));
-      col += rime*lace*iceSparkle(loc,5.)*1.8;
+      col += rime*lace*beam*smoothstep(0.,.1,dot(n,source))*iceSparkle(loc,5.)*1.8;
     }
     // Measure across the card even when the dashboard extends beyond it.
     if (frost>0. && pass>0.) {
@@ -515,6 +528,12 @@ void main() {
       col = led ? base : base*(.67+.47*abs(dot(n,view)));
       if (mat==M_evCable) col += .115*pow(max(0.,dot(n,normalize(view+vec3(-.45,.6,-.24)))),12.);
       col = mix(col,evColor*1.24+.12*lit,lit);
+    }
+    // A car with its lamps lit: their beams on the floor and the walls, and what those hand on to the rest of the garage.
+    if (headlights.y>0. && mat!=M_indicator) {
+      float within = smoothstep(-2.8,1.2,beams.x), deep = smoothstep(-1.5,5.5,world.x);
+      vec3 beam = n.y>.9 && world.y<.05 ? beamPool(world.xz)*(.55+.45*within) : vec3(.78,.89,1.)*2.1*base*beamsOn(world,n);
+      col += headlights.y*(beam+base*vec3(.86,.94,1.)*within*(.30+.75*deep))*max(1.-.8*col,0.);
     }
   } else if (mat==M_window) {
     // Untextured opal glass. Diffuse transmission and the grazing reflection

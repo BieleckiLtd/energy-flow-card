@@ -1,17 +1,15 @@
 // The car's coming and going when another is chosen for the garage: its charging cable is unplugged and put back on the
-// wall box, the car reverses out, stops to look, and leaves the picture; the other drives in, brakes to its place and is
+// wall box, the car reverses out and leaves the picture in one go; the other drives in, brakes to its place and is
 // plugged in. Speeds, not a timeline: whatever is chosen meanwhile, the car on the move brakes first and then goes the
 // other way. Metres, seconds and radians; x runs from the garage's door inwards, 0 where the car parks.
 
-// How hard it pulls away and brakes (m/s²), and how fast it goes: out through the door, away down the drive, and in.
-const PULL = 1.35, BRAKE = 2.7, SPEED_OUT = 1.6, SPEED_AWAY = 4.2, SPEED_IN = 2.7;
-// Where it stops to look before it backs out onto the drive, its tail clear of the door.
-export const LOOK_AT = -1.15;
-// Foot on the brake: before the gear goes in and before it sets off, for the look, to turn round, and once parked.
-const SHIFT = .3, SET_OFF = .75, LOOK = .55, TURN_ROUND = .6, HOLD = .8;
-const EMPTY = .45;  // the drive, between the two cars
+// How hard it pulls away and brakes (m/s²), and how fast it goes: away down the drive, and in.
+const PULL = 2, BRAKE = 3, SPEED_AWAY = 4.8, SPEED_IN = 4;
+// Foot on the brake: before the gear goes in and before it sets off, to turn round, and once parked.
+const SHIFT = .2, SET_OFF = .45, TURN_ROUND = .45, HOLD = .45;
+const EMPTY = .2;  // the drive, between the two cars
 // The cable: how long its pulses are given to fade before it is touched, and its way between the car and the wall box.
-const FADE = .6, CABLE = 1.5;
+const FADE = .3, CABLE = .95;
 // The body on its springs: how far it leans for each m/s² (nose down as it brakes going in, tail down as it brakes
 // going out), how fast it rocks (radians a second) and how soon that dies away.
 const LEAN = .0092, ROCK = 8.2, DAMP = .3;
@@ -26,7 +24,7 @@ export function carValet(look, radius) {
   let at = "in";  // its place, "road" (on its way) or "away" (the picture without a car)
   let x = 0, v = 0, lean = 0, rocking = 0, spin = 0, plug = 1;
   let waited = 0, wait = 0;  // how long it has stood, and how long it is to stand
-  let foot = false, reverse = false, looked = false;
+  let foot = false, reverse = false;
   const lamps = [0,0];
   const leaving = () => look.car!==wanted.car;
   const stand = seconds => { waited = 0; wait = seconds; };
@@ -40,8 +38,7 @@ export function carValet(look, radius) {
     return speed<top ? way*PULL : 0;
   }
   function drive(dt) {
-    const out = leaving(), check = out && !looked && x>LOOK_AT, to = check ? LOOK_AT : out ? -1e3 : 0;
-    const push = towards(to,check ? SPEED_OUT : out ? SPEED_AWAY : SPEED_IN), before = v;
+    const out = leaving(), to = out ? -1e3 : 0, push = towards(to,out ? SPEED_AWAY : SPEED_IN), before = v;
     foot = push*v<0;
     v += push*dt;
     if (before*v<0 || foot && Math.abs(v)<.03) v = 0;
@@ -51,8 +48,9 @@ export function carValet(look, radius) {
     else if (Math.abs(to-x)>.03) stand(TURN_ROUND);
     else {
       x = to;
-      if (out) { looked = true; stand(LOOK); }
-      else { at = "in"; reverse = false; stand(HOLD); }
+      at = "in";
+      reverse = false;
+      stand(HOLD);
     }
     return push;
   }
@@ -86,7 +84,7 @@ export function carValet(look, radius) {
     } else if (!open) waited = 0;
     else {
       if (waited>=FADE) plug = cable ? Math.max(0,plug-dt/CABLE) : 0;
-      if (!plug) { at = "road"; looked = false; stand(SET_OFF); }
+      if (!plug) { at = "road"; stand(SET_OFF); }
     }
     rocking += (ROCK*ROCK*(LEAN*push-lean)-2*DAMP*ROCK*rocking)*dt;
     lean += rocking*dt;

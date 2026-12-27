@@ -76,7 +76,8 @@ vec2 folds(float a, float z, float x, float y, vec2 hub, bool tail, float pillar
   }
   s += .42*vec2(-.095*rate(.72,1.02,a),1.)*fold(y-.592-.095*rise(.72,1.02,a),.045,.05,soft)*rise(1.36,1.08,a);
   return s*rise(.0,.03,lampEdge(a,y));
-}` },
+}`, trim: `
+  if (x>3.9 && !plain) frontLight(col,vec2(z+.57*(4.90-x),y-.842),px);` },
   hatchback: { lines: `
 // Two tall, inset ruby lenses that follow the rake of the hatch, with a short return around each shoulder.
 const vec3 LAMP = vec3(.128,.137,1.01), FILM = vec3(.96,.068,.055);
@@ -114,7 +115,6 @@ float doorEdge(float x, float y) {
 float roofEdge(float x, float z) { return smax(z-.652,smax(.48-x,x-2.61,.035),.065); }
 // Across the roof and upper flank, so the glass follows the rounded A-pillars.
 float screenEdge(float x, float z) { return 1e3; }
-uniform vec2 headlights; // running lights, dipped beams
 // The outer end turns onto the wing. The light guide runs just inside the top and outside edges.
 float headlamp(float u, float v) {
   float end = abs(u-.625-.22*v)-.255;
@@ -327,7 +327,8 @@ vec2 folds(float a, float z, float x, float y, vec2 hub, bool tail, float pillar
   }
   s += .42*vec2(.060*rate(.80,1.10,a),1.)*fold(y-.600+.060*rise(.80,1.10,a),.05,.04,soft)*rise(1.36,1.08,a);
   return s*rise(.0,.03,lampEdge(a,y));
-}` },
+}`, trim: `
+  if (x>3.9 && !plain) frontLight(col,vec2(z+.57*(5.02-x),y-.652),px);` },
 };
 
 // The white lengths of each car's lamp as it backs: from and to, round the car (a) from the middle of its tail.
@@ -350,6 +351,7 @@ uniform float pass, evBox;
 uniform float lacquer; // 0 metallic, 1 satin, 2 solid
 uniform vec3 ride;     // its way out of the garage (shaders.js, moveCar)
 uniform vec2 lamps;    // its brake and reverse lamps, 0 to 1
+uniform vec2 headlights; // its running lights and dipped beams
 const vec2 BACKING = vec2(${BACKING[car].map(v => v.toFixed(3))});
 
 ${gridLines}
@@ -407,6 +409,20 @@ vec3 bayAt(vec3 p, vec3 r) { return inBay(vec3(max(p.x,0.),p.yz),r,0.); }
 float smax(float a, float b, float r) { return max(a,b)+max(r-abs(a-b),0.)*max(r-abs(a-b),0.)*.25/r; }
 float roundTail(vec3 p) { return abs(p.z-(${carZ}))+max(0.,p.x-.36); }
 float rise(float a, float b, float x) { return smoothstep(a,b,x); }
+// The saloon's and the SUV's front lamps: a slim bar from wing to wing that opens into a lens at either end. at: how far
+// round the nose from its middle, and how high against the bar.
+void frontLight(inout vec3 col, vec2 at, float px) {
+  float lens = smax(abs(at.x-.90)-.215,abs(at.y)-.027-.012*smoothstep(.7,1.1,at.x),.022);
+  float lamp = min(lens,smax(at.x-.80,abs(at.y)-.0075,.006));
+  vec3 white = vec3(.82,.936,1.);
+  float eye = length(vec2(max(0.,abs(at.x-.86)-.10),at.y));
+  vec3 lit = vec3(.045,.055,.07)+white*(.14+.86*headlights.x)*smoothstep(.013,.006,abs(lens+.011)+.6*step(0.,lens))
+    +white*headlights.y*1.5*exp(-sq(eye/.013));
+  if (lens>0.) lit = white*(.20+.85*headlights.x);
+  col = mix(col,vec3(.010),smoothstep(px,-px,lamp-.007));
+  col = mix(col,lit,smoothstep(px,-px,lamp));
+  col += white*(.22*headlights.x+.34*headlights.y)*exp(-max(0.,lamp)/.016)*smoothstep(.06,.02,lamp);
+}
 ${lines}
 
 // How far the skin stands proud, metres: the shut lines' grooves, the steps round the lamps, the bumper and the outlets.
