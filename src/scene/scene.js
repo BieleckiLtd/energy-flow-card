@@ -74,6 +74,11 @@ export function arcFor(wide) {
   const span = ([card, far]) => card+(far-card)*wide;
   return [span(ARC.horizon), span(ARC.rise), ARC.ease];
 }
+// How far the horizon has fallen at the right edge of a frame this wide (width over height), in picture units
+// (shaders.js, horizonFall): level up to a square one, all of the curve from 16:10.
+export function horizonCurve(aspect) {
+  return .155*smooth(1,1.6,aspect);
+}
 // Where a body stands on the arc, in the picture.
 export function skyPoint([horizon, rise, ease], azimuth, sinAltitude) {
   return [.5+ARC.across*(azimuth+Math.PI/4), horizon-rise*Math.sign(sinAltitude)*Math.abs(sinAltitude)**ease];
@@ -1557,6 +1562,7 @@ export function sceneEngine(canvas, post, init) {
     // are in the card.
     const [solar,lunar] = values.bodies;
     values.arc = arcFor(wide);
+    values.curve = horizonCurve(size[0]/size[1]);
     const [left,share,top,height] = values.box, inFrame = ([x,y]) => boxed ? [left+share*x,top+height*y] : [x,y];
     values.disc = inFrame(skyPoint(values.arc,solar.az,solar.s));
     [values.moon[0],values.moon[1]] = inFrame(skyPoint(values.arc,lunar.az,lunar.s));

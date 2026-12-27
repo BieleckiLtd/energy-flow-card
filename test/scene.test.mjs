@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ANCHORS, arcFor, beatTints, body, flowAnimator, frostLight, houseRuns, newLook, orient, pace, project, RAIN_SLANT, skyPoint, SNOW_DRIFT, tapOutlines, windAim, windDrive, uniforms } from "../src/scene/scene.js";
+import { ANCHORS, arcFor, beatTints, body, flowAnimator, frostLight, horizonCurve, houseRuns, newLook, orient, pace, project, RAIN_SLANT, skyPoint, SNOW_DRIFT, tapOutlines, windAim, windDrive, uniforms } from "../src/scene/scene.js";
 import { windPush, windStorm } from "../src/gpu-layer.js";
 import { shadowVertex } from "../src/scene/shaders.js";
 import { finishes, firMesh, garageBay, houseMesh, panelHeight, shutterPose } from "../src/scene/model.js";
@@ -437,6 +437,14 @@ test("frost glints only while the sun moves", () => {
   assert.ok(at(9000, .5854)[1]<.12, "a minute of the real sun is next to nothing");
   assert.deepEqual(at(12000, .2), [false, 0], "another time of day at a leap");
   assert.deepEqual(at(12016, .21, true), [false, 0], "with reduced motion never");
+});
+
+test("the horizon curves on wide frames only", () => {
+  assert.equal(horizonCurve(1170/1408), 0, "level in the card's own shape");
+  assert.equal(horizonCurve(390/844), 0, "and on a phone");
+  assert.ok(horizonCurve(4/3)>0 && horizonCurve(4/3)<horizonCurve(16/10), "less of it on a squarer screen");
+  assert.equal(horizonCurve(21/9), horizonCurve(16/10), "no deeper on the widest");
+  assert.ok(horizonCurve(16/9)/1.204<.15, "a slight curve: under a seventh of the frame's height");
 });
 
 test("frost needs a visible light source, including on a freezing night", () => {

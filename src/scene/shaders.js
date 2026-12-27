@@ -9,6 +9,17 @@ import { FOOT_FADE } from "../gpu-layer.js";
 // arcs over them; a wide frame has open sky down to the haze.
 export const ARC = { across: .3, horizon: [.19, .36], rise: [.155, .3], ease: .5 };
 
+// On a wide frame the horizon curves a little, as the Earth's does from high up: at its highest behind the house and
+// falling away to both sides. How far it lies below its highest at a place across the frame (0 to 1), in picture units;
+// curve: that at the right edge (scene.js, horizonCurve).
+export const horizonFall = `
+uniform float curve;
+float horizonFall(float across) {
+  float off = (across-.3)/.7;
+  return curve*off*off;
+}
+`;
+
 // Coordinates on film are measured down from the top left in frame widths.
 export const screenVertex = `#version 300 es
 out vec2 film;
@@ -201,7 +212,7 @@ float iceSparkle(vec2 p, float scale) {
 // A panoramic sky shared by the backdrop and the materials, on the sky arc (ARC
 // above). Midday lies straight behind the house along the resting view (-45°).
 export const atmosphere = `
-uniform float cover, storm;
+${horizonFall}uniform float cover, storm;
 uniform vec4 moon; // position, illumination, tilt (radians)
 uniform float moonlight;
 uniform sampler2D lunarMap;
@@ -212,6 +223,11 @@ vec3 nightLight(vec3 colour) {
   float night = (1.-light)*(1.-smoothstep(0.,.36,day));
   float grey = dot(colour,vec3(.2126,.7152,.0722));
   return mix(colour,vec3(grey),.82*night);
+}
+// What the open sky lights the house and the snow with: white by day, cool after dark. On the light picture's pale walls
+// and snow it stays close to grey, where a bluer light would turn them violet.
+vec3 skyLight() {
+  return nightLight(mix(mix(vec3(.66,.737,.916),vec3(.69,.742,.80),light),vec3(1.),day));
 }
 
 uniform vec3 arc; // the arc's horizon, height and easing for this frame (scene.js)
@@ -246,10 +262,10 @@ vec3 moonDisc(vec3 background,vec2 q,float aa) {
 vec3 sky(vec2 p, float aspect, bool camera) {
   if (camera) p -= skyShift;
   vec3 zenith = mix(vec3(.078,.102,.182), mix(vec3(.293,.46,.689),vec3(.312,.352,.454),cover),day);
-  zenith += light*mix(vec3(.145,.165,.211),vec3(.275,.356,.397),day);
+  zenith += light*mix(vec3(.130,.163,.178),vec3(.275,.356,.397),day);
   vec3 horizon = mix(vec3(.087,.106,.174),vec3(.193,.204,.25),day);
-  horizon += light*mix(vec3(.195,.232,.289),vec3(.544,.542,.545),day);
-  vec3 col = mix(zenith,horizon,smoothstep(0.,.63,p.y));
+  horizon += light*mix(vec3(.185,.232,.251),vec3(.544,.542,.545),day);
+  vec3 col = mix(zenith,horizon,smoothstep(0.,.63,camera ? p.y-horizonFall(p.x) : p.y));
   float warmth = glow((p-disc)*vec2(2.2,3.4));
   col += dusk*vec3(.21,.087,.076)+duskGlow*vec3(.73,.318,.069)*warmth;
   col *= 1.-.26*wet-.23*storm;
@@ -287,7 +303,10 @@ vec3 sky(vec2 p, float aspect, bool camera) {
     else col += vec3(.16,.18,.21)*glow(q*.4)*moonlight*moon.z;
   }
   // (Worked out only where they show: they are gone from .525 down, the band above the haze.)
-  if (camera) p -= skyShift*.52;
+  if (camera) {
+    p -= skyShift*.52;
+    p.y -= horizonFall(p.x);
+  }
   float aloft = cover > 0. ? 1.-smoothstep(.23,.525,p.y) : 0.;
   if (aloft > 0.) {
     // Two wind-sheared strata flatten as they recede toward the horizon.
@@ -368,7 +387,7 @@ vec3 snowCover(vec3 p, vec3 bare, float nearWall, float occlusion) {
   float fill = (.83+.246*n.y-.409*n.x-.179*n.z)/1.076;
   float beam = daylightAt(p);
   float key = beam*(max(0.,dot(n,source))-max(0.,source.y));
-  vec3 skyTint = nightLight(mix(vec3(.66,.737,.916),vec3(1.),day));
+  vec3 skyTint = skyLight();
   vec3 col = vec3(.81,.857,.93)*skyTint*mix(.47,.97,light);
   col *= fill+1.4*key;
   col *= mix(vec3(.9,.94,1.),vec3(1.),smoothstep(.9,1.04,fill));
@@ -466,8 +485,8 @@ void main() {
   groundStep = fwidth(ground.xz);
   foot = filled*smoothstep(${(1-FOOT_FADE).toFixed(3)},1.,film.y*size.x/size.y);
   vec2 p = vec2(film.x,film.y*size.x/size.y*1.204);
-  float mist = smoothstep(.31,.724,p.y);
-  vec3 col = p.y<.724 ? sky(p,1.204*size.x/size.y,true) : vec3(0.);
+  float level = p.y-horizonFall(p.x), mist = smoothstep(.31,.724,level);
+  vec3 col = level<.724 ? sky(p,1.204*size.x/size.y,true) : vec3(0.);
   if (mist>0.) col = mix(col,floorColour(ground),mist);
   col *= 1.-.115*dot(p-vec2(.5,.602),p-vec2(.5,.602));
   pixel = vec4(col+grain()/255.,1.);
@@ -603,7 +622,7 @@ uniform float pass;
 void main() {
   vec3 n = normalize(N), view = eye*vec3(1.,pass,1.);
   float rim = pow(1.-clamp(dot(n,view),0.,1.),1.6), across = dot(n,right);
-  vec3 skyTint = nightLight(mix(vec3(.66,.737,.916),vec3(1.),day));
+  vec3 skyTint = skyLight();
   float fill = .83+.246*n.y-.409*n.x-.179*n.z;
   vec3 col = mix(vec3(.5,.6,.7),vec3(.9,.96,1.),rim)*skyTint*(.5+.5*day)*fill;
   // The light bent through it: a bright line down one side, a fainter one down the other, a darker core between.

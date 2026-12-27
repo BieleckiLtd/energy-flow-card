@@ -359,8 +359,8 @@ ${gridLines}
 // curved panel would only smear, and which cost most of the time it takes to make this shader.
 vec3 openSky(float up) {
   vec3 zenith = mix(vec3(.078,.102,.182),mix(vec3(.293,.46,.689),vec3(.312,.352,.454),cover),day)
-    +light*mix(vec3(.145,.165,.211),vec3(.275,.356,.397),day);
-  vec3 horizon = mix(vec3(.087,.106,.174),vec3(.193,.204,.25),day)+light*mix(vec3(.195,.232,.289),vec3(.544,.542,.545),day);
+    +light*mix(vec3(.130,.163,.178),vec3(.275,.356,.397),day);
+  vec3 horizon = mix(vec3(.087,.106,.174),vec3(.193,.204,.25),day)+light*mix(vec3(.185,.232,.251),vec3(.544,.542,.545),day);
   vec3 col = mix(horizon,zenith,smoothstep(.1,.9,up))+dusk*vec3(.21,.087,.076)+duskGlow*vec3(.73,.318,.069)*.5*(1.-up);
   return col*(1.-.26*wet-.23*storm)+.106*snow;
 }
@@ -623,7 +623,7 @@ vec3 crossover(vec3 n, vec3 view) {
   float away = outdoors(world.x), beam = 0.;
   if (away>0.) {
     beam = away*daylightAt(world+.02*n);
-    vec3 skyTint = nightLight(mix(vec3(.60,.68,.86),vec3(1.),day));
+    vec3 skyTint = nightLight(mix(mix(vec3(.60,.68,.86),vec3(.627,.685,.75),light),vec3(1.),day));
     float fill = (.83+.246*n.y-.409*n.x-.179*n.z)*mix(.55,1.,rise(-.1,.6,world.y));
     lit = mix(lit,.60*mix(.72,1.,max(day,light))*fill*skyTint,away)+beam*max(0.,dot(n,source))*mix(vec3(.79,.347,.12),vec3(.56,.517,.44),day);
   }

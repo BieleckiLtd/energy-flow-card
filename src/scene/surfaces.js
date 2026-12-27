@@ -442,7 +442,7 @@ void main() {
     float beam = daylightAt(world+.012*n);
     col = base*(.46+.44*max(n.y,0.)+.22*max(0.,dot(n,source))*beam)+.18*beam*specular(n,view,source,.3);
   } else {
-    vec4 line = conduit(base*fill*nightLight(mix(vec3(.66,.737,.916),vec3(1.),day)),fill,n,view);
+    vec4 line = conduit(base*fill*skyLight(),fill,n,view);
     col = line.rgb;
     alpha = line.a;
     if (mat==M_solar) alpha *= shown;
@@ -458,7 +458,7 @@ void main() {
   float beam = daylightAt(world+.012*n);
   float key = max(0.,dot(n,source))*beam;
   float fill = .83+.246*n.y-.409*n.x-.179*n.z;
-  vec3 skyTint = nightLight(mix(vec3(.66,.737,.916),vec3(1.),day));
+  vec3 skyTint = skyLight();
   vec3 direct = mix(vec3(.79,.347,.12),vec3(.56,.517,.44),day);
   vec3 col = base*(fill*skyTint+key*direct);
   if (light>.5) col = mix(col,vec3(.80)+.18*(1.-exp(-max(col-.80,0.)*5.55)),step(.80,col));
@@ -703,7 +703,7 @@ void main() {
     col += vec3(.17,.106,.034)*leaf.z*max(0.,-n.x)*reach;
     // Catch snow in clumps on the outer fans, leaving shaded needles underneath.
     if (lying>0.) {
-      vec3 skyTint = nightLight(mix(vec3(.66,.737,.916),vec3(1.),day));
+      vec3 skyTint = skyLight();
       float drift = noiseAt(world.xz*12.+world.y*17.);
       float layer = smoothstep(.77,1.34,.53*drift+.46*n.y+.45*reach+.21*tip);
       col = mix(col,vec3(.81,.857,.93)*skyTint*needles*(.63+.32*reach),layer*.92);

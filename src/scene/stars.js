@@ -1,3 +1,5 @@
+import { horizonFall } from "./shaders.js";
+
 // Hoffleit & Warren, Bright Star Catalogue (BSC5), via NASA HEASARC
 // https://heasarc.gsfc.nasa.gov/W3Browse/star-catalog/bsc5p.html
 // 2068 entries through V=5.2. Little-endian J2000 RA, Dec, V, B-V.
@@ -38,7 +40,7 @@ layout(location=1) in vec2 photometry;
 uniform mat3 horizon,chart;
 uniform vec2 size,anchor,skyShift;
 uniform float day,cover,clock,twinkle;
-out vec3 radiance;
+${horizonFall}out vec3 radiance;
 void main() {
   vec3 local = horizon*direction;
   vec3 p = chart*local;
@@ -46,9 +48,10 @@ void main() {
   vec2 projected = ${CHART_SCALE}*vec2(p.x*size.y/size.x,-p.y)/max(.001,1.+p.z);
   vec2 film = (anchor+skyShift)*vec2(1.,1./1.204)+projected/1.204;
   gl_Position = vec4(2.*film.x-1.,1.-2.*film.y,0.,1.);
-  if (local.z<=0. || p.z<-.84 || film.y>.52) gl_Position.x=3.;
+  float level = film.y-horizonFall(film.x)/1.204;
+  if (local.z<=0. || p.z<-.84 || level>.52) gl_Position.x=3.;
   float bright = pow(10.,-.153*(photometry.x-1.));
-  float air = smoothstep(0.,.22,local.z)*(1.-smoothstep(.21,.5,film.y));
+  float air = smoothstep(0.,.22,local.z)*(1.-smoothstep(.21,.5,level));
   vec3 tint = mix(vec3(.78,.87,1.),vec3(1.,.81,.63),smoothstep(.18,1.55,photometry.y));
   radiance = tint*min(.98,bright*.92)*air*(1.-smoothstep(.02,.52,day))*(1.-cover);
   // A clear night's stars twinkle a little, each at its own slow beat, more through the thicker air low down.
