@@ -4,7 +4,7 @@
 // Snow. The svg's flakes are circles moved by CSS, and every frame of them made the browser paint the picture again
 // under each flake. Here a flake is a quad whose whole path (fall, sway, gusts, spin and a glint now and then) the
 // vertex shader works out from the clock, so a frame is one draw call and no script per flake. Flakes come at three
-// depths: many small far ones, the middle ones (in still air some of them six-armed crystals, no two alike, that rock,
+// depths: many small far ones, the middle ones (in still air a few of them six-armed crystals, no two alike, that rock,
 // flutter and now and then tumble over as they fall, catching the light) and a few large ones close to the eye, out of
 // focus. Every path repeats exactly over SNOW_PERIOD, so the clock wraps unseen.
 //
@@ -59,13 +59,17 @@ export function seeded(seed) {
 }
 
 // count at High; half the quad's width, alpha, fall (units/s), sway (units, Hz), softness (1 out of focus), parallax,
-// the share that are crystals and the share that glint now and then
+// one in how many is a crystal (0 none: a few to look at, more distract) and the share that glint now and then
 const SNOW_LAYERS = [
   { count: 140, size: [2.2, 3.4], alpha: [.35, .6], fall: [42, 68], sway: [3, 9], hz: [.12, .3], soft: .35, parallax: .45, crystal: 0, glint: .05 },
-  { count: 80, size: [4, 6.2], alpha: [.6, .9], fall: [72, 115], sway: [8, 22], hz: [.08, .22], soft: .2, parallax: .75, crystal: .22, glint: .12 },
+  { count: 80, size: [4, 6.2], alpha: [.6, .9], fall: [72, 115], sway: [8, 22], hz: [.08, .22], soft: .2, parallax: .75, crystal: 16, glint: .12 },
   { count: 10, size: [16, 28], alpha: [.09, .16], fall: [135, 190], sway: [18, 40], hz: [.05, .14], soft: 1, parallax: 1.25, crystal: 0, glint: 0 },
 ];
 export const SNOW_STRIDE = 32;  // floats per vertex
+
+// Crystals and glints keep to the picture: they fade out towards here (picture units across and down), so behind the
+// charts beside it or over its foot, and past them, only plain flakes fall.
+const CRYSTALS_TO = [1150, 1270], CRYSTALS_FADE = 90;
 
 // A crystal of its own: side branches [where on the arm, how long] twice, then [the middle plate, the arms' width,
 // their length, the plates at their tips], all as shares of its radius. Three habits, as snow grows them: ferny
@@ -89,7 +93,7 @@ export function snowflakes(share = 1, seed = 7) {
   for (const layer of SNOW_LAYERS) {
     const n = Math.max(1, Math.round(layer.count * share * SNOW_DENSE));
     for (let i = 0; i < n; i++) {
-      const crystal = rnd() < layer.crystal;  // crystals only in still air: the shader fades them out in a wind
+      const crystal = layer.crystal > 0 && i % layer.crystal === 3;  // crystals only in still air: the shader fades them out in a wind
       const speed = pick(layer.fall) * (crystal ? .8 : 1);  // a crystal is light for its size
       // across for each unit down in still air, and how readily the wind carries it (at a carry of one)
       const slant = .07 + (rnd() - .5) * .06, carry = .85 + .3 * habit();
@@ -186,13 +190,17 @@ void main() {
   float y = ys * SPAN.y - ${SNOW_MARGIN}.;
   float sway = a_b.z * (1. + 1.5 * u_gale) * sin(TAU * a_b.y * u_t + a_b.w);
   float xs = fract(fx + (sway + swirl + u_wind * a_c.w) / SPAN.x), x = xs * SPAN.x - ${SNOW_MARGIN}.;
+  // crystals and glints only over the picture, never behind the charts (CRYSTALS_TO)
+  vec2 past = smoothstep(vec2(${CRYSTALS_TO[0] - CRYSTALS_FADE}., ${CRYSTALS_TO[1] - CRYSTALS_FADE}.), vec2(${CRYSTALS_TO[0]}., ${CRYSTALS_TO[1]}.), vec2(x, y) + u_tile);
+  float pictured = (1. - past.x) * (1. - past.y);
+  if (a_c.y > .5) shown *= pictured;
   // never less than two pixels across: a smaller flake is drawn bigger and fainter instead of flickering
   float size = max(a_a.z, 2. * u_unit);
   float alpha = a_a.w * a_a.z * a_a.z / (size * size) * shown;
   // in a blizzard, the band it is in: thick or thin snow sweeping past (on average as many flakes as without)
   float band = .5 + .5 * sin(TAU * (${BAND[0]}. * xs + u_band.y * (${BAND[1]}. * ys - u_band.x)));
   alpha *= mix(1., .2 + 1.6 * band, u_storm);
-  float glint = a_d.w > 0. ? pow(max(0., sin(TAU * a_d.w * u_t + a_b.w * 3.)), 40.) : 0.;
+  float glint = a_d.w > 0. ? pow(max(0., sin(TAU * a_d.w * u_t + a_b.w * 3.)), 40.) * pictured : 0.;
   float reach = 1. + glint * 2.;  // the quad grows to hold the glint's rays
   // carried fast by the wind, a flake blurs into a short streak along its path (a crystal keeps its shape)
   vec2 vel = vec2((a_d.z + a_h.x * u_rate.x) * SPAN.x, a_b.x * u_rate.y * SPAN.y) / ${SNOW_PERIOD}.;  // units a second

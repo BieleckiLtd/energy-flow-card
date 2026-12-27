@@ -76,6 +76,13 @@ test("no two snow crystals are alike, and each one's tumble repeats whole times 
   assert.ok(crystals.some((c) => c[9] !== 0) && crystals.some((c) => c[9] === 0), "some turn right over, most only rock");
 });
 
+test("still air shows only a few crystals, so they do not distract", () => {
+  for (const [share, most] of [[1, 6], [.6, 4]]) {
+    const crystals = calm(share).filter((f) => f[9] === 1).length;
+    assert.ok(crystals >= 2 && crystals <= most, `${crystals} crystals at ${share}`);
+  }
+});
+
 test("a wind carries the snow across, a gale nearly three times as fast as it falls, a blizzard about six", () => {
   let across = 0, down = 0;
   for (const f of flakes(1)) {
