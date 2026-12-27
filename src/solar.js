@@ -234,6 +234,7 @@ export function solarWattsAt(points, tsSec) {
   return t1 > t0 ? w0 + ((w1 - w0) * (tsSec - t0)) / (t1 - t0) : Number(w0);
 }
 
+const zoneClocks = {};  // by time zone: one takes longer to make than a day of hours to read off it
 // Convert Open-Meteo's local "YYYY-MM-DDTHH:MM" string in `timeZone` to epoch seconds, handling DST accurately.
 function parseZoneIso(iso, timeZone, fallbackOffsetSec = 0) {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?/.exec(String(iso || ""));
@@ -242,7 +243,7 @@ function parseZoneIso(iso, timeZone, fallbackOffsetSec = 0) {
   const utcGuess = Date.UTC(Number(yr), Number(mo) - 1, Number(da), Number(hr), Number(mi), Number(sc));
   if (timeZone) {
     try {
-      const fmt = new Intl.DateTimeFormat("en-US", {
+      const fmt = zoneClocks[timeZone] ??= new Intl.DateTimeFormat("en-US", {
         timeZone, hour12: false, year: "numeric", month: "2-digit", day: "2-digit",
         hour: "2-digit", minute: "2-digit", second: "2-digit",
       });

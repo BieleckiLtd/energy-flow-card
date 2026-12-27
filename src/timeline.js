@@ -1,7 +1,7 @@
 // One daily history surface for the Home Assistant card and dashboards using createView().
 // Adapters supply signed watts and percentages, sampled every five minutes (epoch seconds).
 import { onScreen } from "./gpu-layer.js";
-import { resampleHaDay, entityScale, combineDayPairs, popAddDays, popToday, popEsc, fmtPopupClock, fmtPopupHourTick, smoothPath, wxIconSvg, POPUP_BUCKET_S } from "./popup.js";
+import { resampleHaDay, entityScale, combineDayPairs, popAddDays, popToday, popEsc, fmtPopupClock, fmtPopupHourTick, filledPath, smoothPath, wxIconSvg, POPUP_BUCKET_S } from "./popup.js";
 import { say, decimals, dayText, headline, sayInline, theLocale, useLocale } from "./locale.js";
 import { priceText } from "./prices.js";
 
@@ -382,16 +382,17 @@ function dailyPlot(row, page, index) {
   const tone = "var(--tone)";
   const defs = grad("fill", [[0, tone, .38], [split, tone, .03], [split, neg, .03], [1, neg, .38]]) +
     grad("line", [[split, tone, 1], [split, neg, 1]]);
-  let trace = "", area = "", last, lastV;
+  const tenths = v => String(Math.round(v * 10) / 10);
+  let trace = "", area = "", run = [], last, lastV;
   for (const [t, raw] of samples) {
     const v = !soc && Math.abs(raw) < 25 ? 0 : raw;
     const xy = x(t) + " " + y(v), gap = last == null || t - last > POPUP_BUCKET_S * 1.5;
-    if (gap && last != null) area += "L" + x(last) + " " + zero + "Z";
-    area += (gap ? "M" + x(t) + " " + zero : "") + "L" + xy;
+    if (gap) { area += filledPath(run, zero, tenths); run = []; }
+    run.push([x(t), y(v)]);
     trace += (gap || (!soc && !v && !lastV) ? "M" : "L") + xy;
     last = t; lastV = v;
   }
-  if (last != null) area += "L" + x(last) + " " + zero + "Z";
+  area += filledPath(run, zero, tenths);
   const curve = smoothPath(expected.map(([t, v]) => [x(t), y(v)]));
   const clouds = solar ? smoothPath(dailyWithin(forecast.sky, start, end).map(([t, c]) => [x(t), 100 - c])) : "";
   // What a kWh costs and earns, hour by hour, over the grid's own trace.

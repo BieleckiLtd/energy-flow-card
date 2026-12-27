@@ -233,17 +233,18 @@
     paint();
     return true;
   }
+  const grounds = [body, document.querySelector(".stage"), $("dock")], bar = document.querySelector(".top");  // who wears them (lab.css)
   function paint() {
     const light = !!card.light, tone = light ? "light" : "dark";
     // from light to dark or back, what was read off the scene no longer goes with it
-    if (root.dataset.tone !== tone) { sky = ground = null; for (const k of ["--ground", "--sky", "--sky-top"]) root.style.removeProperty(k); }
+    if (root.dataset.tone !== tone) { sky = ground = null; for (const el of [...grounds, bar]) for (const k of ["--ground", "--sky", "--sky-top"]) el.style.removeProperty(k); }
     root.dataset.tone = tone;
     root.dataset.sky = view() === "card" || !sky ? tone : pale ? "light" : "dark";
     // the ground's own colour, as light or as dark as the words on it need
     const colour = (c) => `rgb(${c.join(" ")})`, at = ground && bright(ground);
     const floor = ground && (light && at < .76 ? ground.map((c) => Math.round(c + (255 - c) * (.76 - at) / (1 - at))) : !light && at > .3 ? ground.map((c) => Math.round(c * .3 / at)) : ground);
-    if (floor) root.style.setProperty("--ground", colour(floor));
-    if (sky) { root.style.setProperty("--sky", across); root.style.setProperty("--sky-top", colour(far)); }
+    if (floor) for (const el of grounds) el.style.setProperty("--ground", colour(floor));
+    if (sky) { bar.style.setProperty("--sky", across); bar.style.setProperty("--sky-top", colour(far)); }
     // on a phone the card has no edge: it stands on the page's ground
     if (view() === "phone" && floor) {
       tinted = true;

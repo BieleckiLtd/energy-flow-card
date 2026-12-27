@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ANCHORS, arcFor, beatTints, body, flowAnimator, houseRuns, orient, pace, project, RAIN_SLANT, skyPoint, SNOW_DRIFT, tapOutlines, windAim, windDrive, uniforms } from "../src/scene/scene.js";
+import { ANCHORS, arcFor, beatTints, body, flowAnimator, houseRuns, newLook, orient, pace, project, RAIN_SLANT, skyPoint, SNOW_DRIFT, tapOutlines, windAim, windDrive, uniforms } from "../src/scene/scene.js";
 import { windPush, windStorm } from "../src/gpu-layer.js";
 import { shadowVertex } from "../src/scene/shaders.js";
 import { finishes, firMesh, garageBay, houseMesh, panelHeight, shutterPose } from "../src/scene/model.js";
@@ -353,4 +353,14 @@ test("sun shadows align with the sun's position on the sky arc", () => {
   const am = body({ progress: .25, altitude: 30 }), pm = body({ progress: .75, altitude: 30 });
   assert.ok(dot(am.direction, rest.right) < -.3, "morning sun is to the left");
   assert.ok(Math.abs(dot(am.direction, rest.right) + dot(pm.direction, rest.right)) < 1e-9, "morning and afternoon are symmetric");
+});
+
+test("only a new look dissolves: other weather, light or dark, or a leap of the sun, not the day going by", () => {
+  const sky = (altitude) => ({ sun: { altitude, progress: .5 } });
+  const state = { weather: "sunny", light: true, sky: sky(40), solar: 3 };
+  assert.equal(newLook(state, { weather: "snowy" }), true);
+  assert.equal(newLook(state, { light: false }), true);
+  assert.equal(newLook(state, { sky: sky(-10) }), true);
+  assert.equal(newLook(state, { sky: sky(41), solar: 2, light: true, weather: "sunny" }), false);
+  assert.equal(newLook(state, {}), false);
 });

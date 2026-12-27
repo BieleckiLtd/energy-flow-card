@@ -94,6 +94,13 @@ precision highp float;
 uniform sampler2D stillMap;
 out vec4 pixel;
 void main() { pixel = vec4(texelFetch(stillMap,ivec2(gl_FragCoord.xy),0).rgb,1.); }`;
+// The last look of the scene, fading away over the new one (scene.js, hold).
+export const pastFragment = `#version 300 es
+precision highp float;
+uniform sampler2D pastMap;
+uniform float veil;
+out vec4 pixel;
+void main() { pixel = vec4(texelFetch(pastMap,ivec2(gl_FragCoord.xy),0).rgb,veil); }`;
 
 export const common = `
 precision highp float;

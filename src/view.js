@@ -1862,7 +1862,7 @@ export class EnergyFlowView {
       this.sceneGone();
       this.sceneSwap();
     }
-    this.scene?.update({ light: !!this.cfg.light, detail: this.level, packColours: this.packColours });
+    this.sceneSend({ light: !!this.cfg.light, detail: this.level, packColours: this.packColours });
     if (this.sceneNote) this.sceneNote.style.color = this.noteInk();
   }
 
@@ -1905,6 +1905,8 @@ export class EnergyFlowView {
   // The picture's own layers make way for the scene, or come back after it.
   sceneSwap() {
     this.attr(this.svg, "opacity", this.scene ? 0 : 1);
+    // not drawn at all under the scene: unseen, its 3,000 shapes were still styled and painted with every change
+    this.part("ef-scene").style.display = this.scene ? "none" : "";
     this.syncAnimations(true);
     if (this.svg.isConnected) this.updatePulses();
     this.flushBeats();  // held back while the scene was up
@@ -2200,7 +2202,20 @@ export class EnergyFlowView {
   // gives out, positive grid power comes in. The snow falls from the card's own layer when it can.
   sceneUpdate(patch) {
     this.sceneState = { ...this.sceneState, ...patch };
-    this.scene?.update(patch);
+    this.sceneSend(patch);
+  }
+
+  // What one change of the card brings goes to the scene together, once the card is through with it. Sent piece by
+  // piece, a scene in a worker drew the steps between: a dark house under the last sky, or its own snow for a moment
+  // before the card's layer took over.
+  sceneSend(patch) {
+    if (!this.scene) return;
+    if (!this.scenePatch) queueMicrotask(() => {
+      const all = this.scenePatch;
+      this.scenePatch = null;
+      this.scene?.update(all);
+    });
+    this.scenePatch = { ...this.scenePatch, ...patch };
   }
 
   // density: the lower density "auto" settled on before asking, if any

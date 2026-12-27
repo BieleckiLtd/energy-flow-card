@@ -217,6 +217,59 @@ export function mergeAheadPoints(line, averages, aheadPts, startSec, endSec, buc
   };
 }
 
+// The area between a line and its base: only the pieces where the line is off the base, each closed where it meets it.
+// In one outline a long idle stretch lies flat on the outline's own closing edge, and drawing that takes down the GPU
+// process of Chrome and Edge (seen in 159): the page goes blank, and after a few times the browser gives no page any 3D
+// until it is restarted. points: [[x, y]] from left to right; format: a number as written.
+export function filledPath(points, base, format = (v) => v.toFixed(1)) {
+  const num = (v) => +format(v), floor = num(base);
+  let out = "", piece = null, last = null;
+  const close = (x) => {
+    if (x > piece.from) out += `M${format(piece.from)} ${format(floor)}L${piece.line.map((p) => p.map(format).join(" ")).join("L")}L${format(x)} ${format(floor)}Z`;
+    piece = null;
+  };
+  for (const [i, point] of points.entries()) {
+    const p = point.map(num), next = points[i + 1];
+    if (next && num(next[0]) === p[0]) continue;  // two in one place: the later one
+    const side = Math.sign(p[1] - floor);
+    if (piece && side !== piece.side) close(side ? num(last[0] + (p[0] - last[0]) * (floor - last[1]) / (p[1] - last[1])) : p[0]);
+    if (side) {
+      piece ??= { side, from: last ? (last[1] === floor ? last[0] : num(last[0] + (p[0] - last[0]) * (floor - last[1]) / (p[1] - last[1]))) : p[0], line: [] };
+      const { line } = piece, n = line.length;
+      if (n > 1 && line[n - 1][1] === p[1] && line[n - 2][1] === p[1]) line.pop();  // along a level: its two ends
+      line.push(p);
+    }
+    last = p;
+  }
+  if (piece) close(last[0]);
+  return out;
+}
+
+// The band between the lowest and the highest of each bucket, [[x, y, y]] from left to right: only where they differ,
+// for the same reason.
+export function bandPath(points, format = (v) => v.toFixed(1)) {
+  const text = (x, y) => `${format(x)} ${format(y)}`;
+  let out = "", top = [], under = [], last = null;
+  const close = () => {
+    if (top.length + under.length > 2) out += `M${top.join("L")}L${under.reverse().join("L")}Z`;
+    top = []; under = [];
+  };
+  for (const p of points) {
+    const apart = format(p[1]) !== format(p[2]);
+    if (apart) {
+      if (!top.length && last) top.push(text(last[0], last[1]));  // where the two part
+      top.push(text(p[0], p[1]));
+      under.push(text(p[0], p[2]));
+    } else if (top.length) {
+      top.push(text(p[0], p[1]));  // and meet again
+      close();
+    }
+    last = apart ? null : p;
+  }
+  if (top.length) close();
+  return out;
+}
+
 // Smooth monotonic cubic spline (Fritsch-Carlson).
 export function smoothPath(p) {
   if (p.length < 2) return "";
@@ -1616,7 +1669,7 @@ export class EnergyFlowPopup {
       const c = cfg.ev;
       const primary = c.entity ? {
         id: "ev-power", label: say("Power"), entity: c.entity, invert: !!c.invert,
-        kind: "power", signed: true, color: evColor, negColor: b1Color,
+        kind: "power", signed: true, color: evColor, negColor: themed(cfg, "battery1", "color") || "#4dbd80",
         topCorner: say("Charge"), bottomCorner: say("Discharge"),
         posLabel: say("Charging"), negLabel: say("Feeding home"),
       } : null;
@@ -1865,12 +1918,9 @@ export class EnergyFlowPopup {
         return `M${f(plotX(r[0][0]))} ${f(y(r[0][1]))}${steps}${lone}`;
       }).join("");
       const connected = runs.filter((r) => r.length > 1);
-      const coords = (r, idx) => r.map((p) => `${f(plotX(p[0]))} ${f(y(p[idx]))}`).join("L");
-      const areaPath = connected.map((r) =>
-        `M${f(plotX(r[0][0]))} ${baseY}L${coords(r, 1)}L${f(plotX(r[r.length - 1][0]))} ${baseY}Z`).join("");
-      const bandPath = overview ? connected.map((r) =>
-        `M${coords(r, 3)}L${coords(r.slice().reverse(), 2)}Z`).join("") : "";
-      return { linePath, areaPath, bandPath };
+      const areaPath = connected.map((r) => filledPath(r.map((p) => [plotX(p[0]), y(p[1])]), zeroY, f)).join("");
+      const spread = overview ? connected.map((r) => bandPath(r.map((p) => [plotX(p[0]), y(p[3]), y(p[2])]), f)).join("") : "";
+      return { linePath, areaPath, bandPath: spread };
     };
     const main = buildPaths(past);
     const fut = buildPaths(ahead);
@@ -2194,12 +2244,12 @@ export class EnergyFlowPopup {
     const top = peak * 1.12;
     const x = (t) => ((t - from) / (to - from)) * W, y = (v) => H - (v / top) * (H - 4);
     const curve = smoothPath(pts.filter(([t]) => t >= from - 3600 && t <= to + 3600).map(([t, v]) => [x(t), y(v)]));
-    const area = actual.length > 1
-      ? `M${x(actual[0][0]).toFixed(1)},${H}` + actual.map(([t, v]) => `L${x(t).toFixed(1)},${y(v).toFixed(1)}`).join("") + `L${x(actual[actual.length - 1][0]).toFixed(1)},${H}Z` : "";
+    const area = actual.length > 1 ? filledPath(actual.map(([t, v]) => [x(t), y(v)]), H) : "";
     const sky = day.sky || [];
     const clouds = sky.filter(([t, c]) => typeof c === "number" && t >= from - 7200 && t <= to + 7200).map(([t, c]) => [x(t), H - (c / 100) * (H - 4)]);
     const cloudLine = smoothPath(clouds);
-    const cloudArea = cloudLine ? `${cloudLine}L${clouds[clouds.length - 1][0].toFixed(1)},${H}L${clouds[0][0].toFixed(1)},${H}Z` : "";
+    // closed a little under the chart's foot: a clear sky's line lies on the foot itself (see filledPath)
+    const cloudArea = cloudLine ? `${cloudLine}L${clouds[clouds.length - 1][0].toFixed(1)},${H + 2}L${clouds[0][0].toFixed(1)},${H + 2}Z` : "";
     const fade = (id, color) => `<linearGradient id="${id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" style="stop-color:${color};stop-opacity:.32"/><stop offset="1" style="stop-color:${color};stop-opacity:.04"/></linearGradient>`;
     const madeFill = `ef-pv-made-${date}`, cloudFill = `ef-pv-cloud-${date}`;
     const h12 = this.hour12(), ticks = [], every = to - from > 12 * 3600 ? 3 : 2;

@@ -1,5 +1,5 @@
 import { houseMesh, firMesh, packFir, FIR_STRIDE, firBase, finishes, garageBay, shutterPose, packFront, packLineY, packs, meterBox, lineGap, chargerX, chargerY, bayWallZ, carZ, GLOW_STRIDE, GLOW_REACH, BOX_CROSS } from "./model.js";
-import { ARC, GHOSTS, screenVertex, environment, optics, shadowVertex, firShadowVertex, depthOnly, stillFragment, cableVertices, bulbCount, strandVertex, strandFragment } from "./shaders.js";
+import { ARC, GHOSTS, screenVertex, environment, optics, shadowVertex, firShadowVertex, depthOnly, stillFragment, pastFragment, cableVertices, bulbCount, strandVertex, strandFragment } from "./shaders.js";
 import { vertex, surface, firVertex, firFragment, FIR_CARD, firCardVertex, firCardFragment, names, glowVertex, glowFragment, bloomVertex, bloomFragment, SOLAR_PULSE, GRID_PULSE } from "./surfaces.js";
 import { cars } from "./cars.js";
 import { carSurface } from "./paintwork.js";
@@ -206,6 +206,16 @@ function twilight(altitude, cover, wet) {
 export function beatTints(from, sources, own) {
   const tints = (from?.length ? from : [own]).map(name => sources[name]);
   return Array.from({ length: 12 },(_,beat) => tints[beat%tints.length]).flat();
+}
+
+// Whether a change turns the scene to another look, which it dissolves into (turnLook): other weather, light to dark or
+// back, or the sun a good way off where it was. Its slow way over the day is drawn as it goes.
+const LOOK_FADE = 900, SUN_LEAP = 15;  // ms, degrees
+export function newLook(state, patch) {
+  const changed = (key) => key in patch && patch[key]!==undefined && patch[key]!==state[key];
+  const height = (s) => (s?.sun ?? defaults.sky.sun).altitude;
+  return changed("weather") || "light" in patch && !!patch.light!==!!state.light ||
+    !!patch.sky && Math.abs(height(patch.sky)-height(state.sky))>SUN_LEAP;
 }
 
 export function uniforms(state) {
@@ -522,7 +532,7 @@ function programUniforms(gl, id, shaders) {
     const name = info.name.replace("[0]","");
     const loc = gl.getUniformLocation(id,info.name);
     if (info.type===gl.SAMPLER_2D || info.type===gl.SAMPLER_2D_SHADOW)
-      gl.uniform1i(loc, { noiseMap:0, mirror:1, shadowMap:2, lunarMap:3, stillMap:4, firCard:5 }[name]);
+      gl.uniform1i(loc, { noiseMap:0, mirror:1, shadowMap:2, lunarMap:3, stillMap:4, firCard:5, pastMap:6 }[name]);
     else if (info.type===gl.FLOAT_MAT3)
       setters.push(uniformSetter(name,(v) => gl.uniformMatrix3fv(loc,false,v)));
     else {
@@ -1057,9 +1067,30 @@ function renderer(gl, { lunar, stars }, routes) {
     drawHouse(depthPass,values,1,...spans);
     gl.colorMask(true,true,true,true);
   }
+  // The frame just drawn, held as the last look of the scene; drawPast lays it over a frame of the new one, as strong
+  // as values.veil says.
+  let pastMap, past, pw, ph;
+  function hold(w,h) {
+    if (pw!==w || ph!==h) {
+      if (pastMap) gl.deleteTexture(pastMap);
+      pastMap = texture(6,gl.NEAREST);
+      gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGB8,w,h);
+      [pw,ph] = [w,h];
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+    gl.activeTexture(gl.TEXTURE6);
+    gl.copyTexSubImage2D(gl.TEXTURE_2D,0,0,0,0,0,w,h);
+    gl.activeTexture(gl.TEXTURE1);
+  }
+  function drawPast(values) {
+    past ??= program(gl,screenVertex,pastFragment);
+    past(values);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+  }
   // keep: hold on to the still part of this frame; reuse: take it from the last frame that did, instead of drawing it;
   // mirrored: draw the floor's mirror afresh, or leave it as it was last drawn.
-  return (values, detail, { keep = false, reuse = false, mirrored = true } = {}) => {
+  return Object.assign(render, { hold });
+  function render(values, detail, { keep = false, reuse = false, mirrored = true } = {}) {
     parkCar(values.car);
     values.lineLag = mesh.lineLag;  // the pulses' wait in the meter box (surfaces.js, wirePulse)
     values.homeLag = mesh.homeLag;
@@ -1144,22 +1175,24 @@ function renderer(gl, { lunar, stars }, routes) {
       // The pulses' halos, over the lines' depth: hidden inside the tubes and behind the meter box and the packs.
       if (values.lineFade>0 && detail.level<2) drawGlow(values);  // not on Low
       if (values.sun>.4 && values.flare>0) {
-        if (!detail.ghosts) return;
-        gl.blendFunc(gl.ONE,gl.ONE);
-        overlay(values);
-        gl.enable(gl.SCISSOR_TEST);
-        for (const box of ghostBoxes(values)) {
-          gl.scissor(...box);
-          gl.drawArrays(gl.TRIANGLES,0,3);
+        if (detail.ghosts) {
+          gl.blendFunc(gl.ONE,gl.ONE);
+          overlay(values);
+          gl.enable(gl.SCISSOR_TEST);
+          for (const box of ghostBoxes(values)) {
+            gl.scissor(...box);
+            gl.drawArrays(gl.TRIANGLES,0,3);
+          }
+          gl.disable(gl.SCISSOR_TEST);
+          gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
         }
-        gl.disable(gl.SCISSOR_TEST);
-        gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
       } else if (values.wet || values.snow*values.snowfall) {
         overlay(values);
         gl.drawArrays(gl.TRIANGLES,0,3);
       }
+      if (values.veil>0) drawPast(values);
     }
-  };
+  }
 }
 
 // Turned or tilted far past the pointer's parallax (degrees from the resting view), the power lines fade away (and the
@@ -1273,6 +1306,7 @@ export function sceneEngine(canvas, post, init) {
   const progress = f => { if (!gone) post({ type: "progress", f }); };
   function make() {
     kept = false;
+    turnAt = null;
     try { draw = renderer(gl,loaded,init.routes); }
     catch (error) { draw = null; post({ type: "failed", error: String(error) }); return; }
     post({ type: "ready", ready: true });
@@ -1287,10 +1321,31 @@ export function sceneEngine(canvas, post, init) {
     progress(.75);
     refresh();
   });
+  // One look dissolves into the next: from the last frame of the old one, held (renderer, hold), to the new one drawn
+  // live under it, from its first frame on. turnAt: when that was (0: not drawn yet), null with no dissolve on.
+  let turnAt = null;
+  function turnLook(patch) {
+    if (!shown || !visible || still || !draw || gl.isContextLost() || !size[0] || !size[1] || !newLook(state,patch)) return;
+    const now = clock();
+    frameValues(now);
+    draw(values,detailOf(state));
+    draw.hold(...size);
+    turnAt = 0;
+  }
+  // How strong the old look still is over a frame drawn now, 1 to 0.
+  function veilNow(now) {
+    if (turnAt==null) return 0;
+    if (still) { turnAt = null; return 0; }
+    turnAt ||= now;
+    const left = 1-smooth(0,1,(now-turnAt)/LOOK_FADE);
+    if (!left) turnAt = null;
+    return left;
+  }
   let distance;
   // The camera and the picture's size into the uniforms, ready to draw.
   function frameValues(now) {
     fading = animateFlow(values,now,still);
+    values.veil = veilNow(now);
     values.rollers = rollers;
     values.opening = travel;
     // Use the picture's absolute beat even after a skipped frame, poll or scene switch.
@@ -1361,9 +1416,10 @@ export function sceneEngine(canvas, post, init) {
     const moving = !still && (busy || tracing);
     const lifting = travel!==(state.garage ? 1 : 0);
     const detail = detailOf(state);
-    if (moving || lifting || gliding || fading) frame = nextFrame(render);
+    const turning = turnAt!=null;
+    if (moving || lifting || gliding || fading || turning) frame = nextFrame(render);
     const growing = values.festive>0 && values.festive<1;
-    const rate = turned || lifting || gliding || growing ? detail.orbit : tracing || fading ? detail.fps[0] : fps;
+    const rate = turned || lifting || gliding || growing || turning ? detail.orbit : tracing || fading ? detail.fps[0] : fps;
     // Frames on an even beat of the rate (due), a few ms early allowed: a frame's time wavers (in a worker more), and
     // timed from the last frame alone a 30 fps scene drew at 24.
     if (last && now<due-FRAME_EARLY) {
@@ -1415,6 +1471,7 @@ export function sceneEngine(canvas, post, init) {
   }
   function update(patch) {
     if ("garage" in patch && !!patch.garage!==!!state.garage) doorTime = performance.now();
+    turnLook(patch);
     Object.assign(state,patch);
     values = uniforms(state);
     if (shown) fading = animateFlow(values,clock(),still);
@@ -1422,9 +1479,16 @@ export function sceneEngine(canvas, post, init) {
   }
   function capture(context, width, height) {
     if (!draw || gl.isContextLost() || !size[0] || !size[1]) return false;
-    frameValues(clock());
+    const now = clock();
+    frameValues(now);
+    const { veil } = values;
+    values.veil = 0;  // the look it is turning to, not a mix of the two
     draw(values,detailOf(state));
     context.drawImage(canvas,0,0,width,height);
+    if (veil) {  // and the canvas as it was
+      values.veil = veil;
+      draw(values,detailOf(state));
+    }
     return true;
   }
   function destroy() {
@@ -1451,6 +1515,7 @@ export function sceneEngine(canvas, post, init) {
       case "size":
         size = [msg.width,msg.height];
         if (canvas.width!==msg.width || canvas.height!==msg.height) {
+          turnAt = null;  // the old look is held at the old size
           canvas.width = msg.width;
           canvas.height = msg.height;
         }
@@ -1466,7 +1531,9 @@ export function sceneEngine(canvas, post, init) {
         let bitmap = null;
         try {
           const small = new OffscreenCanvas(msg.width,msg.height);
-          if (capture(small.getContext("2d"),msg.width,msg.height)) bitmap = small.transferToImageBitmap();
+          // a few pixels are asked for to be read: ready in memory here, the page need not wait for the GPU to hand them over
+          const read = msg.width*msg.height<4096;
+          if (capture(small.getContext("2d",{ willReadFrequently: read }),msg.width,msg.height)) bitmap = small.transferToImageBitmap();
         } catch { bitmap = null; }
         post({ type: "captured", bitmap }, bitmap ? [bitmap] : []);
         break;

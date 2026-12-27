@@ -2,26 +2,28 @@
    (data-sky), everything else from the card's light or dark theme (data-tone) and the ground the scene ends on
    (--ground, --sky: read off the scene in lab.js). */
 :root {
-  --ground: #dfe2e7; --sky: #8fc6f5;
   --ink: #13253a; --quiet: #42546a; --line: rgb(38 59 89 / .17); --soft: rgb(38 59 89 / .08); --panel: #fbfcfd;
   --solid: #13253a; --on-solid: #fff; --focus: #1f5fd0; --shade: rgb(20 34 54 / .16);
   --bar: 64px; --room: 0px; --side: 372px; --gap: 16px;
   color-scheme: light;
 }
 :root[data-tone=dark] {
-  --ground: #17181a; --sky: #10131c;
   --ink: #f4f5f8; --quiet: #b7bec9; --line: rgb(226 234 248 / .17); --soft: rgb(226 234 248 / .1); --panel: #202329;
   --solid: #f4f5f8; --on-solid: #14171c; --focus: #9dc0ff; --shade: rgb(0 0 0 / .4);
   color-scheme: dark;
 }
-/* a real colour, so it can go from one to the next */
-@property --ground { syntax: "<color>"; inherits: true; initial-value: #dfe2e7; }
-:root { transition: --ground .7s; }
+/* A real colour, so it can go from one to the next. Held by the few that wear it and handed down to nobody: on the root,
+   each step of its way worked out the style of all there is on the page again, the card's drawing included. */
+@property --ground { syntax: "<color>"; inherits: false; initial-value: #dfe2e7; }
+body, .stage, .dock { --ground: #dfe2e7; }
+[data-tone=dark] :is(body, .stage, .dock) { --ground: #17181a; }
+.top { --sky: #8fc6f5; }
+[data-tone=dark] .top { --sky: #10131c; }
 * { box-sizing: border-box; overflow-anchor: none; }
 [hidden] { display: none !important; }
 html { scroll-behavior: smooth; -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--ground); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  transition: color .4s; }
+  transition: --ground .7s; }
 .defs { position: absolute; }
 svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 a { color: inherit; }
@@ -58,7 +60,8 @@ code { font: .88em ui-monospace, SFMono-Regular, Consolas, monospace; overflow-w
 .zoom energy-flow-card { transform-origin: 50% 50%; }
 
 /* The scene's last strip runs into the page's ground, so no edge shows where the picture ends. */
-.stage::after { content: ""; position: absolute; inset: auto 0 0; height: 96px; background: linear-gradient(transparent, var(--ground)); pointer-events: none; transition: opacity .5s; }
+.stage { transition: --ground .7s; }
+.stage::after { --ground: inherit; content: ""; position: absolute; inset: auto 0 0; height: 96px; background: linear-gradient(transparent, var(--ground)); pointer-events: none; transition: opacity .5s; }
 [data-view=card] .stage::after { display: none; }
 /* Filling the dashboard: the scene behind everything, the house and the charts between the bar and the dock. */
 [data-view=page] .stage { position: absolute; inset: 0; }
