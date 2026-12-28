@@ -63,8 +63,8 @@ export function normalizeConfig(config = {}) {
     // tap on the shutter or the window toggles. Without one a tap toggles the picture alone.
     garage: [true, 1, "1", "open", "on"].includes(config.garage) ? "open" : "closed",
     garageEntity: isEntity(config.garage) ? config.garage.trim() : "",
-    // The car parked in it: the hatchback is available in the 3D scene.
-    car: car === "hatchback" ? car : ["sedan", "saloon"].includes(car) ? "sedan" : "suv",
+    // The car parked in it: the hatchback and MPV are available in the 3D scene.
+    car: ["hatchback", "mpv"].includes(car) ? car : ["sedan", "saloon"].includes(car) ? "sedan" : "suv",
     // its paint in the 3D scene, silver unless another is chosen
     car_color: validColor(config.car_color ?? "") ? String(config.car_color).trim() : "#b9bec4",
     // and the kind of paint: metallic, unless solid or satin ("gloss", as it was called, is metallic)
@@ -1081,7 +1081,7 @@ export class EnergyFlowCard extends HTMLElement {
           { value: "closed", label: "Off: shutter down" }, { value: "open", label: "On: the car and its wall charger" }] } } },
         { name: "car", default: "suv", selector: { select: { mode: "dropdown", options: [
           { value: "suv", label: "SUV" }, { value: "sedan", label: "Saloon (sedan)" },
-          { value: "hatchback", label: "Hatchback (3D)" }] } } },
+          { value: "hatchback", label: "Hatchback (3D)" }, { value: "mpv", label: "MPV / people carrier (3D)" }] } } },
         color("car_color"),
         { name: "car_finish", default: "metallic", selector: { select: { mode: "dropdown", options: [
           { value: "metallic", label: "Metallic" }, { value: "solid", label: "Solid" }, { value: "satin", label: "Satin" }] } } },

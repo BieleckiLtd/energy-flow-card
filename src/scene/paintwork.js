@@ -78,7 +78,311 @@ vec2 folds(float a, float z, float x, float y, vec2 hub, bool tail, float pillar
   return s*rise(.0,.03,lampEdge(a,y));
 }`, trim: `
   if (x>3.9 && !plain) frontLight(col,vec2(z+.57*(4.90-x),y-.842),px);` },
-  hatchback: { lines: `
+  mpv: {
+    sideEnd: "4.86", hinge: ".64", shade: "1.68,1.77", frontSeat: "3.58", reverseSlot: true,
+    lines: `
+// The rear light follows the lower edge of the glass and turns down both corners.
+const vec3 LAMP = vec3(.030,.050,1.40), FILM = vec3(.94,.064,.053);
+float opened(float a) { return rise(.63,.96,a); }
+float lampMiddle(float a) { return 1.257+.012*opened(a); }
+float upright(float y) { return 1.091+.064*(y-.94); }
+float lampEdge(float a, float y) {
+  float h = y-lampMiddle(a);
+  float bar = smax(abs(h)-mix(LAMP.x,LAMP.y,opened(a)),a-LAMP.z-.9*h,.032);
+  float leg = smax(abs(a-upright(y))-.032-.044*rise(.65,1.24,y),abs(y-.964)-.322,.052);
+  return -smax(-bar,-leg,.092);
+}
+float reverseLight(vec2 p, float px) {
+  return rise(px,-px,smax(abs(p.x-.738)-.084,abs(p.y-1.252)-.013,.012));
+}
+float belt(float x) { return 1.331-.026*rise(2.45,4.67,x); }
+float windowEdge(float z, float y) { return max(1.278-y,y-1.766+.018*z*z); }
+float lidEdge(float z, float y, float x) {
+  return smax(z-.840+.023*rise(.6,1.20,y),.434+.008*z*z-y,.112);
+}
+// A shallow pressing closely surrounds the 480 x 170 mm rear plate.
+// Centre height, half-width and half-height in metres.
+const vec3 POCKET = vec3(.976,.313,.118);
+float plateEdge(float z,float y) {
+  float dy = y-POCKET.x;
+  return smax(z-POCKET.y+.105*dy,abs(dy)-POCKET.z,.046);
+}
+// The quarter windows meet the rear glass at a black pillar. The top edge runs into the roof.
+float sideEdge(float x,float y) {
+  float post = x-4.748+1.435*(y-1.30);
+  float head = 1.818-.021*sq(max(0.,1.99-x))-.140*sq(max(0.,x-3.32));
+  return max(belt(x)-y,smax(y-head,post,.159));
+}
+float pillars(float x,float y) {
+  float dy = y-1.33;
+  return min(min(abs(x-1.708-.10*dy)-.057,abs(x-2.969-.12*dy)-.087),abs(x-4.112+.12*dy)-.031);
+}
+float doorEdge(float x,float y) {
+  if (y>belt(x) || y<.254) return 1e3;
+  float back = x-1.735-.055*rise(.90,.45,y)+.022*rise(.95,1.33,y);
+  float centre = x-2.968+.035*rise(1.27,.96,y)-.026*rise(.87,.51,y);
+  float front = x-4.047-.103*rise(.86,1.36,y);
+  return min(abs(back),min(abs(centre),abs(front)));
+}
+float roofEdge(float x,float z) { return smax(z-.708,max(.792-x,x-3.846),.089); }
+float screenEdge(float x,float z) { return 1e3; }
+float bumperEdge(float a,float y) { return y-.385+.10*rise(.75,1.04,a)+.06*rise(1.16,1.44,a); }
+float diffuserEdge(float a,float y) { return y-.260-.037*rise(.67,.86,a)+.072*rise(.93,1.15,a); }
+float ventLean(float a,float y) { return 0.; }
+float ventEdge(float a,float y) { return 1e3; }
+float reflectorEdge(float a,float y) { return smax(abs(a-.892)-.105,abs(y-.313+.18*(a-.88))-.011,.012); }
+const vec3 THIRD = vec3(1.814,.272,.009);
+const float GLASS = 1.27, LID = 1.31, FLAP = .078, SPOILER = 1., LAST_GLASS = 8.32;
+const vec3 HANDLES = vec3(2.95,.116,1.129), WIRES = vec3(1.332,1.733,.019);
+const vec3 CABIN_LOW = vec3(.39,1.291,-.87), CABIN_HIGH = vec3(4.61,1.825,.87), SEATS = vec3(1.12,2.34,-.093);
+
+// A recessed rectangular plate with a satin edge and small MPV lettering.
+vec3 numberPlate(vec3 paint,vec2 p,float px) {
+  float plate = smax(abs(p.x)-.240,abs(p.y)-.085,.014);
+  vec3 enamel = vec3(.084,.093,.115)+.046*rise(-.08,.08,p.y);
+  // Signed horizontal coordinates keep the lettering readable on both ends.
+  float mx = abs(p.x+.081), height = abs(p.y)-.030;
+  float m = min(max(abs(mx-.023)-.003,height),max(abs(p.y-1.15*mx)-.004,max(-p.y,mx-.023)));
+  float loop = abs(smax(abs(p.x)-.017,abs(p.y-.013)-.016,.013))-.003;
+  float letterP = min(loop,max(abs(p.x+.017)-.003,height));
+  float v = max(abs(abs(p.x-.076)-.39*(p.y+.030))-.0035,height);
+  enamel += .72*rise(px,-px,min(m,min(letterP,v)))*min(1.,.006/px);
+  paint *= 1.-.66*rise(.014+px,.002,plate);
+  return mix(paint,enamel,rise(px,-px,plate));
+}`,
+    parts: `
+  // The wheel turns with the car. The highlights stay with the light above the bay.
+  if (mat==M_alloy || mat==M_graphite || (mat==M_gloss && y<.84) || (mat==M_skid && uv.y>.76 && uv.y<.94)) {
+    float radius = max(.001,length(spoke));
+    float height = rolled.y/radius, depth = rise(.78,.96,uv.y);
+    float well = 1.-.43*rise(.18,.35,rolled.y);
+    float key = max(0.,dot(n,vec3(-.38,.79,.48*sign(across))));
+    float strip = exp(-sq((r.y-.51)/.19));
+    float softbox = exp(-sq((r.y+.51)/.26));
+    vec3 sky = min(seen,vec3(1.5)), silver = vec3(.89,.935,1.);
+    if (mat==M_alloy) {
+      float lathe = dot(rolled/radius,vec2(.38,.925));
+      float fan = pow(abs(lathe),10.);
+      float bevel = 1.-rise(.60,.97,abs(n.z));
+      float shine = .155+.31*key+.135*fan+.42*strip+.195*softbox+.11*height;
+      float ring = rise(.255,.265,radius);
+      float polish = 1.+.12*ring-.027*sin(1320.*radius)*rise(.006,.001,px);
+      vec3 face = silver*(shine+.105*lit.g)+.16*sky+.12*bevel*key;
+      float sink = rise(.073,.168,radius);
+      return face*min(1.,.36+.70*lit.g)*polish*well*(.52+.48*depth)*(.85+.15*sink);
+    }
+    if (mat==M_graphite) {
+      vec3 wall = vec3(.055,.068,.092)*(.54+key)+.082*sky+.101*strip+.045*softbox;
+      if (radius<.072) {
+        float angle = atan(spoke.y*sign(across),spoke.x)-.31;
+        float dist = length(vec2(radius-.056,(mod(angle,1.047198)-.523599)*radius));
+        wall *= 1.-.9*rise(.014+px,.008,dist);
+        wall += .21*rise(.002+px,0.,abs(dist-.012));
+      }
+      return wall*well*(.18+.82*depth);
+    }
+    if (mat==M_skid) {
+      if (radius<.07) return silver*(.35+.41*rise(.056,.062,radius));
+      // Brushed rotor behind the spokes.
+      float cut = .022*sin(radius*1880.)*rise(.004,.001,px);
+      vec2 drill = vec2(atan(spoke.y,spoke.x)*4.77465+radius*19.,(radius-.112)*54.);
+      float holes = length((fract(drill)-.5)*vec2(radius*.20944,.0185));
+      vec3 disc = silver*(.19+.12*height+cut+.072*key)+.062*sky;
+      return disc*well*(1.-.89*rise(.0045+px,.0045-px,holes)*min(1.,.005/px));
+    }
+    if (radius<.05) {
+      float emblem = abs(length(spoke)-.020)-.002;
+      float wing = max(abs(spoke.y+.31*abs(spoke.x))-.002,abs(spoke.x)-.018);
+      return silver*(.068+.074*key+.046*height+.61*rise(px,-px,min(emblem,wing)))+.085*sky;
+    }
+    // Satin bronze calliper, fixed to the axle.
+    float groove = rise(.004+px,.001,abs(abs(spoke.y+.39*spoke.x)-.049));
+    vec3 bronze = vec3(.53,.37,.215)*(.45+.40*key+.12*height)+.083*sky;
+    return bronze*(1.-.41*groove);
+  }
+  if (mat==M_rubber && uv.y>.65 && uv.x>.265 && uv.x<.392) {
+    // Raised piping and a fine shoulder tread over the rounded sidewall.
+    float r0 = uv.x, tilt = abs(n.z);
+    float angle = atan(spoke.y,spoke.x);
+    float ribs = sin(142.*angle+uv.y*57.)*rise(.010,.003,px);
+    float edge = min(abs(r0-.286),abs(r0-.357));
+    float band = rise(.0024+px,.0008,edge)*min(1.,.0035/px);
+    float gleam = pow(max(0.,.7*n.y+.71*tilt),6.);
+    float shoulder = rise(.340,.371,r0);
+    float crown = exp(-sq((r0-.322)/.028));
+    float rubber = .035+.042*tilt+.063*band+.022*ribs*shoulder+.089*gleam;
+    rubber += crown*(.041+.017*sin(9.*angle)*rise(.013,.004,px));
+    rubber *= 1.-.37*rise(.349,.353,r0)*rise(.359,.355,r0);
+    float occlusion = .98-.53*rise(.17,.37,rolled.y)-.36*rise(-.24,-.381,rolled.y);
+    return (vec3(.81,.88,1.)*rubber+.048*min(seen,vec3(1.3)))*occlusion*mix(.74,1.,lit.g);
+  }
+  if (mat==M_gloss && y>1.2) {
+    vec3 shell = vec3(.021,.026,.041)+min(seen,vec3(1.65))*(.076+.24*fresnel)+.052*max(n.y,0.);
+    float strip = abs(y-1.397)-.003;
+    shell += vec3(.17,.18,.20)*pow(max(0.,dot(r,normalize(vec3(.57,.36,.74*sign(across))))),23.);
+    return mix(shell,vec3(.67,.70,.76),rise(px,-px,strip)*rise(.02,.34,n.x));
+  }`,
+    coat: `
+  // Gloss-black upper body, continuous from the back window to the windscreen surround.
+  if (plain && y<.89) paint *= .44+.43*abs(n.z);
+  if (y>1.227 && x<5.12) {
+    vec3 roof = vec3(.017,.024,.039)+min(seen,vec3(1.4))*(.065+.17*fresnel)+.048*max(n.y,0.);
+    float join = mix(1.265,belt(x)-.005,rise(1.02,1.23,a));
+    float lower = min(y-join+.011*rise(4.70,4.97,x),1.105-.248*min(z*z,.69)-.87*(x-4.14)-.50*(1.82-y));
+    paint = mix(paint,roof,rise(-px,px,lower));
+  }`,
+    tint: `
+    float front = rise(3.01,3.12,x);
+    pane = vec3(pane.g)*mix(.09,.30,front)+vec3(.021,.035,.062)+front*vec3(.014,.035,.056);
+    pane += vec3(.096,.136,.186)*sq(rise(1.575,1.30,y));`,
+    folds: `
+vec2 folds(float a,float z,float x,float y,vec2 hub,bool tail,float pillar,float soft) {
+  vec2 s = vec2(0.);
+  if (tail) {
+    // Use the same outline for the rounded lip, its shadow and its reflection.
+    float dy = y-POCKET.x;
+    if (z<POCKET.y+.095 && abs(dy)<POCKET.z+.075) {
+      float edge = plateEdge(z,y);
+      float side = rise(-.046,.046,z-POCKET.y+.105*dy-abs(dy)+POCKET.z);
+      vec2 slope = vec2(side,mix(sign(dy),.105,side));
+      s += slope*.24*exp(-sq(edge/max(.018,soft)))*min(1.,.021/soft);
+    }
+    s += .32*vec2(0.,1.)*fold(y-.435,.053,.022,soft)*rise(.85,.723,z);
+  } else {
+    float r = length(hub);
+    s += .17*hub/max(.01,r)*fold(r-.490,.080,.058,soft)*rise(.30,.58,y)*rise(.96,.785,y);
+    s += .20*vec2(.023,1.)*fold(y-.453+.023*(x-2.86),.177,.065,soft)*rise(1.71,2.17,x)*rise(4.13,3.73,x);
+    s += .162*vec2(.015,1.)*fold(y-1.181+.015*(x-1.45),.076,.151,soft)*rise(5.36,4.96,x);
+    s += .175*vec2(.0,1.)*fold(y-.836,.048,.114,soft)*rise(5.29,5.55,x);
+  }
+  return s*rise(.0,.024,lampEdge(a,y));
+}`, guide: `
+    float bar = abs(g.y-lampMiddle(g.x));
+    float leg = max(abs(g.x-upright(g.y)),.680-g.y);
+    line = min(bar,leg);
+    up = sign(off);
+    thick = .011;`, trim: `
+  if (tail && !top) {
+    float dy = y-POCKET.x, edge = plateEdge(z,y);
+    float insideLip = rise(.016+px,-.016-px,edge);
+    col *= 1.-insideLip*(.075+.145*rise(.052,POCKET.z,dy));
+    col += .055*rise(.013+px,.0,abs(edge-.006))*rise(-.058,-.106,dy);
+    if (z<.29 && abs(dy)<.13) col = numberPlate(col,vec2(across,dy),px);
+    float brake = smax(z-THIRD.y,abs(y-THIRD.x)-THIRD.z,.011);
+    col = mix(col,vec3(.22,.016,.013),rise(px,-px,brake)*step(9.,uv.x));
+  }
+  if (!tail && !top) {
+    // Flush handles sharing the shut line, a polished sill and a slim repeater on the wing.
+    float pull = smax(abs(x-2.947)-.229,abs(y-1.129)-.019,.026);
+    col = mix(col,paint*(.85+.24*rise(1.113,1.142,y))+.042,rise(px,-px,pull));
+    col *= 1.-.42*rise(.002+px,.0,abs(pull));
+    float skirt = smax(abs(x-2.95)-.963,abs(y-.276)-.016,.017);
+    col = mix(col,plastic,rise(px,-px,skirt));
+    col = mix(col,satin+.20,rise(px,-px,abs(y-.269)-.006)*rise(.003,-.020,skirt));
+    float repeater = smax(abs(x-4.31)-.081,abs(y-1.092)-.016,.012);
+    col = mix(col,paint*.85+.13,rise(px,-px,repeater));
+    // Dot gradient on the rear pillar, beneath the glass.
+    if (x<1.71 && y>1.33 && y<1.81) {
+      vec2 lattice = vec2(x+.28*y,y)/.029;
+      lattice.x += .5*mod(floor(lattice.y),2.);
+      float dots = length(fract(lattice)-.5);
+      float fade = rise(1.24,1.69,x+.16*(y-1.4));
+      col = mix(col,vec3(.072,.093,.127),fade*rise(.39,.23,dots)*min(1.,.011/px));
+    }
+    float sill = abs(y-belt(x)+.004);
+    if (y>1.365) col *= 1.-.67*rise(.015+px,.0,abs(side-.005));
+    col = mix(col,satin*.66+vec3(.45,.47,.5),rise(.007+px,.007-px,sill)*rise(4.767,4.69,x)*rise(1.05,1.2,a));
+  }
+  if (x>4.84 && y<1.31) {
+    // A thin running light high across the nose, independently lit projectors in the bumper.
+    float u = z+.72*(5.538-x);
+    float h = y-1.083-.018*u*u;
+    float mask = smax(abs(h)-.031,u-1.179-.82*h,.027);
+    vec3 ice = vec3(.85,.932,1.);
+    if (mask<.030) {
+      float led = max(abs(h)-.0065,u-1.071);
+      float seam = abs(u-.538)-.006;
+      vec3 bezel = vec3(.020,.028,.043)+.055*min(seen,vec3(1.3))+.046*rise(-.015,.026,h);
+      bezel += ice*(.45+.87*headlights.x)*rise(px,-px,led)*rise(-px,px,seam);
+      bezel += ice*headlights.x*.12*exp(-abs(h)/.015);
+      col = mix(col,bezel,rise(px,-px,mask));
+      col *= 1.-.47*rise(px+.003,0.,abs(mask));
+    }
+    // Bonnet edges return from the ends of the running light to the base of the windscreen.
+    float shut = z-.910+.323*(y-1.12);
+    col *= 1.-.41*rise(px+.004,0.,abs(shut))*rise(1.122,1.135,y)*rise(1.30,1.28,y);
+    // Wing-shaped badge on the short bonnet.
+    if (z<.12 && y>1.13 && x>5.30) {
+      float crest = (x-5.464)*.62;
+      float outline = smax(z-.089,abs(crest+.028*z)-.020+.16*z,.009);
+      float disc = length(vec2(z,crest))-.022;
+      vec3 chrome = vec3(.69,.73,.79)+.29*sin(crest*192.+z*72.);
+      col = mix(col,chrome,rise(px,-px,min(disc,outline)));
+      col *= 1.-.58*rise(.003+px,.0,abs(min(disc,outline)));
+      col *= 1.-.77*rise(px,-px,abs(disc+.009)-.005);
+    }
+    if (x>5.19 && y<.95) {
+      u = z+.71*(5.64-x);
+      float v = y-.711-.018*(u-.65);
+      float lens = smax(abs(u-.790+.121*v)-.212,abs(v+.005)-.074,.083);
+      float cheek = smax(abs(u-.995-.08*v)-.011-.021*rise(.48,.697,y),abs(y-.513)-.187,.018);
+      float lower = smax(abs(u-.854)-.159,abs(v+.085+.172*(u-.838))-.018,.024);
+      float recess = min(cheek,lower);
+      col = mix(col,plastic*.52,rise(px,-px,recess));
+      if (lens<.025) {
+        float led = smax(abs(abs(u-.752)-.061)-.040,abs(v-.004)-.029,.017);
+        float bevel = abs(lens+.008);
+        vec3 optic = vec3(.039,.053,.075)+.112*min(seen,vec3(1.38))+.082*rise(-.017,.042,v);
+        optic += ice*(.27*rise(.005+px,.0,abs(led))+.17*rise(.004+px,.0,bevel));
+        optic += ice*rise(px,-px,led)*(.027+1.42*headlights.y);
+        optic += ice*(.20+.36*headlights.y)*exp(-sq((v-.044)/.006)-sq((u-.82)/.102));
+        optic += ice*.26*rise(.006+px,0.,abs(v+.044))*rise(.976,.83,u);
+        optic += ice*(.14+.36*headlights.y)*exp(-sq((v-.027)/.009)-sq((u-.725)/.098));
+        col = mix(col,plastic*.28,rise(px,-px,lens-.008));
+        col = mix(col,optic,rise(px,-px,lens));
+        col += ice*headlights.y*.22*exp(-max(0.,lens)/.022)*rise(.025,.009,lens);
+      }
+      if (z<.30 && abs(y-.570)<.14) col = numberPlate(col,vec2(-across,y-.57),px);
+      float mouth = smax(u-.622+.78*(y-.33),abs(y-.316)-.078,.037);
+      float wing = smax(u-.983,abs(y-.302-.037*rise(.65,1.04,u))-.026,.036);
+      float slot = min(mouth,wing);
+      float vane = min(abs(y-.304),abs(y-.354));
+      float ribs = abs(fract((u+.37*y)/.106)-.5)*.106;
+      vec3 grille = vec3(.012,.018,.028)+.077*rise(.005+px,.0,vane)+.040*rise(.005+px,.0,ribs);
+      col = mix(col,plastic*.72,rise(px,-px,slot-.011));
+      col = mix(col,grille,rise(px,-px,slot));
+      float radar = smax(z-.076,abs(y-.326)-.062,.053);
+      col = mix(col,vec3(.083,.093,.118)+.085*rise(.26,.39,y),rise(px,-px,radar));
+      col *= 1.-.7*rise(.004+px,0.,abs(radar));
+      col = mix(col,satin+.44,rise(.010+px,.010-px,abs(y-.215-.017*rise(.61,.92,u)))*rise(1.058,.93,u));
+    }
+  }`, windscreen: `
+  if (x>3.70 && y>1.222) {
+    float down = .87*(x-4.14)+.5*(1.82-y);
+    float screen = smax(z-.773-.082*down,max(-.084-down,down-1.058+.311*z*z),.079);
+    float frit = rise(-.029+px,-.029-px,screen);
+    vec3 glass = mix(vec3(.009,.016,.027),vec3(.040,.073,.113)+.061*rise(1.02,-.11,down),frit);
+    glass += min(seen,vec3(1.24))*(.083+.20*fresnel);
+    float head = smax(abs(z-.36)-.121,abs(down-.506)-.105,.058);
+    float seat = smax(abs(z-.36)-.226,.595-down,.091);
+    glass -= vec3(.027,.032,.045)*frit*rise(.014,-.014,min(head,seat));
+    float mirror = smax(z-.129,abs(down-.123)-.042,.036);
+    glass *= 1.-.42*frit*rise(px,-px,min(mirror,max(z-.037,down-.09)));
+    float rim = abs(length(vec2(across-.361,.84*(down-.921)))-.151)-.016;
+    glass *= 1.-.35*frit*rise(.013,-.013,rim);
+    glass += vec3(.038,.057,.083)*rise(.93,.01,down)*exp(-sq((across+.196)/.388));
+    glass *= 1.-.50*rise(.87,.950,down+.275*z*z);
+    float wiper = abs(down-.993+.292*z*z+.026*across);
+    glass = mix(glass,plastic,rise(.009+px,.009-px,wiper)*rise(.769,.691,z));
+    col = mix(col,glass,rise(px,-px,screen));
+    col *= 1.-.56*rise(.006+px,0.,abs(screen));
+  }
+  if (x<1.19 && y<.47) {
+    float lip = abs(bumperEdge(a,y)-.011);
+    vec3 metal = mix(vec3(.48,.47,.45),vec3(.85,.64,.42),rise(.64,.98,a));
+    col = mix(col,metal,rise(.006+px,.006-px,lip)*rise(1.43,1.19,a));
+  }` },
+  hatchback: { reverseSlot: true, lines: `
 // Two tall, inset ruby lenses that follow the rake of the hatch, with a short return around each shoulder.
 const vec3 LAMP = vec3(.128,.137,1.01), FILM = vec3(.96,.068,.055);
 float opened(float a) { return rise(.66,.86,a); }
@@ -332,11 +636,13 @@ vec2 folds(float a, float z, float x, float y, vec2 hub, bool tail, float pillar
 };
 
 // The white lengths of each car's lamp as it backs: from and to, round the car (a) from the middle of its tail.
-export const BACKING = { suv: [.47,.70], sedan: [.44,.68], hatchback: [.709,.755] };
+export const BACKING = { suv: [.47,.70], sedan: [.44,.68], hatchback: [.709,.755], mpv: [.654,.822] };
 // A car's body and wheels (cars.js), in a shader of its own, made the first time that car is in the garage: the house's
 // need not know of either. Its body is one skin; everything on it is drawn here.
 export function carSurface(car) {
-  const { rearAxle, frontAxle, wheelRadius, archRadius, plug } = cars[car], { lines, folds, trim = "", guide } = drawn[car];
+  const { rearAxle, frontAxle, wheelRadius, archRadius, plug } = cars[car];
+  const { lines, folds, trim = "", guide, parts = "", coat = "", tint = "", sideEnd = "4.", shade = "1.43,1.50",
+    hinge = "1.40", frontSeat, reverseSlot } = drawn[car];
   // (the detail is the Sun's shadow's alone, and none falls in here: one shader does for every level)
   return `#version 300 es
 #define DETAIL 0
@@ -479,8 +785,8 @@ vec3 cabinAt(vec3 p, vec3 r, float px) {
     pane = max(pane,-min(abs(q.x-1.72)-.04,abs(q.x-2.62)-.045));
     col = mix(col*1.2,outside*.75,rise(px,-px,pane)*rise(1.3,1.5,q.x));
   } else col = mix(col,outside*.8,rise(1.14,1.20,q.y+SEATS.z));
-  for (int i=1; i>=0; i--) {
-    float s = ((i==0 ? SEATS.x : SEATS.y)-p.x)/r.x;
+  for (int i=${frontSeat ? 2 : 1}; i>=0; i--) {
+    float s = ((i==0 ? SEATS.x : ${frontSeat ? `i==2 ? ${frontSeat} : ` : ""}SEATS.y)-p.x)/r.x;
     if (s<=0. || s>t) continue;
     vec3 w = p+r*s;
     vec3 seat = seatHide(vec2(abs(w.z)-.36,w.y),1.);
@@ -556,11 +862,11 @@ vec3 lampGlass(vec2 at, float lamp, vec3 n, vec3 round, vec3 rising, vec3 view, 
   vec3 col = inner*FILM*mix(vec3(.80,.80,.83),vec3(.20,.19,.20),roll);
   // The brake guide floods the housing with red. Keep the reversing light white.
   if (lamps.x+lamps.y>0.) {
-    float white = lamps.y*${car==="hatchback" ? "reverseLight(at+slip*.012,px)" :
+    float white = lamps.y*${reverseSlot ? "reverseLight(at+slip*.012,px)" :
       "rise(BACKING.x-.004-px,BACKING.x+.004+px,at.x)*rise(BACKING.y+.004+px,BACKING.y-.004-px,at.x)"};
     float rod = rise(thick+px,thick-px,line), flood = exp(-line/.016);
     vec3 red = vec3(.86,.012,.010)*(.42+.62*flood)+rod*vec3(.55,.30,.20);
-    vec3 clear = vec3(1.,.97,.90)*(${car==="hatchback" ? "1.16" : ".50+.75*flood"});
+    vec3 clear = vec3(1.,.97,.90)*(${reverseSlot ? "1.16" : ".50+.75*flood"});
     col = mix(col*(1.-.6*lamps.x),vec3(0.),white)+(lamps.x*(1.-white)*red+white*clear)*(1.-.62*roll);
   }
   vec2 sunk = at+slip*.009;
@@ -625,7 +931,7 @@ vec3 crossover(vec3 n, vec3 view) {
     lit = mix(lit,.60*mix(.72,1.,max(day,light))*fill*skyTint,away)+beam*max(0.,dot(n,source))*mix(vec3(.79,.347,.12),vec3(.56,.517,.44),day);
   }
 
-  // The wheels.
+  // The wheels.${parts}
   if (mat==M_rubber) {
     // tyre: its wall's fine ribs, a lighter raised ring; the wells are bare black
     float wall = step(.27,uv.x)*step(uv.x,.391)*step(.9,uv.y), rib = lines(vec2(atan(spoke.y,spoke.x)*36.,.5),vec2(.12,0.));
@@ -679,6 +985,7 @@ vec3 crossover(vec3 n, vec3 view) {
     paint = pigment*lit*(.40+.40*turnedAway)+pigment*(.30*glow+.50*soft)+soft*(.012+.30*fresnel);
   }
   paint += beam*vec3(1.,.95,.86)*(lacquer>.5 && lacquer<1.5 ? .22*pow(max(0.,dot(r,source)),9.) : 1.6*pow(max(0.,dot(r,source)),420.)+.10*pow(max(0.,dot(r,source)),24.));
+${coat}
   if (plain) return paint;
   vec3 black = colours[M_gloss]*lit+min(seen,vec3(4.))*fresnel;
   // shade gathered under the spoiler, round the arches, low down
@@ -689,17 +996,17 @@ vec3 crossover(vec3 n, vec3 view) {
   float rear = windowEdge(z,y), side = sideEdge(x,y);
   float edge = tail ? rear : side;
   float inside = rise(px,-px,edge)*(tail ? step(uv.x,LAST_GLASS) : 1.);
-  if (y>GLASS && !top && inside>0. && x<4.) {
+  if (y>GLASS && !top && inside>0. && x<${sideEnd}) {
     vec3 into = refract(-view,n,1./1.25);
     float frit = rise(-.050+px,-.050-px,edge);
     if (!tail) frit = rise(-.018+px,-.018-px,edge)*rise(-px,px,pillars(x,y));
     vec3 room = cabinAt(world,into,.012+px);
-    vec3 pane = room*vec3(.78,.84,.86);
+    vec3 pane = room*vec3(.78,.84,.86);${tint}
     if (tail) {
       float wires = lines(vec2((y-WIRES.x)/WIRES.z,.5),vec2(.035,0.));
       pane += .02*wires*rise(WIRES.x+.005,WIRES.x+.02,y)*rise(WIRES.y,WIRES.y-.02,y)*rise(.56,.54,z);
       pane *= 1.-.6*rise(-.10,-.05,edge);
-      pane *= 1.-SPOILER*.55*rise(1.43,1.50,y);  // the spoiler's shade
+      pane *= 1.-SPOILER*.55*rise(${shade},y);  // the spoiler's shade
     }
     vec3 glazed = mix(vec3(.006,.007,.008),pane,frit)+min(seen,vec3(5.))*(fresnel*1.35+.02);
     col = mix(col,glazed,inside);
@@ -726,7 +1033,7 @@ ${trim}
     col *= 1.-.7*rise(.004+px,0.,abs(panel))*min(1.,.005/px);
     float screen = screenEdge(x,z);
     col = mix(col,pane,rise(px,-px,screen));
-    col *= 1.-SPOILER*.7*rise(.003+px,0.,abs(x-1.40-.10*z*z))*min(1.,.004/px);  // the lid's hinge line
+    col *= 1.-SPOILER*.7*rise(.003+px,0.,abs(x-${hinge}-.10*z*z))*min(1.,.004/px);  // the lid's hinge line
   }
 
 ${drawn[car].windscreen ?? ""}
@@ -762,7 +1069,7 @@ ${drawn[car].windscreen ?? ""}
     if (lamps.x+lamps.y>0.) {
       // lit, it shines on the paint round it
       float white = lamps.y*rise(BACKING.x-.05,BACKING.x+.02,a)*rise(BACKING.y+.05,BACKING.y-.02,a);
-      float spill = exp(-max(lamp,0.)/.02)${car==="hatchback" ? "*rise(.03,.005,lamp)" : ""};
+      float spill = exp(-max(lamp,0.)/.02)${reverseSlot ? "*rise(.03,.005,lamp)" : ""};
       col += (lamps.x*(1.-white)*vec3(.42,.010,.008)+white*vec3(.30,.29,.27))*spill;
     }
     vec3 glass = lampGlass(vec2(a,y),lamp,bare,round,rising,view,px);

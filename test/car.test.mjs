@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
 import { bayWallZ, cablePath, carZ, finishes, garageBay, houseMesh, layCable, trackDepth } from "../src/scene/model.js";
-import { cars } from "../src/scene/cars.js";
+import { cars, tailLamp } from "../src/scene/cars.js";
+import { LAMP_SPOTS } from "../src/scene/surfaces.js";
 import { carSurface } from "../src/scene/paintwork.js";
 import { cameraFrame, driveOut, uniforms } from "../src/scene/scene.js";
 import { carValet } from "../src/scene/valet.js";
@@ -44,13 +45,38 @@ const corners = (mesh, names) => {
 const range = (points, axis) => points.reduce(([low, high], p) => [Math.min(low, p[axis]), Math.max(high, p[axis])], [Infinity, -Infinity]);
 
 test("the scene parks the car the config asks for, a saloon by default", () => {
-  assert.deepEqual(names.sort(), ["hatchback", "sedan", "suv"]);
-  assert.equal(uniforms({ battery1: {}, battery2: {}, car: "hatchback" }).car, "hatchback");
+  assert.deepEqual(names.sort(), ["hatchback", "mpv", "sedan", "suv"]);
+  for (const car of names) assert.equal(uniforms({ battery1: {}, battery2: {}, car }).car, car);
   assert.equal(uniforms({ battery1: {}, battery2: {} }).car, "sedan");
-  assert.equal(uniforms({ battery1: {}, battery2: {}, car: "suv" }).car, "suv");
   const height = (mesh) => range(corners(mesh, ["pearl"]), 1)[1];
   assert.equal(height(houseMesh()), height(houseMesh({}, "sedan")));
+  assert.ok(height(houseMesh({}, "mpv")) > height(houseMesh({}, "suv")) + .2, "the MPV has a high roof");
   assert.ok(height(houseMesh({}, "suv")) > height(houseMesh()) + .15, "the SUV stands taller");
+});
+
+test("the MPV has dished spokes on all four wheels at both levels of detail", () => {
+  const { vertices, indices, wheels, flatEnd } = houseMesh({}, "mpv");
+  const { rearAxle, frontAxle, wheelRadius } = cars.mpv;
+  for (const span of [indices.subarray(wheels,flatEnd), indices.subarray(flatEnd)]) {
+    const alloy = Array.from(new Set(span)).map(i => vertices.subarray(9*i,9*i+9)).filter(v => v[8] === materials.indexOf("alloy"));
+    for (const x of [rearAxle,frontAxle]) for (const side of [-1,1]) {
+      const spokes = alloy.filter(v => side*(v[2]-carZ) > 0 && Math.abs(v[0]-x) < wheelRadius && v[6] > .07 && v[6] < .25);
+      const depths = spokes.map(v => side*(v[2]-carZ));
+      assert.ok(depths.length && Math.max(...depths)-Math.min(...depths) > .04);
+    }
+  }
+});
+
+
+test("the MPV brake glow follows the bar and both upright ends within the lamp budget", () => {
+  const spots = tailLamp("mpv");
+  assert.ok(spots.length <= LAMP_SPOTS);
+  assert.ok(spots.some(([, y, z]) => y > 1.2 && Math.abs(z) < .1));
+  for (const side of [-1, 1]) {
+    const heights = spots.filter(([, , z]) => z * side > .90).map(([, y]) => y).sort((a, b) => a - b);
+    assert.ok(heights[0] < .75 && heights.at(-1) > 1.2);
+    assert.ok(heights.every((h, i) => i === 0 || h - heights[i - 1] < .16), "no break in the glow");
+  }
 });
 
 test("the paint is metallic unless it is solid or satin", () => {

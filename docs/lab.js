@@ -601,7 +601,7 @@
       select.value = chosen;
       return select;
     };
-    const body = choice("Car", state.look.car, [["suv", "SUV"], ["sedan", "Saloon"], ["hatchback", "Hatchback (3D)"]]);
+    const body = choice("Car", state.look.car, [["suv", "SUV"], ["sedan", "Saloon"], ["hatchback", "Hatchback (3D)"], ["mpv", "MPV / people carrier (3D)"]]);
     const paint = choice("Paint type", state.look.car_finish, [["solid", "Solid"], ["metallic", "Metallic"], ["satin", "Satin"]]);
     // a car is seen with its garage open
     const show = () => { take(); state.ev = true; state.garage = "open"; buildParts(); };

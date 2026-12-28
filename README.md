@@ -72,7 +72,7 @@ battery2:
 | `extras` | home | Sub-loads (`sensor.*` or `{ name, entity, invert }`) above Home. Loads under `0.05 kW` hide; more than five scroll. |
 | `ev` | card | Power sensor or `{ entity, soc, name, color, invert }`. Shows `▲` charging, `▼` discharging. Excluded when Home is calculated. |
 | `garage`, `lights` | card | `garage`: `on`/`off` (default `off`) or `cover`/`switch`/`light`. `lights`: `on` (default), `off`, or `light`/`switch`. Tap shutter or window to toggle. |
-| `car`, `car_color`, `car_finish` | card | `suv` (default), `sedan` or `hatchback` (3D only), paint colour (`#rrggbb`, silver unless set), and paint type (`metallic` default, `solid` or `satin`). In the 3D scene the car that was there reverses out before another drives in. |
+| `car`, `car_color`, `car_finish` | card | `suv` (default), `sedan` or one of the 3D-only models (`hatchback`, `mpv` for a people carrier), paint colour (`#rrggbb`, silver unless set), and paint type (`metallic` default, `solid` or `satin`). In the 3D scene the car that was there reverses out before another drives in. |
 | `weather`, `temperature` | card | `weather.*` entity (clear sky if omitted) and optional outdoor temperature sensor (`°C` or `°F`). |
 | `latitude`, `longitude` | card | Override Home Assistant's coordinates. |
 | `arrays` | solar | `{ name, size, tilt, azimuth, dc_ac, losses }` for Open-Meteo + PVWatts forecasts. `tilt`: `0-90` degrees or roof pitch (`4/12`); `azimuth`: compass degrees (`180` south); defaults `dc_ac: 1.2`, `losses: 14`. Optional `solar.latitude` / `solar.longitude`. |

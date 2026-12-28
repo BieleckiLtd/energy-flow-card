@@ -35,6 +35,31 @@ export const cars = {
     nose: [[4.74,.225],[4.85,.360],[4.91,.520],[4.92,.680],[4.91,.830],[4.895,.890],[4.870,.935],[4.835,.965],[4.790,.985],[4.730,1.003],[4.660,1.022]],
     top: [[1.33,1.612],[1.72,1.638],[2.14,1.648],[2.58,1.630],[2.98,1.555],[3.72,1.208],[4.26,1.128]],
   },
+  // Long-wheelbase people carrier. The roof is nearly level, with a single rake from the
+  // front doors to the short bonnet and a shoulder pressed along the sliding doors.
+  mpv: {
+    beams: [5.578,.716,.758], fullDetail: true, turbine: true, mirrorHousing: true, smoothApron: true, shadow: [2.99,2.47,.925],
+    snug: 4, track: .955, rearAxle: 1.36, frontAxle: 4.54, wheelRadius: .380, archRadius: .421, plug: [1.41,.968,.988],
+    foot: .194, sill: .237, arch: ["pearl",.384], mirror: [4.040,1.397,.962],
+    boxes: [[[.34,0,1.01],[5.64,1.27]],[[.42,1.27,.94],[4.84,1.61]],[[.46,1.61,.86],[4.22,1.93]]],
+    crisp: { tail: [[1,1],[2,1],[4,1],[5,1],[6,1],[8,1],[9,2],[10,1]], flank: [[2,1,1],[5,1,1],[5,2,1],[5,3,1],[5,4,1],[5,5,1],[5,6,1],[5,7,1],[10,1,1]] },
+    rows: [
+      [[.539,.82,1.36,2.03,2.95,3.73,4.54,5.12,5.45], [.194,.194,.194,.194,.194,.194,.194,.194,.194], [.836,.907,.913,.912,.910,.912,.919,.893,.831]],
+      [[.469,.76,1.36,2.03,2.95,3.73,4.54,5.14,5.49], [.308,.302,.296,.296,.296,.296,.296,.296,.292], [.881,.953,.980,.972,.970,.973,.984,.962,.867]],
+      [[.438,.73,1.36,2.03,2.95,3.73,4.54,5.15,5.50], [.485,.480,.480,.480,.480,.480,.480,.480,.466], [.886,.976,1.005,.967,.955,.964,1.003,.981,.886]],
+      [[.449,.73,1.36,2.03,2.95,3.73,4.54,5.15,5.49], [.739,.739,.735,.735,.735,.735,.735,.735,.719], [.896,.982,1.009,.971,.959,.973,1.008,.990,.884]],
+      [[.450,.73,1.36,2.03,2.95,3.73,4.54,5.13,5.44], [.979,.974,.969,.966,.963,.960,.950,.936,.920], [.899,.982,.992,.977,.971,.978,.996,.983,.871]],
+      [[.441,.73,1.36,2.03,2.95,3.73,4.54,5.11,5.405], [1.176,1.178,1.178,1.174,1.170,1.161,1.147,1.118,1.080], [.893,.984,1.000,.998,.996,.998,1.000,.972,.881]],
+      [[.458,.74,1.36,2.03,2.95,3.73,4.54,5.075,5.385], [1.322,1.331,1.335,1.336,1.333,1.326,1.317,1.226,1.113], [.870,.958,.974,.973,.971,.971,.966,.933,.856]],
+      [[.500,.77,1.37,2.03,2.95,3.70,4.38,5.02,5.351], [1.550,1.555,1.563,1.568,1.567,1.552,1.468,1.267,1.137], [.850,.927,.942,.943,.943,.940,.927,.891,.827]],
+      [[.564,.81,1.39,2.04,2.95,3.66,4.25,4.96,5.317], [1.748,1.761,1.777,1.790,1.794,1.757,1.591,1.285,1.146], [.819,.886,.895,.902,.903,.898,.884,.855,.797]],
+      [[.490,.79,1.37,2.04,2.95,3.64,4.15,4.89,5.27], [1.791,1.808,1.826,1.841,1.845,1.815,1.670,1.301,1.163], [.796,.852,.866,.870,.870,.870,.843,.822,.756]],
+      [[.474,.78,1.36,2.04,2.95,3.62,4.08,4.83,5.214], [1.824,1.851,1.865,1.881,1.891,1.865,1.735,1.329,1.189], [.750,.803,.819,.820,.822,.817,.800,.779,.710]],
+    ],
+    tail: [[.422,.194],[.353,.302],[.354,.460],[.390,.739],[.380,.979],[.342,1.176],[.366,1.322],[.414,1.553],[.476,1.757],[.370,1.808],[.378,1.856]],
+    nose: [[5.592,.194],[5.636,.290],[5.636,.472],[5.640,.727],[5.623,.891],[5.543,1.041],[5.537,1.104],[5.521,1.142],[5.496,1.166],[5.452,1.194],[5.387,1.199]],
+    top: [[.78,1.887],[1.36,1.903],[2.04,1.919],[2.95,1.926],[3.62,1.912],[4.19,1.811],[5.073,1.316]],
+  },
   // Five-door city car, 3.97 m long. Short overhangs, a nearly upright hatch under a projecting lip
   // and a high, flat roof. The shoulders flare out above the two wheels.
   hatchback: {
@@ -88,6 +113,11 @@ export const cars = {
 // from the centreline], near enough to run together.
 const LAMP_HEIGHTS = { suv: 1.029, sedan: .87 };
 export function tailLamp(car) {
+  // The MPV's light bar turns down both rear corners.
+  if (car==="mpv") {
+    const bar = range(14,t => [.365+.105*(2*t-1)**4,1.259,(2*t-1)*.92]);
+    return bar.concat([-1,1].flatMap(side => range(3,t => [.519+.018*t,.719+.425*t,.919*side])));
+  }
   // The hatch has separate upright lights, so there is no glow across the middle of the boot.
   if (car==="hatchback") return [-1,1].flatMap(side => [[.465,.80,.66*side],[.49,.89,.73*side],[.51,.98,.70*side]]);
   const { rows, tail } = cars[car], y = LAMP_HEIGHTS[car];
@@ -369,7 +399,7 @@ export function carBody(car, { vertex, face, indices, z: centre }) {
   for (const side of [-1,1]) sweep("cladding",sill.map(s => s.map(p => at(p,side))));
 
   // The diffuser's four fins, each with a satin edge.
-  for (const z of [-.47,-.17,.17,.47]) {
+  for (const z of car.smoothApron ? [] : [-.47,-.17,.17,.47]) {
     const outline = [[.147,.010],[.135,-.014],[.100,-.028],[.055,-.030],[.020,-.018],[-.010,.010]].map(([up,out]) => [tailAt(Math.abs(z),foot+Math.max(.007,up))+out,foot+up]);
     const blade = (w, inset) => [...outline.map(([x,y]) => [x+inset,y,centre+z+w]),...[...outline].reverse().map(([,y]) => [.70,y,centre+z+w])];
     sweep("cladding",[blade(-.0085,.006),blade(.0085,.006)]);
@@ -381,6 +411,15 @@ export function carBody(car, { vertex, face, indices, z: centre }) {
   for (const side of [-1,1]) {
     const curve = v => Math.sign(v)*Math.abs(v)**.72;  // rounder than a box, squarer than an oval
     const oval = (x,y,z,w,h) => range(15,k => { const a = 2*Math.PI*k*15/16; return at([mx+x+w*curve(Math.cos(a)),my+y+h*curve(Math.sin(a)),mz+z],side); });
+    if (car.mirrorHousing) {
+      // A deep gloss-black shell, on a swept pedestal rising from below the front quarterlight.
+      sweep("gloss",[oval(.042,-.142,-.041,.049,.040),oval(.031,-.109,.047,.041,.038),oval(.018,-.060,.085,.052,.044)],{ soft: true });
+      sweep("gloss",range(16,t => {
+        const r = Math.sqrt(Math.max(.0001,1-Math.abs(2*t-1)**3.35));
+        return oval(-.103*t*t,.012*t,.261*t,(.126-.019*t)*r,(.098+.007*t)*r);
+      }),{ soft: true });
+      continue;
+    }
     sweep("pearl",range(12,t => {
       const r = Math.sqrt(Math.max(.0004,1-Math.abs(2*t-1)**3.4));
       return oval(-.075*t*t,.016*t,.180*t,(.070-.018*t)*r,(.047+.010*t)*r);
@@ -389,10 +428,60 @@ export function carBody(car, { vertex, face, indices, z: centre }) {
   }
 }
 
+// Six swept spokes. The centre sits inboard of the rim, with a turned ridge along each
+// spoke and a second, narrower face splitting away as it reaches the barrel.
+function turbineSpokes(point, wheelVertex, indices, flat) {
+  // Radius, sweep, half-width (radians), face depth, half the opening (radians).
+  const profile = [
+    [.058,-.050,.326,.912,0],
+    [.086,-.034,.316,.896,0],
+    [.134, .028,.272,.911,.008],
+    [.181, .101,.307,.940,.062],
+    [.227, .173,.364,.951,.087],
+    [.264, .218,.393,.946,.090],
+  ];
+  const rows = flat ? [profile[0],profile[2],profile[4],profile[5]] : profile;
+  for (let i=0; i<6; i++) {
+    const root = i*Math.PI/3+.31;
+    // Each section runs up one wall of the spoke, across the machined faces and down the other.
+    const sections = rows.map(([r,sweep,w,d,gap]) => {
+      const at = (offset,depth) => point(root+sweep+offset,r,d-depth);
+      const split = .29*w, cut = split-gap, lip = split+gap;
+      if (flat) return [
+        [at(-w,.014),at(-w*.80,.003),at(cut,.010)],
+        [at(lip,.010),at(w,.016)]
+      ];
+      return [
+        [at(-w+.02,.052),at(-w,.013),at(-w+.048,.003),at(-w*.36,0),
+          at(cut-.028,.010),at(cut,.014),at(cut,.052)],
+        [at(lip,.052),at(lip,.013),at(lip+.034,.007),at(w-.037,.001),at(w,.008),at(w-.01,.052)]
+      ];
+    });
+    // Reuse each pair of vertices along a facet, smoothing the sweep but keeping the bevels sharp.
+    for (let arm=0; arm<2; arm++) {
+      const path = sections.map(s => s[arm]), last = path.length-1, end = path[0].length-1;
+      for (let j=0; j<end; j++) {
+        const wall = flat ? arm===0 && j===0 : j===0 || j===end-1;
+        const finish = wall ? "graphite" : "alloy";
+        let p, q;
+        for (let k=0; k<=last; k++) {
+          const here = path[k], before = path[Math.max(0,k-1)], after = path[Math.min(last,k+1)];
+          const across = sub(here[j+1],here[j]);
+          const at = u => wheelVertex(here[u],unit(cross(sub(after[u],before[u]),across)),finish);
+          const a = at(j), b = at(j+1);
+          if (k) indices.push(p,a,q,q,a,b);
+          p = a;
+          q = b;
+        }
+      }
+    }
+  }
+}
+
 // flat: the few flat faces that do for the shadow, the floor's reflection and Low.
 // Drawn for a tyre of wheelSize and scaled to the car's.
 export const wheelSize = .39;
-export function carWheels({ rearAxle, frontAxle, wheelRadius, track, aero }, { vertex, face, indices, z: centre }, flat) {
+export function carWheels({ rearAxle, frontAxle, wheelRadius, track, aero, turbine }, { vertex, face, indices, z: centre }, flat) {
   const segments = flat ? 32 : 64, rim = .272, out = track, size = wheelRadius/wheelSize;
   for (const axle of [rearAxle,frontAxle]) for (const side of [-1,1]) {
     const outward = mul(Z,side);
@@ -416,12 +505,18 @@ export function carWheels({ rearAxle, frontAxle, wheelRadius, track, aero }, { v
     }
     const disc = (finish,r,d) => face(finish,Array.from({ length: segments }, (_, i) => point(2*Math.PI*i/segments,r,d)),outward);
     // A flat piece, its UVs (radius, depth) as the lathe's are.
+    const wheelVertex = (p,n,finish) => vertex(p,n,finish,Math.hypot(p[0]-axle,p[1]-wheelRadius)/size,side*(p[2]-centre)+inset);
     function plate(finish, points, normal) {
-      const n = unit(normal), at = points.map(p => vertex(p,n,finish,Math.hypot(p[0]-axle,p[1]-wheelRadius)/size,side*(p[2]-centre)+inset));
+      const n = unit(normal), at = points.map(p => wheelVertex(p,n,finish));
       const m = cross(sub(points[1],points[0]),sub(points[2],points[0]));
       for (let i=2; i<at.length; i++) indices.push(...dot(m,n)<0 ? [at[0],at[i],at[i-1]] : [at[0],at[i-1],at[i]]);
     }
-    if (flat) {
+    if (flat && turbine) {
+      lathe("rubber",[wheelSize,.68],[wheelSize,.91],[.35,.953],[.277,.946]);
+      lathe("alloy",[.278,.946],[.262,.956],[.254,.93]);
+      lathe("graphite",[.257,.92],[.24,.79],[.065,.79],[.065,.904],[.035,.935]);
+      lathe("gloss",[.036,.935],[0,.938]);
+    } else if (flat) {
       lathe("rubber",[wheelSize,.67],[wheelSize,out-.02]);
       disc("rubber",wheelSize,out-.02);
       lathe("alloy",[rim-.004,out-.016],[rim-.016,out-.016]);
@@ -445,7 +540,8 @@ export function carWheels({ rearAxle, frontAxle, wheelRadius, track, aero }, { v
     // its edges cut back at a slant and painted, over deep painted sides.
     // The city car wears five broad, swept aero blades in the same rim.
     const steps = flat ? 2 : 9;
-    for (let i=0; i<5; i++) for (const way of aero ? [1] : [-1,1]) {
+    if (turbine) turbineSpokes(point,wheelVertex,indices,flat);
+    else for (let i=0; i<5; i++) for (const way of aero ? [1] : [-1,1]) {
       const mid = i*2*Math.PI/5+.31;
       const rows = range(steps,t => {
         const r = .042+(rim-.009-.042)*t, apart = way*(.0105+.028*t+.047*t*t+.0175*t*t*t);  // metres from the pair's middle
@@ -469,8 +565,9 @@ export function carWheels({ rearAxle, frontAxle, wheelRadius, track, aero }, { v
     }
     // The bolts, set in the hub; the brake caliper, behind the blades.
     if (!flat) {
-      for (let i=0; i<5; i++) {
-        const a = i*2*Math.PI/5+.31+Math.PI/5, c = point(a,.056,.921);
+      const bolts = turbine ? 6 : 5;
+      for (let i=0; i<bolts; i++) {
+        const a = i*2*Math.PI/bolts+.31+Math.PI/bolts, c = point(a,.056,.921);
         plate("skid",Array.from({ length: 6 }, (_, k) => add(c,[.0066*Math.cos(k*Math.PI/3),.0066*Math.sin(k*Math.PI/3),0])),outward);
       }
       const arc = range(10,t => {
