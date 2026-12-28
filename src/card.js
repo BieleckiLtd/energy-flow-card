@@ -6,6 +6,7 @@ import { energySky } from "./sky.js";
 import { normalizeSolarArrays } from "./solar.js";
 import { EnergyFlowPopup, POPUP_CSS } from "./popup.js";
 import { DailyTimeline, dailyHaHistory } from "./timeline.js";
+import { inkRgb } from "./ink.js";
 import { createPrices, priceText, PRICE_SOURCES, PRICE_ZONES, PRICE_REGIONS, PRICE_GRIDS } from "./prices.js";
 import { SVG, VERSION, PULSE_PROFILE, PULSE_WORKER } from "./svg.js";
 import { createEnergyScene } from "./scene/scene.js";
@@ -292,6 +293,7 @@ export class EnergyFlowCard extends HTMLElement {
     this.batteryList = new BatteryList(this.picture, this.stage, () => this.view.part("ef-b1-label"), (part) => this.openDetails(part));
     this.menuOpen = false;
     this.devicePrefs = readDevicePrefs();
+    this.view.onShades = () => this.timeline?.shade();
     this.view.onVisible = () => { if (this.readingsPending) this.queueReadings(); };
     this.stage.addEventListener("click", (e) => this.tap(e));
     this.cogBtn.addEventListener("click", (e) => { e.stopPropagation(); this.setMenuOpen(!this.menuOpen); });
@@ -1004,7 +1006,8 @@ export class EnergyFlowCard extends HTMLElement {
       this.pricesKey = wanted;
       this.prices = createPrices(cfg.prices, { hass: () => this._hass });
     }
-    this.timeline.update(parts, this.popup.weatherData, { light: this.light, hour12: this.popup.hour12(), prices: this.prices, locale: this.locale });
+    this.timeline.update(parts, this.popup.weatherData, { light: this.light, hour12: this.popup.hour12(), prices: this.prices, locale: this.locale,
+      behind: (box) => this.classList.contains("efc-fill") ? this.view.behind(box) : inkRgb(themed(this.view.cfg, "look", "background")) });
   }
 
   render() {

@@ -6,6 +6,7 @@ import { onScreen, windStorm } from "./gpu-layer.js";
 import { createEnergyScene } from "./scene/scene.js";
 import { packBody, packGlass } from "./pack-colours.js";
 import { say, decimals, capitals, theLocale } from "./locale.js";
+import { inkBehind, inkLuminance, inkOnDark } from "./ink.js";
 // The picture of the house and what it does: readings in, moving pulses, labels, sky and weather out.
 // One view per card. It owns the inlined SVG and updates it in place, so its animations run on between updates.
 
@@ -537,6 +538,8 @@ class HeatShimmer {
 // An element that what is laid over it is placed against. Home Assistant makes a card (and the first readings go in)
 // before it is on the page, when nothing has a computed position yet: anything but a known one counts as static.
 // Otherwise the canvases are placed against some element outside the card and stay behind when the card moves.
+// The 3D scene in small, for the ink of what is written over it (sampleScene): its size, and how often it is looked at.
+const SHADES_ACROSS = 24, SHADES_DOWN = 48, SHADES_EVERY = 15000, SHADES_AGAIN = 1500;
 // The labels over the 3D scene fade out and back as the view turns far or zooms (fadeWithLines), rather than at once
 // when the camera jumps; hidden (no taps) only once faded, shown again at once.
 const LABEL_FADE = "opacity .25s,visibility .25s";
@@ -1348,7 +1351,7 @@ export class EnergyFlowView {
     svg.classList.add("ef-still");  // the first readings go in as they are; lanes animate only on later changes
 
     // Nothing moves while the picture is off the screen or the page is in the background.
-    this.onVisibility = () => this.restWhenUnseen();
+    this.onVisibility = () => { this.restWhenUnseen(); if (!document.hidden) this.sampleSoon(); };
     document.addEventListener("visibilitychange", this.onVisibility);
     if (typeof IntersectionObserver === "function") {
       this.observer = new IntersectionObserver((records) => { this.seen = onScreen(records); this.restWhenUnseen(); });
@@ -1390,12 +1393,14 @@ export class EnergyFlowView {
     this.glare?.sync();
     this.drops?.sync();
     this.scene?.pause(true);  // covered (a details sheet) or off the page: the 3D scene draws nothing either
+    clearTimeout(this.shadesTimer);
   }
 
   resume() {
     if (!this.suspended) return;
     this.suspended = false;
     this.scene?.pause(false);
+    this.sampleSoon();
     document.addEventListener("visibilitychange", this.onVisibility);
     this.observer?.observe(this.svg);
     addEventListener(EFFECTS_KEY, this.onEffects);
@@ -1857,11 +1862,13 @@ export class EnergyFlowView {
       this.sceneSwap();
       if (this.turned) this.scene.hold(...this.turned);
       if (this.suspended) this.scene.pause(true);
+      this.sampleSoon();
     } else if (!want && this.scene) {
       this.sceneGone();
       this.sceneSwap();
     }
     this.scene?.update({ light: !!this.cfg.light, detail: this.level, packColours: this.packColours });
+    if (this.shades?.light !== !!this.cfg.light) this.sampleSoon();
     if (this.sceneNote) this.sceneNote.style.color = this.noteInk();
   }
 
@@ -1890,6 +1897,67 @@ export class EnergyFlowView {
     this.fadeWithLines(this.lineShown ?? 1);
     this.watchFrames();
     this.motionHint();
+  }
+
+  // The scene's colours, in a few pixels: now and then (the sky's light drifts), and soon after a change of theme or
+  // weather. Whoever writes over the scene hears of new ones (onShades) and asks for what is behind a box (behind).
+  // After a change it is looked at once more shortly: the readings and the sky come in one after the other.
+  sampleSoon(wait = 0, again = true) {
+    clearTimeout(this.shadesTimer);
+    this.shadesTimer = this.scene && !this.suspended && setTimeout(() => {
+      if (!this.sampleScene()) this.sampleSoon(250, again);
+      else this.sampleSoon(again ? SHADES_AGAIN : SHADES_EVERY, false);
+    }, wait);
+  }
+
+  // Whether there is nothing to try again for: read, or unseen (seen again, it is read at once).
+  sampleScene() {
+    const { scene } = this;
+    if (!scene || scene.failed || this.suspended || document.hidden) return true;
+    if (!scene.ready) return false;
+    const canvas = this.shadesCanvas ??= Object.assign(document.createElement("canvas"), { width: SHADES_ACROSS, height: SHADES_DOWN });
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    context.clearRect(0, 0, SHADES_ACROSS, SHADES_DOWN);
+    if (!scene.capture(context, SHADES_ACROSS, SHADES_DOWN)) return false;
+    const { data } = context.getImageData(0, 0, SHADES_ACROSS, SHADES_DOWN);
+    if (!data[3]) return false;  // not drawn yet
+    this.shades = { width: SHADES_ACROSS, height: SHADES_DOWN, data, light: !!this.cfg.light };
+    this.inkLabels();
+    this.onShades?.(this.shades);
+    return true;
+  }
+
+  // The scene's colour [r, g, b] behind a box of the window ({ left, top, right, bottom }); null off the scene or
+  // while it is not known.
+  behind(box) {
+    if (!this.shades || !this.sceneCanvas) return null;
+    const { left, top, width, height } = this.sceneCanvas.getBoundingClientRect();
+    return width && height ? inkBehind(this.shades, (box.left - left) / width, (box.top - top) / height,
+      (box.right - left) / width, (box.bottom - top) / height) : null;
+  }
+
+  // Whether it is dark there, so what is written on it takes light ink; null where it is not known. was: the last answer,
+  // kept while it is a close call.
+  onDark(box, was = null) {
+    const behind = this.behind(box);
+    return behind && inkOnDark(behind, !!this.cfg.light, was);
+  }
+
+  // The labels' ink: the theme's, or the other where a label stands on what is too near it (a light theme's night sky);
+  // and the brighter light ink on a dark theme's daytime sky.
+  inkLabels() {
+    const light = !!this.cfg.light, inks = [];
+    for (const { label } of Object.values(LEADS_3D)) for (const id of label) {
+      const part = this.part(id), box = part?.getBoundingClientRect();
+      if (!box?.width || !box.height) continue;
+      const behind = this.behind(box);
+      inks.push([part, this.onDark(box, part.inkOnDark ?? null), behind && inkLuminance(behind) > .06]);
+    }
+    for (const [part, onDark, bright] of inks) {
+      part.inkOnDark = onDark;
+      part.classList.toggle("ef-over-dark", onDark === true && (light || bright));
+      part.classList.toggle("ef-over-light", !light && onDark === false);
+    }
   }
 
   noteInk() { return this.cfg.light ? "#1c1d1f" : "#f1f1f1"; }
@@ -1972,6 +2040,8 @@ export class EnergyFlowView {
 
   sceneGone() {
     this.endLoading(true);
+    clearTimeout(this.shadesTimer);
+    this.shades = null;
     clearTimeout(this.arrangeTimer);
     this.arrangeTimer = 0;
     if (!this.scene) return;
@@ -1984,6 +2054,7 @@ export class EnergyFlowView {
     this.liftLeads(false);
     this.unfadeLeads();
     this.fadeWithLines(1);
+    this.inkLabels();
     this.alignLabels();
   }
 
@@ -2200,8 +2271,10 @@ export class EnergyFlowView {
   // The readings, the weather and the sky, for the scene (kept for one made later). Watts; positive battery power
   // gives out, positive grid power comes in. The snow falls from the card's own layer when it can.
   sceneUpdate(patch) {
+    const { weather } = this.sceneState ?? {};
     this.sceneState = { ...this.sceneState, ...patch };
     this.scene?.update(patch);
+    if (this.scene && ("fillBox" in patch || "weather" in patch && patch.weather !== weather)) this.sampleSoon(50);
   }
 
   // density: the lower density "auto" settled on before asking, if any

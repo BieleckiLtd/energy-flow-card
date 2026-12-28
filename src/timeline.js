@@ -4,6 +4,7 @@ import { onScreen } from "./gpu-layer.js";
 import { resampleHaDay, entityScale, combineDayPairs, popAddDays, popToday, popEsc, fmtPopupClock, fmtPopupHourTick, filledPath, smoothPath, wxIconSvg, POPUP_BUCKET_S } from "./popup.js";
 import { say, decimals, dayText, headline, sayInline, theLocale, useLocale } from "./locale.js";
 import { priceText } from "./prices.js";
+import { inkSet, inkOver, INK_TEXT, INK_LINE } from "./ink.js";
 
 const DAILY_CSS = `
 :host {
@@ -25,6 +26,7 @@ const DAILY_CSS = `
   --cap:clamp(112px,24cqw,168px); --fine:clamp(11px,2.52cqw,15px);
   font-size:clamp(12px,2.96cqw,18px);
 }
+.inked { color:var(--ink) }  /* its own inks, by what is behind it (shade) */
 button { padding:0; margin:0; border:0; background:none; border-radius:0; box-shadow:none; cursor:pointer;
   font:inherit; color:inherit; text-align:inherit; touch-action:manipulation; -webkit-tap-highlight-color:transparent }
 button:focus-visible { outline:2px solid currentColor; outline-offset:-2px; border-radius:5px }
@@ -80,9 +82,11 @@ header { display:flex; align-items:center; margin:0 0 .5em -.6em; height:var(--h
 .viewport .stack { overflow:clip }
 .guides { position:absolute; inset:5px 0 5px var(--cap); z-index:-1; pointer-events:none }
 .guides i,.cursor { position:absolute; top:0; height:100%; width:1px; transform:translateX(-.5px) }
-.guides i { background:repeating-linear-gradient(var(--rule) 0 2px,transparent 2px 6px) }
-.cursor { background:color-mix(in srgb,var(--ink) 25%,transparent) }
-.holding .cursor { background:color-mix(in srgb,var(--ink) 64%,transparent) }
+/* --through: the rows' inks one under the other, for the lines that cross them all (shade) */
+.guides i,.cursor { background:var(--through,var(--ink)) }
+.guides i { opacity:.24; -webkit-mask:repeating-linear-gradient(#000 0 2px,transparent 2px 6px); mask:repeating-linear-gradient(#000 0 2px,transparent 2px 6px) }
+.cursor { opacity:.3 }
+.holding .cursor { opacity:.64 }
 .axis { height:2.1em; flex:none; position:relative; margin-left:var(--cap); font-size:var(--fine); color:var(--quiet) }
 .axis span,.axis b { position:absolute; bottom:.35em; transform:translateX(-50%); white-space:nowrap }
 .axis span:first-child { transform:none }
@@ -105,13 +109,13 @@ header { display:flex; align-items:center; margin:0 0 .5em -.6em; height:var(--h
 .signed .focus { transform:translateY(calc(var(--half) - 1.36em + .5em*(1 - var(--o)))) }
 .grid .name { --lift:2.7em }  /* its three lines below the number, centred with it */
 .grid .focus { transform:translateY(calc(var(--half) - 1.71em + .5em*(1 - var(--o)))) }
-.focus b { display:block; font-size:1.22em; letter-spacing:-.02em; color:var(--tone); font-weight:640 }
+.focus b { display:block; font-size:1.22em; letter-spacing:-.02em; color:var(--word,var(--tone)); font-weight:640 }
 .focus .detail { display:grid; gap:.15em; margin-top:.42em; font-size:var(--fine); color:var(--quiet) }
 /* A charge level is one line, just the percentage under its battery's power. Only a battery without a power
    reading has its name here too. */
 .soc .name { font-weight:490; font-size:.86em; color:var(--quiet); max-width:calc(100% - 3.6em);
   transform:translateY(calc(var(--half) - 50% - 2.3em*var(--o))) }
-.soc :is(.summary,.value) { left:auto; right:12px; color:var(--tone); font-weight:650; transform:translateY(calc(var(--half) - 50%)) }
+.soc :is(.summary,.value) { left:auto; right:12px; color:var(--word,var(--tone)); font-weight:650; transform:translateY(calc(var(--half) - 50%)) }
 .soc.bare :is(.summary,.value) { left:0; right:auto }
 .soc.bare .focus { transform:translateY(calc(var(--half) - 50%)) }
 .soc .summary { opacity:calc(1 - 2.4*var(--o)) }
@@ -123,7 +127,7 @@ header { display:flex; align-items:center; margin:0 0 .5em -.6em; height:var(--h
 .grid .in { color:var(--ink) }
 .grid .out,.grid .low,.grid .detail span:last-child,.grid.exporting :is(.value,.focus b) { color:var(--green) }
 /* "757 W" and "Discharging" are one reading. */
-.signed .detail span:first-child { color:var(--tone) }
+.signed .detail span:first-child { color:var(--word,var(--tone)) }
 .grid.exporting .detail span:first-child { color:var(--green) }
 .holding .row,.row:focus-visible { --tt:0 }
 .tight:hover { opacity:1 }
@@ -380,7 +384,8 @@ function dailyPlot(row, page, index) {
   const split = zero + "%";
   const grad = (name, stops) => `<linearGradient id="${id}${name}" gradientUnits="userSpaceOnUse" x1="0" x2="0" y1="0" y2="100">${stops.map(([at, ink, o]) => `<stop offset="${at}" stop-color="${ink}" stop-opacity="${o}"/>`).join("")}</linearGradient>`;
   const tone = "var(--tone)";
-  const defs = grad("fill", [[0, tone, .38], [split, tone, .03], [split, neg, .03], [1, neg, .38]]) +
+  const wash = "var(--wash,var(--tone))", under = neg === tone ? wash : neg;  // the fill keeps the part's own colour
+  const defs = grad("fill", [[0, wash, .38], [split, wash, .03], [split, under, .03], [1, under, .38]]) +
     grad("line", [[split, tone, 1], [split, neg, 1]]);
   const tenths = v => String(Math.round(v * 10) / 10);
   let trace = "", area = "", run = [], last, lastV;
@@ -473,9 +478,11 @@ export class DailyTimeline {
   }
 
   // Parts arrive in display order. A charge level follows its own power trace.
+  // `behind` gives the colour [r, g, b] behind a box of the window, or null where it is not known (view.behind).
   // `prices` reads a day's prices for the grid's chart: createPrices() in prices.js, or null.
-  update(parts, weather, { light = false, hour12 = null, prices = null, locale = theLocale() } = {}) {
+  update(parts, weather, { light = false, hour12 = null, prices = null, locale = theLocale(), behind = null } = {}) {
     this.speak(locale);
+    this.behind = behind;
     hour12 ??= locale.hour12;
     if (prices !== this.prices) {
       this.prices = prices;
@@ -641,7 +648,7 @@ export class DailyTimeline {
     page.em = 12;
     page.cursor = el.querySelector(".cursor");
     page.viewport = el.querySelector(".viewport");
-    if (page.viewport) page.viewport.onscroll = () => this.fade(page);
+    if (page.viewport) page.viewport.onscroll = () => { this.fade(page); if (!page.frame) this.shade(page); };
     page.rows = (future ? this.rows.filter(r => r.kind === "solar") : this.rows).map(spec => {
       const btn = document.createElement(future ? "div" : "button");
       btn.className = future ? "plot" : "row " + spec.kind + (dailySigned(spec.kind) ? " signed" : "") + (spec.name ? "" : " bare");
@@ -724,11 +731,53 @@ export class DailyTimeline {
       }
     }
     page.width = rows[0].plot.clientWidth;
+    this.shade(page);
     if (page.painted) this.indicate(page, this.inspect);
     if (animate && !dailyReduced()) return this.animate(page);
     cancelAnimationFrame(page.frame);
     page.frame = 0;
     this.rest(page);
+  }
+
+  // Every piece in the ink that reads on what is behind it: the header, each row where it comes to rest, the hours.
+  // Again whenever that changes (the caller: the sky's light, the page scrolled).
+  shade(page = this.page) {
+    if (!page?.el.isConnected) return;
+    const { left, right } = this.host.getBoundingClientRect();
+    const on = (top, bottom) => bottom > top && this.behind?.({ left, right, top, bottom }) || null;
+    const box = el => { const { top, bottom } = el.getBoundingClientRect(); return on(top, bottom); };
+    if (page === this.page || !this.page) this.tint(this.head, box(this.head));
+    this.tint(page.axis, box(page.axis));
+    for (const el of page.el.querySelectorAll(".topline,.weather")) this.tint(el, box(el));
+    let { top, height } = page.stack.getBoundingClientRect(), at = 0;
+    const total = page.rows.reduce((sum, { motion }) => sum + motion.h.to, 0) || height, bands = [];
+    for (const { btn, spec, motion } of page.rows) {
+      const h = motion.h.to, behind = on(top + at, top + at + h), inks = this.tint(btn, behind);
+      btn.style.setProperty("--tone", inks ? inkOver(spec.color, behind, INK_LINE, inks.onDark) : spec.color);
+      this.put(btn, "--word", inks && inkOver(spec.color, behind, INK_TEXT, inks.onDark));
+      this.put(btn, "--wash", inks && spec.color);
+      if (inks) bands.push(`${inks.ink} ${(100 * at / total).toFixed(1)}% ${(100 * (at + h) / total).toFixed(1)}%`);
+      at += h;
+    }
+    this.put(page.stack, "--through", bands.length === page.rows.length && bands.length && `linear-gradient(${bands.join()})`);
+  }
+
+  put({ style }, name, value) {
+    if (!value) style.removeProperty(name);
+    else if (style.getPropertyValue(name) !== value) style.setProperty(name, value);
+  }
+
+  // The inks an element and what is in it take over `behind` (null: the theme's own).
+  tint(el, behind) {
+    const was = el.classList.contains("inked") ? el.classList.contains("on-dark") : null;
+    const inks = behind && inkSet(behind, this.host.classList.contains("light"), was);
+    el.classList.toggle("inked", !!inks);
+    el.classList.toggle("on-dark", !!inks?.onDark);
+    for (const name of ["ink", "quiet", "green", "forecast", "yellow"]) this.put(el, "--" + name, inks?.[name]);
+    this.put(el, "--panel", inks && `rgb(${behind.map(Math.round).join(" ")})`);  // what a glow round words blends into
+    this.put(el, "--rule", inks && (inks.onDark ? "rgba(226,234,248,.26)" : "#263b5945"));
+    this.put(el, "--soft", inks && (inks.onDark ? "rgba(226,234,248,.13)" : "#263b591f"));
+    return inks;
   }
 
   springs(page) {
@@ -739,6 +788,7 @@ export class DailyTimeline {
     for (const s of this.springs(page)) { s.x = s.to; s.v = 0; }
     page.el.classList.remove("motion");
     this.pose(page);
+    if (page.scroll) this.shade(page);
     page.scroll = null;
     if (page.viewport) this.fade(page);
   }
