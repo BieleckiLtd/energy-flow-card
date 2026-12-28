@@ -391,7 +391,7 @@ export function frostLight(values) {
   const light = solar ? sun*values.flare : moonlight*smooth(0,.10,moon[2]);
   if (!light) return 0;
   const [x,y] = solar ? disc : moon;
-  const radius = solar ? .035 : .028;
+  const radius = solar ? .035 : values.light ? .036 : .028;  // (the Moon's: shaders.js, moonSize)
   const u = x+skyShift[0], v = y+skyShift[1];
   const edge = Math.min(Math.min(u,1-u)*1.204*size[0]/size[1],v,1.204-v);
   if (edge<=-radius) return 0;

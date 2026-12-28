@@ -358,11 +358,8 @@ ${gridLines}
 // The sky the doorway lets in: the picture's own (shaders.js, sky) without its clouds, its Sun and its Moon, which a
 // curved panel would only smear, and which cost most of the time it takes to make this shader.
 vec3 openSky(float up) {
-  vec3 zenith = mix(vec3(.078,.102,.182),mix(vec3(.293,.46,.689),vec3(.312,.352,.454),cover),day)
-    +light*mix(vec3(.130,.163,.178),vec3(.275,.356,.397),day);
-  vec3 horizon = mix(vec3(.087,.106,.174),vec3(.193,.204,.25),day)+light*mix(vec3(.185,.232,.251),vec3(.544,.542,.545),day);
-  vec3 col = mix(horizon,zenith,smoothstep(.1,.9,up))+dusk*vec3(.21,.087,.076)+duskGlow*vec3(.73,.318,.069)*.5*(1.-up);
-  return col*(1.-.26*wet-.23*storm)+.106*snow;
+  vec3 col = mix(skyLow(),skyHigh(),smoothstep(.1,.9,up))+dusk*vec3(.21,.087,.076)+duskGlow*vec3(.73,.318,.069)*.5*(1.-up);
+  return col*(1.-downpour())+.106*snow;
 }
 // The garage as the car's lacquer and glass mirror it: where a ray from here meets the bay's walls, its floor, its
 // ceiling with two light strips along it, or the open doorway with the sky and the drive outside. Every edge is soft,
@@ -382,7 +379,7 @@ vec3 inBay(vec3 p, vec3 r, float haze) {
   col = mix(col,lining*.8,above)+vec3(1.,.985,.95)*(3.6-2.7*haze)*lamps;
   float open = (1.-smoothstep(.02,.3+1.6*haze,q.x))*smoothstep(2.35,2.1-1.1*haze,q.y)*smoothstep(2.6,1.5-1.2*haze,abs(q.z-(${garageBay.centre})));
   if (open>0.) {
-    vec3 drive = mix(vec3(.1,.102,.112),vec3(.8,.81,.83),light)*(.55+.45*day);
+    vec3 drive = mix(vec3(.1,.102,.112),vec3(.9,.913,.933),light)*(.55+.45*max(day,light));
     col = mix(col,mix(drive,1.25*openSky(abs(r.y)),smoothstep(-.12-.4*haze,.1+.4*haze,r.y)),open);
   }
   return col;
@@ -395,7 +392,7 @@ vec3 bayAt(vec3 p, vec3 r, float haze) {
   float away = outdoors(p.x);
   vec3 q = p-r*(min(p.x,0.)/max(r.x,.001)), bay = inBay(q,r,haze);  // q: where it goes in through the doorway
   if (away<=0.) return bay;
-  vec3 ground = mix(vec3(.085,.087,.096),vec3(.74,.75,.77),light);
+  vec3 ground = mix(vec3(.085,.087,.096),vec3(.84,.853,.873),light);
   vec3 col = mix(ground,1.1*openSky(abs(r.y)),smoothstep(-.05-.4*haze,.07+.4*haze,r.y));
   float soft = .03+.8*haze, across = abs(q.z-(${garageBay.centre})), ahead = step(.001,r.x);
   float wall = smoothstep(soft,-soft,q.y-4.24+.594*across)*smoothstep(-soft,soft,q.y)*smoothstep(soft,-soft,across-3.02);
@@ -623,7 +620,7 @@ vec3 crossover(vec3 n, vec3 view) {
   float away = outdoors(world.x), beam = 0.;
   if (away>0.) {
     beam = away*daylightAt(world+.02*n);
-    vec3 skyTint = nightLight(mix(mix(vec3(.60,.68,.86),vec3(.627,.685,.75),light),vec3(1.),day));
+    vec3 skyTint = nightLight(mix(mix(vec3(.60,.68,.86),vec3(.94,1.,1.09),light),vec3(1.+.09*light),day));
     float fill = (.83+.246*n.y-.409*n.x-.179*n.z)*mix(.55,1.,rise(-.1,.6,world.y));
     lit = mix(lit,.60*mix(.72,1.,max(day,light))*fill*skyTint,away)+beam*max(0.,dot(n,source))*mix(vec3(.79,.347,.12),vec3(.56,.517,.44),day);
   }

@@ -39,7 +39,7 @@ layout(location=0) in vec3 direction;
 layout(location=1) in vec2 photometry;
 uniform mat3 horizon,chart;
 uniform vec2 size,anchor,skyShift;
-uniform float day,cover,clock,twinkle;
+uniform float day,cover,clock,twinkle,light;
 ${horizonFall}out vec3 radiance;
 void main() {
   vec3 local = horizon*direction;
@@ -53,7 +53,7 @@ void main() {
   float bright = pow(10.,-.153*(photometry.x-1.));
   float air = smoothstep(0.,.22,local.z)*(1.-smoothstep(.21,.5,level));
   vec3 tint = mix(vec3(.78,.87,1.),vec3(1.,.81,.63),smoothstep(.18,1.55,photometry.y));
-  radiance = tint*min(.98,bright*.92)*air*(1.-smoothstep(.02,.52,day))*(1.-cover);
+  radiance = tint*min(.98,bright*.92)*air*(1.-smoothstep(.02,.52,day))*(1.-cover)*(1.-.4*light);
   // A clear night's stars twinkle a little, each at its own slow beat, more through the thicker air low down.
   float seed = fract(sin(float(gl_VertexID)*12.9898)*43758.5453);
   float beat = 4.+7.*seed;
@@ -66,13 +66,13 @@ precision highp float;
 in vec3 radiance;
 uniform vec2 size,skyShift;
 uniform vec4 moon;
-uniform float moonlight;
+uniform float moonlight, light;
 out vec4 pixel;
 void main() {
   vec2 p = vec2(gl_FragCoord.x/size.x,(1.-gl_FragCoord.y/size.y)*1.204);
   float separation = length((p-moon.xy-skyShift)*vec2(1.204*size.x/size.y,1.));
   vec2 q = gl_PointCoord-.5;
   float v = dot(q,q);
-  float visibility = mix(1.,smoothstep(.028,.073,separation),moonlight);
+  float visibility = mix(1.,smoothstep(.028+.008*light,.073+.02*light,separation),moonlight);
   pixel = vec4(radiance*(exp(-36.*v)+.11*exp(-12.*v))*visibility,1.);
 }`;

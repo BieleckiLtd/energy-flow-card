@@ -224,10 +224,26 @@ vec3 nightLight(vec3 colour) {
   float grey = dot(colour,vec3(.2126,.7152,.0722));
   return mix(colour,vec3(grey),.82*night);
 }
-// What the open sky lights the house and the snow with: white by day, cool after dark. On the light picture's pale walls
-// and snow it stays close to grey, where a bluer light would turn them violet.
+// What the open sky lights the house and the snow with: white by day, cool after dark. The light picture is a pale one
+// day and night, near-white ground under a soft sky, its night a little bluer (pale: how far it is that night).
 vec3 skyLight() {
-  return nightLight(mix(mix(vec3(.66,.737,.916),vec3(.69,.742,.80),light),vec3(1.),day));
+  return nightLight(mix(mix(vec3(.66,.737,.916),vec3(1.03,1.085,1.17),light),vec3(1.+.09*light),day));
+}
+float pale() { return light*(1.-day); }
+// The same light on lying snow: in the light picture next to white, where a bluer one would turn it violet.
+vec3 snowLight() { return mix(skyLight(),vec3(1.13,1.11,1.07),light); }
+// How much rain and thunder darken the sky: less in the light picture, so what is written there stays readable.
+float downpour() { return (.26*wet+.23*storm)*(1.-.76*light); }
+
+// The sky's colour high up and down at the haze, without the Sun, clouds and weather. A pale one makes room for the
+// twilight's colours, which would burn out to white on top of it.
+vec3 skyHigh() {
+  return (mix(vec3(.078,.102,.182),mix(vec3(.293,.46,.689),vec3(.312,.352,.454),cover),day)
+    +light*mix(vec3(.615,.680,.728),vec3(.275,.356,.397),day))*(1.-.56*pale()*dusk);
+}
+vec3 skyLow() {
+  return (mix(vec3(.087,.106,.174),vec3(.193,.204,.25),day)+light*mix(vec3(.833,.842,.822),vec3(.70,.715,.71),day))
+    *(1.-light*dusk*(.56-.24*day));
 }
 
 uniform vec3 arc; // the arc's horizon, height and easing for this frame (scene.js)
@@ -235,12 +251,20 @@ vec2 skyUV(vec3 ray) {
   return vec2(.5+${ARC.across}*(atan(ray.z,ray.x)+${Math.PI/4}), arc.x-arc.y*sign(ray.y)*pow(abs(ray.y),arc.z));
 }
 
+// The Moon's radius, a little larger on the light picture's pale sky, where it stands out less.
+float moonSize() { return mix(.028,.036,light); }
+
 // Resolve the Moon as a lit sphere. The phase and rotation of the terminator
 // follow the lab's illumination and tilt, including a little earthshine.
 vec3 moonDisc(vec3 background,vec2 q,float aa) {
   float r = length(q);
   vec3 halo = vec3(.125,.145,.195)*pow(moon.z,.75)*(.67*glow(q*.54)+.33*glow(q*.23));
-  if (r>1.+aa) return background+halo;
+  vec3 around = background+halo;
+  if (light>.5) {
+    float off = max(0.,r-1.);
+    around = background+max(vec3(0.),1.02-background)*min(1.,.80*exp(-3.4*off)+.30*exp(-.9*off))*(.55+.45*moon.z);
+  }
+  if (r>1.+aa) return around;
   vec3 n = vec3(q,sqrt(max(0.,1.-r*r)));
   float k = 2.*moon.z-1.;
   vec3 lamp = vec3(vec2(cos(moon.w),sin(moon.w))*sqrt(max(0.,1.-k*k)),k);
@@ -256,24 +280,35 @@ vec3 moonDisc(vec3 background,vec2 q,float aa) {
   float scattering = 2.*incidence/max(.002,incidence+n.z);
   vec3 lit = vec3(.956,.972,1.)*reflectance*(.65+.22*scattering+.16*sqrt(incidence));
   vec3 earthshine = background*.74+vec3(.044,.052,.068)*albedo;
-  return mix(background+halo,mix(earthshine,lit,phase),1.-smoothstep(1.-aa,1.+aa,r));
+  if (light>.5) {
+    // On the light picture's pale sky a part of a disc alone reads as a chip of something. There the whole ball shows:
+    // the lit face white with slate seas, the rest a shade of the sky with the seas faint in it, a bright rim all
+    // round and a white glow about it.
+    float seas = smoothstep(.30,.86,albedo+.10);
+    lit = mix(vec3(.60,.665,.765),vec3(1.),seas);
+    earthshine = background*mix(vec3(.80,.815,.84),vec3(.90,.905,.915),seas);
+    float limb = smoothstep(.84,.985,r);
+    lit = mix(lit,vec3(1.),.85*limb);
+    earthshine = mix(earthshine,vec3(.97,.985,1.),.42*limb);
+    phase = smoothstep(-.05-aa,.09+aa,facing);
+  }
+  return mix(around,mix(earthshine,lit,phase),1.-smoothstep(1.-aa,1.+aa,r));
 }
 
 vec3 sky(vec2 p, float aspect, bool camera) {
   if (camera) p -= skyShift;
-  vec3 zenith = mix(vec3(.078,.102,.182), mix(vec3(.293,.46,.689),vec3(.312,.352,.454),cover),day);
-  zenith += light*mix(vec3(.130,.163,.178),vec3(.275,.356,.397),day);
-  vec3 horizon = mix(vec3(.087,.106,.174),vec3(.193,.204,.25),day);
-  horizon += light*mix(vec3(.185,.232,.251),vec3(.544,.542,.545),day);
-  vec3 col = mix(zenith,horizon,smoothstep(0.,.63,camera ? p.y-horizonFall(p.x) : p.y));
+  // The pale night's sky lightens towards the right, where the charts lie over it, and sooner towards the ground.
+  float low = smoothstep(0.,.63-.2*pale(),camera ? p.y-horizonFall(p.x) : p.y);
+  vec3 col = mix(skyHigh(),skyLow(),low+(1.-low)*.72*pale()*smoothstep(.2,.95,p.x));
   float warmth = glow((p-disc)*vec2(2.2,3.4));
   col += dusk*vec3(.21,.087,.076)+duskGlow*vec3(.73,.318,.069)*warmth;
-  col *= 1.-.26*wet-.23*storm;
+  col *= 1.-downpour();
   col += .106*snow;
   float blur = 1.204/size.y;
   vec2 d = (p-disc)*vec2(aspect,1.);
   float r = length(d);
-  vec3 beam = mix(vec3(1.,.712,.435),vec3(1.,.971,.926),smoothstep(.03,.46,pow(max(0.,source.y),${(1/ARC.ease).toFixed(2)})));
+  float high = smoothstep(.03,.46,pow(max(0.,source.y),${(1/ARC.ease).toFixed(2)}));
+  vec3 beam = mix(vec3(1.,.712,.435),vec3(1.,.971,.926),high);
   float clear = smoothstep(.4,1.,sun);
   float core = exp(-sq(r/.032));
   float bloom = .59*exp(-r*11.)+.235*exp(-r*4.);
@@ -286,6 +321,9 @@ vec3 sky(vec2 p, float aspect, bool camera) {
     vec3 spectrum = exp(-pow(abs(vec3(ring)+vec3(1.13,0.,-1.13)),vec3(2.)));
     col += clear*flare*(spectrum*.031+beam*(.192*rays*exp(-r*9.)+.062*exp(-r*2.)));
   }
+  // On the light picture's pale sky a low sun's glow would burn out to white: there it keeps its colour, and only
+  // the disc itself is white.
+  col = mix(col,col/max(1.,max(col.r,max(col.g,col.b))),light*(1.-high)*(1.-pale())*(1.-exp(-sq(r/.075))));
   // The ice halo follows the visible disc. Keep it out of the reflected sky:
   // the panels have their own highlight, independent of the halo's strength.
   if (camera && frost>0.) {
@@ -298,8 +336,8 @@ vec3 sky(vec2 p, float aspect, bool camera) {
       vec3(.094,.15,.227)*exp(-radius*8.));
   }
   if (moonlight > 0.) {
-    vec2 q = (p-moon.xy)*vec2(aspect,1.)/.028;
-    if (camera) col = mix(col,moonDisc(col,q,blur/.028*.72),moonlight);
+    vec2 q = (p-moon.xy)*vec2(aspect,1.)/moonSize();
+    if (camera) col = mix(col,moonDisc(col,q,blur/moonSize()*.72),moonlight);
     else col += vec3(.16,.18,.21)*glow(q*.4)*moonlight*moon.z;
   }
   // (Worked out only where they show: they are gone from .525 down, the band above the haze.)
@@ -319,8 +357,8 @@ vec3 sky(vec2 p, float aspect, bool camera) {
     float n = cloud(near), top = cloud(near-vec2(.067,.18));
     float edge = clamp(.49+2.7*(n-top)+.61*(haze-.5),0.,1.);
     float amount = smoothstep(.64-.39*cover,.92-.30*cover,n*.79+haze*.21);
-    vec3 grey = mix(vec3(.114,.138,.194),vec3(.425,.454,.524),day) + light*(.17+.2*day);
-    vec3 lit = grey*(.54+edge*.89-.39*wet-.24*storm) + dusk*vec3(.36,.18,.084);
+    vec3 grey = mix(vec3(.114,.138,.194),vec3(.425,.454,.524),day) + light*mix(vec3(.60,.617,.63),vec3(.37),day);
+    vec3 lit = grey*(.54+edge*.89-(.39*wet+.24*storm)*(1.-.76*light)) + dusk*vec3(.36,.18,.084);
     lit += (sun+.58*day*cover)*glow(d*vec2(5.,9.))*vec3(.38,.328,.26)+snow*.13;
     col = mix(col,lit,(.09*haze+amount*.46)*(.69+.31*cover)*aloft);
   }
@@ -387,7 +425,7 @@ vec3 snowCover(vec3 p, vec3 bare, float nearWall, float occlusion) {
   float fill = (.83+.246*n.y-.409*n.x-.179*n.z)/1.076;
   float beam = daylightAt(p);
   float key = beam*(max(0.,dot(n,source))-max(0.,source.y));
-  vec3 skyTint = skyLight();
+  vec3 skyTint = snowLight();
   vec3 col = vec3(.81,.857,.93)*skyTint*mix(.47,.97,light);
   col *= fill+1.4*key;
   col *= mix(vec3(.9,.94,1.),vec3(1.),smoothstep(.9,1.04,fill));
@@ -428,7 +466,7 @@ vec3 snowCover(vec3 p, vec3 bare, float nearWall, float occlusion) {
 // The mirror is rendered from below the floor. The cone of reflected light
 // widens away from the wall. Rain reduces the roughness and disturbs the normal.
 vec3 floorColour(vec3 p) {
-  vec3 base = mix(vec3(.092,.094,.103),vec3(.84,.852,.872),light);
+  vec3 base = mix(vec3(.092,.094,.103),mix(vec3(.962,.974,.992),vec3(.958,.978,1.008),pale()),light);
   float nearWall = wallDistance(p.xz);
   float occlusion = exp(-nearWall*1.15);
   vec3 col = base*(1.-(.46-.18*light)*occlusion-.24*exp(-nearWall*7.));
@@ -549,7 +587,7 @@ void main() {
 export const strandFragment = `#version 300 es
 precision highp float;
 in float intensity;
-uniform float fog;
+uniform float fog, light, day;
 out vec4 pixel;
 void main() {
   if (intensity<0.) {
@@ -561,6 +599,8 @@ void main() {
   float core = 1.-smoothstep(.2-aa,.2+aa,r);
   float halo = exp(-5.5*r*r);
   vec3 warm = mix(vec3(1.,.59,.16),vec3(1.,.96,.81),core);
+  // Near-white would not show on a pale night's walls and ground: there the bulbs burn golden.
+  warm = mix(warm,mix(vec3(1.,.66,.12),vec3(1.,.87,.42),core),light*(1.-day));
   pixel = vec4(warm,min(1.,core+.63*halo)*intensity*(1.-.32*fog));
 }`;
 

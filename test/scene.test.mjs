@@ -5,7 +5,7 @@ import { ANCHORS, arcFor, beatTints, body, flowAnimator, frostLight, horizonCurv
 import { windPush, windStorm } from "../src/gpu-layer.js";
 import { shadowVertex } from "../src/scene/shaders.js";
 import { finishes, firMesh, garageBay, houseMesh, panelHeight, shutterPose } from "../src/scene/model.js";
-import { LEADS_3D, leadPath, leadPlace } from "../src/view.js";
+import { LEADS_3D, leadOver, leadPath, leadPlace } from "../src/view.js";
 
 test("each battery stays at its input height, with EV pulses on the lower active run", () => {
   const check = (fed, heights, ev) => {
@@ -466,4 +466,13 @@ test("frost needs a visible light source, including on a freezing night", () => 
   assert.equal(frostLight(v),0,"sun hidden by the roof");
   v.flare = 1;
   assert.equal(frostLight(v),1,"clear sun");
+});
+
+test("a leader knows where it crosses the panels", () => {
+  const front = [[0, 100], [100, 100], [100, 200], [0, 200]], back = [[0, 40], [100, 60], [100, 80], [0, 60]];
+  assert.deepEqual(leadOver(50, 0, 300, [front, back]), [[50, 70], [100, 200]]);
+  assert.deepEqual(leadOver(50, 0, 150, [front]), [[100, 150]]);  // it ends on them
+  assert.deepEqual(leadOver(150, 0, 300, [front, back]), []);     // beside them
+  assert.deepEqual(leadOver(50, 0, 90, [front]), []);             // ends above them
+  assert.deepEqual(leadOver(50, 0, 300, []), []);
 });

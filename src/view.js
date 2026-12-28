@@ -569,12 +569,29 @@ export const LEADS_3D = {
 const TAPS = { solar: "ef-solar-label", home: "ef-home-label", grid: "ef-grid-label", ev: "ef-ev-label",
   battery1: "ef-b1-label", battery2: "ef-b2-label", sky: "", garage: "", window: "" };
 
+const LEAD_SLATE = "rgb(104, 121, 150)";  // the leaders over the light theme's sky, walls and ground (inkLeads)
+
 // Where a leader meets its part over the 3D scene (picture units, before the svg's slide aside) and how far its
 // label slides across with it (`shift`): anchors are the scene's (shares of the frame), classes the picture's root's.
 export function leadPlace(lead, anchors, classes) {
   const aside = !!lead.slid?.(classes), [u, v] = anchors[aside ? lead.aside : lead.to];
   const x = Math.round((1170 * u - (aside ? lead.by : 0)) * 10) / 10, y = Math.round(1408 * v * 10) / 10;
   return { x, y, shift: Math.round((x - lead.from[0]) * 10) / 10 };
+}
+
+// Where a leader coming down at `x` from `from` to `to` lies over the shapes given (outlines of [x, y]): [start, end]
+// spans down the picture, in order.
+export function leadOver(x, from, to, outlines) {
+  const spans = [];
+  for (const outline of outlines) {
+    const cuts = outline.flatMap(([ax, ay], i) => {
+      const [bx, by] = outline[(i + 1) % outline.length];
+      return (ax <= x) === (bx <= x) ? [] : [ay + (by - ay) * (x - ax) / (bx - ax)];
+    });
+    const top = Math.max(from, Math.min(...cuts)), bottom = Math.min(to, Math.max(...cuts));
+    if (bottom > top) spans.push([top, bottom]);
+  }
+  return spans.sort((a, b) => a[0] - b[0]);
 }
 
 // Each row of a label (a text, or the home's list of loads) has its own nudge, by its label's leader and its place.
@@ -2084,6 +2101,7 @@ export class EnergyFlowView {
       for (const id of LEADS_3D[el.id]?.label || []) { const label = this.part(id); if (label) slideLabel(label, 0, false); }
     }
     if (up) this.alignLabels();
+    this.inkLeads();
     this.placeLeads();
   }
 
@@ -2094,7 +2112,9 @@ export class EnergyFlowView {
   placeLeads(turning = false) {
     const anchors = this.leadsUp && this.scene?.anchors();
     if (!anchors) return false;
-    for (const [name, outlines] of Object.entries(this.scene.taps())) {
+    const taps = this.scene.taps();
+    this.panelsAt = (taps.solar || []).map((outline) => outline.map(([x, y]) => [1170 * x, 1408 * y]));
+    for (const [name, outlines] of Object.entries(taps)) {
       this.attr(this.part(`ef-tap-${name}`), "d", outlines.map((outline) =>
         `M${outline.map(([x, y]) => `${(1170 * x).toFixed(1)} ${(1408 * y).toFixed(1)}`).join("L")}Z`).join(""));
     }
@@ -2108,10 +2128,44 @@ export class EnergyFlowView {
       (this.leadShift ??= {})[el.id] = shift;
       this.slideWith(el.id);
     }
+    this.inkLeads();
     if (turning) this.arrangeSoon();
     else this.arrangeLabels();
     this.fadeWithLines(this.scene.labelFade ?? 1);
     return true;
+  }
+
+  // The light theme's sky and ground are pale: there the leaders are slate, and white only where they cross the dark
+  // panels. In the dark theme they are as the picture's rules have them.
+  inkLeads() {
+    const pale = !!this.leadsUp && !!this.cfg.light;
+    for (const { el } of this.leads || []) {
+      const lead = LEADS_3D[el.id];
+      if (!lead) continue;
+      let ink = "";
+      if (pale) {
+        const [, x, from, to] = el.getAttribute("d").match(/^M(\S+) (\S+)L\S+ (\S+)$/)?.map(Number) || [];
+        const over = leadOver(x + (lead.slid?.(this.svg.classList) ? lead.by : 0), from, to, this.panelsAt || []);
+        ink = over.length ? this.leadGradient(el.id, over) : LEAD_SLATE;
+      }
+      if (el.style.stroke !== ink) el.style.stroke = ink;
+      const solid = pale ? "1" : "";
+      if (el.style.strokeOpacity !== solid) el.style.strokeOpacity = solid;
+    }
+  }
+
+  leadGradient(id, over) {
+    const name = id + "-ink";
+    let gradient = this.labelSvg.getElementById(name);
+    if (!gradient) {
+      gradient = document.createElementNS("http://www.w3.org/2000/svg", "linearGradient");
+      for (const [key, value] of Object.entries({ id: name, gradientUnits: "userSpaceOnUse", x1: 0, x2: 0, y1: 0, y2: 1408 })) gradient.setAttribute(key, value);
+      this.labelSvg.append(gradient);
+    }
+    const stop = (y, white) => `<stop offset="${(y / 1408).toFixed(4)}" stop-color="${white ? "#fff" : LEAD_SLATE}" stop-opacity="${white ? .85 : 1}"/>`;
+    const stops = over.map(([a, b]) => stop(a, false) + stop(a, true) + stop(b, true) + stop(b, false)).join("");
+    if (gradient.stops !== stops) gradient.innerHTML = gradient.stops = stops;
+    return `url("#${name}")`;
   }
 
   arrangeSoon() {

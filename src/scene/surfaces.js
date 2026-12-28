@@ -463,7 +463,7 @@ void main() {
   vec3 col = base*(fill*skyTint+key*direct);
   if (light>.5) col = mix(col,vec3(.80)+.18*(1.-exp(-max(col-.80,0.)*5.55)),step(.80,col));
   if (mat==M_glass) {
-    col = nightLight(panel(base*skyTint*.77,n));
+    col = nightLight(panel(base*skyTint*.77,n))*(1.-.17*pale());
     // Frost creeps in from each panel's edges, in feathers and grains, further the colder it gets.
     if (rime>0.) {
       vec2 loc = world.xz, u = min(uv,1.-uv);
@@ -539,7 +539,7 @@ void main() {
     // Untextured opal glass. Diffuse transmission and the grazing reflection
     // of the sky are evaluated again from the floor's mirrored viewpoint.
     float fresnel = .04+.96*pow(1.-clamp(dot(n,view),0.,1.),5.);
-    vec3 tint = mix(base*.97,vec3(.518,.527,.541),day*.67);
+    vec3 tint = mix(base*mix(vec3(.97),vec3(1.09,1.17,1.21),pale()),vec3(.518,.527,.541),day*.67);
     col = mix(tint,skyTint,fresnel);
   } else if (mat==M_body1 || mat==M_body2) {
     // Satin metal, with a little reflected light even on a black finish.
@@ -591,7 +591,7 @@ void main() {
   if (lying>0. && n.y>.45 && (mat<M_shutter || mat>M_indicator) && mat!=M_window) {
     float dust = cloud(world.xz*vec2(1.4,3.2));
     float layer = mat==M_glass ? .76*smoothstep(.59,.81,dust+.22*pow(uv.y,4.)) : .76;
-    col = mix(col,vec3(.81,.857,.93)*skyTint*(.81+.24*dust),layer*lying);
+    col = mix(col,vec3(.81,.857,.93)*snowLight()*(.81+.24*dust),layer*lying);
   }
   col = mix(col,vec3(.38,.414,.49)+light*.32,fog*(.12+.28*smoothstep(0.,6.,-world.z)));
   pixel = vec4(mat==M_window || mat==M_door ? col : col+grain()*.012,1.);
@@ -694,7 +694,7 @@ void main() {
   float key = max(0.,dot(n,source))*daylightAt(world+.012*n);
   float reach = max(0.,leaf.x), tip = leaf.y;
   float needles = .74+.42*noiseAt(world.xz*88.+world.y*61.);
-  float ambient = .4+.41*day+.22*light;
+  float ambient = .4+.41*day+.22*light+.3*pale();
   vec3 col = colours[${names.indexOf("fir")}]*needles*(ambient*(.48+.56*reach+.35*tip)+.6*key);
   if (leaf.x<0.) col = vec3(.23,.153,.092)*(.52+.4*day+.33*key);
   else {
@@ -703,7 +703,7 @@ void main() {
     col += vec3(.17,.106,.034)*leaf.z*max(0.,-n.x)*reach;
     // Catch snow in clumps on the outer fans, leaving shaded needles underneath.
     if (lying>0.) {
-      vec3 skyTint = skyLight();
+      vec3 skyTint = snowLight();
       float drift = noiseAt(world.xz*12.+world.y*17.);
       float layer = smoothstep(.77,1.34,.53*drift+.46*n.y+.45*reach+.21*tip);
       col = mix(col,vec3(.81,.857,.93)*skyTint*needles*(.63+.32*reach),layer*.92);

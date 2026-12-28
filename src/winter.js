@@ -387,7 +387,7 @@ const BLIZZARD_FADE = 2400;  // ms
 // across and down (about 450 and 650 units a second across), and the snow streaming over the ground (about 800).
 const SHEET_TURNS = [620, 140, 1800, 380], GROUND_TURNS = [3000, 40];
 // what the blown snow catches of the light: by day and by night, in the dark and the light picture
-const BLIZZARD_INKS = { dark: [[.74, .77, .82], [.3, .34, .42]], light: [[.95, .965, .98], [.5, .55, .64]] };
+const BLIZZARD_INKS = { dark: [[.74, .77, .82], [.3, .34, .42]], light: [[.95, .965, .98], [.93, .95, .98]] };
 const BLIZZARD_VERTEX = `attribute vec2 a;varying vec2 v_p;varying float v_down;uniform vec4 u_frame;
 void main(){v_down=.5-a.y*.5;v_p=u_frame.xy+vec2(a.x*.5+.5,v_down)*u_frame.zw;gl_Position=vec4(a,0.,1.);}`;
 const BLIZZARD_FRAGMENT = `
