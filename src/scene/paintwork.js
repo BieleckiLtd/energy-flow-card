@@ -100,13 +100,6 @@ float windowEdge(float z, float y) { return max(1.278-y,y-1.766+.018*z*z); }
 float lidEdge(float z, float y, float x) {
   return smax(z-.840+.023*rise(.6,1.20,y),.434+.008*z*z-y,.112);
 }
-// A shallow pressing closely surrounds the 480 x 170 mm rear plate.
-// Centre height, half-width and half-height in metres.
-const vec3 POCKET = vec3(.976,.313,.118);
-float plateEdge(float z,float y) {
-  float dy = y-POCKET.x;
-  return smax(z-POCKET.y+.105*dy,abs(dy)-POCKET.z,.046);
-}
 // The quarter windows meet the rear glass at a black pillar. The top edge runs into the roof.
 float sideEdge(float x,float y) {
   float post = x-4.748+1.435*(y-1.30);
@@ -135,21 +128,7 @@ const vec3 THIRD = vec3(1.814,.272,.009);
 const float GLASS = 1.27, LID = 1.31, FLAP = .078, SPOILER = 1., LAST_GLASS = 8.32;
 const vec3 HANDLES = vec3(2.95,.116,1.129), WIRES = vec3(1.332,1.733,.019);
 const vec3 CABIN_LOW = vec3(.39,1.291,-.87), CABIN_HIGH = vec3(4.61,1.825,.87), SEATS = vec3(1.12,2.34,-.093);
-
-// A recessed rectangular plate with a satin edge and small MPV lettering.
-vec3 numberPlate(vec3 paint,vec2 p,float px) {
-  float plate = smax(abs(p.x)-.240,abs(p.y)-.085,.014);
-  vec3 enamel = vec3(.084,.093,.115)+.046*rise(-.08,.08,p.y);
-  // Signed horizontal coordinates keep the lettering readable on both ends.
-  float mx = abs(p.x+.081), height = abs(p.y)-.030;
-  float m = min(max(abs(mx-.023)-.003,height),max(abs(p.y-1.15*mx)-.004,max(-p.y,mx-.023)));
-  float loop = abs(smax(abs(p.x)-.017,abs(p.y-.013)-.016,.013))-.003;
-  float letterP = min(loop,max(abs(p.x+.017)-.003,height));
-  float v = max(abs(abs(p.x-.076)-.39*(p.y+.030))-.0035,height);
-  enamel += .72*rise(px,-px,min(m,min(letterP,v)))*min(1.,.006/px);
-  paint *= 1.-.66*rise(.014+px,.002,plate);
-  return mix(paint,enamel,rise(px,-px,plate));
-}`,
+`,
     parts: `
   // The wheel turns with the car. The highlights stay with the light above the bay.
   if (mat==M_alloy || mat==M_graphite || (mat==M_gloss && y<.84) || (mat==M_skid && uv.y>.76 && uv.y<.94)) {
@@ -239,14 +218,6 @@ vec3 numberPlate(vec3 paint,vec2 p,float px) {
 vec2 folds(float a,float z,float x,float y,vec2 hub,bool tail,float pillar,float soft) {
   vec2 s = vec2(0.);
   if (tail) {
-    // Use the same outline for the rounded lip, its shadow and its reflection.
-    float dy = y-POCKET.x;
-    if (z<POCKET.y+.095 && abs(dy)<POCKET.z+.075) {
-      float edge = plateEdge(z,y);
-      float side = rise(-.046,.046,z-POCKET.y+.105*dy-abs(dy)+POCKET.z);
-      vec2 slope = vec2(side,mix(sign(dy),.105,side));
-      s += slope*.24*exp(-sq(edge/max(.018,soft)))*min(1.,.021/soft);
-    }
     s += .32*vec2(0.,1.)*fold(y-.435,.053,.022,soft)*rise(.85,.723,z);
   } else {
     float r = length(hub);
@@ -263,11 +234,6 @@ vec2 folds(float a,float z,float x,float y,vec2 hub,bool tail,float pillar,float
     up = sign(off);
     thick = .011;`, trim: `
   if (tail && !top) {
-    float dy = y-POCKET.x, edge = plateEdge(z,y);
-    float insideLip = rise(.016+px,-.016-px,edge);
-    col *= 1.-insideLip*(.075+.145*rise(.052,POCKET.z,dy));
-    col += .055*rise(.013+px,.0,abs(edge-.006))*rise(-.058,-.106,dy);
-    if (z<.29 && abs(dy)<.13) col = numberPlate(col,vec2(across,dy),px);
     float brake = smax(z-THIRD.y,abs(y-THIRD.x)-THIRD.z,.011);
     col = mix(col,vec3(.22,.016,.013),rise(px,-px,brake)*step(9.,uv.x));
   }
@@ -342,7 +308,6 @@ vec2 folds(float a,float z,float x,float y,vec2 hub,bool tail,float pillar,float
         col = mix(col,optic,rise(px,-px,lens));
         col += ice*headlights.y*.22*exp(-max(0.,lens)/.022)*rise(.025,.009,lens);
       }
-      if (z<.30 && abs(y-.570)<.14) col = numberPlate(col,vec2(-across,y-.57),px);
       float mouth = smax(u-.622+.78*(y-.33),abs(y-.316)-.078,.037);
       float wing = smax(u-.983,abs(y-.302-.037*rise(.65,1.04,u))-.026,.036);
       float slot = min(mouth,wing);

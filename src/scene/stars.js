@@ -73,6 +73,6 @@ void main() {
   float separation = length((p-moon.xy-skyShift)*vec2(1.204*size.x/size.y,1.));
   vec2 q = gl_PointCoord-.5;
   float v = dot(q,q);
-  float visibility = mix(1.,smoothstep(.028+.008*light,.073+.02*light,separation),moonlight);
+  float visibility = mix(1.,smoothstep(.028,.073,separation),moonlight);
   pixel = vec4(radiance*(exp(-36.*v)+.11*exp(-12.*v))*visibility,1.);
 }`;

@@ -251,20 +251,11 @@ vec2 skyUV(vec3 ray) {
   return vec2(.5+${ARC.across}*(atan(ray.z,ray.x)+${Math.PI/4}), arc.x-arc.y*sign(ray.y)*pow(abs(ray.y),arc.z));
 }
 
-// The Moon's radius, a little larger on the light picture's pale sky, where it stands out less.
-float moonSize() { return mix(.028,.036,light); }
-
 // Resolve the Moon as a lit sphere. The phase and rotation of the terminator
-// follow the lab's illumination and tilt, including a little earthshine.
+// follow the lab's illumination and tilt. Its unlit part is the sky it stands in, a little lighter with earthshine: never darker.
 vec3 moonDisc(vec3 background,vec2 q,float aa) {
   float r = length(q);
-  vec3 halo = vec3(.125,.145,.195)*pow(moon.z,.75)*(.67*glow(q*.54)+.33*glow(q*.23));
-  vec3 around = background+halo;
-  if (light>.5) {
-    float off = max(0.,r-1.);
-    around = background+max(vec3(0.),1.02-background)*min(1.,.80*exp(-3.4*off)+.30*exp(-.9*off))*(.55+.45*moon.z);
-  }
-  if (r>1.+aa) return around;
+  if (r>1.+aa) return background;
   vec3 n = vec3(q,sqrt(max(0.,1.-r*r)));
   float k = 2.*moon.z-1.;
   vec3 lamp = vec3(vec2(cos(moon.w),sin(moon.w))*sqrt(max(0.,1.-k*k)),k);
@@ -279,20 +270,17 @@ vec3 moonDisc(vec3 background,vec2 q,float aa) {
   float incidence = max(0.,facing);
   float scattering = 2.*incidence/max(.002,incidence+n.z);
   vec3 lit = vec3(.956,.972,1.)*reflectance*(.65+.22*scattering+.16*sqrt(incidence));
-  vec3 earthshine = background*.74+vec3(.044,.052,.068)*albedo;
+  vec3 earthshine = background+vec3(.84,.92,1.)*(.022+.125*albedo);
   if (light>.5) {
     // On the light picture's pale sky a part of a disc alone reads as a chip of something. There the whole ball shows:
-    // the lit face white with slate seas, the rest a shade of the sky with the seas faint in it, a bright rim all
-    // round and a white glow about it.
+    // the lit face white with pale slate seas, the rest the sky's own colour, a little lighter.
     float seas = smoothstep(.30,.86,albedo+.10);
-    lit = mix(vec3(.60,.665,.765),vec3(1.),seas);
-    earthshine = background*mix(vec3(.80,.815,.84),vec3(.90,.905,.915),seas);
-    float limb = smoothstep(.84,.985,r);
-    lit = mix(lit,vec3(1.),.85*limb);
-    earthshine = mix(earthshine,vec3(.97,.985,1.),.42*limb);
-    phase = smoothstep(-.05-aa,.09+aa,facing);
+    lit = mix(vec3(.70,.735,.79),vec3(1.),seas);
+    lit = mix(lit,vec3(1.),.30*smoothstep(.86,1.,r));
+    earthshine = background+max(vec3(0.),1.02-background)*(.10+.19*seas+.04*smoothstep(.86,1.,r));
+    phase = max(smoothstep(-.02-aa,.07+aa,facing),smoothstep(.97,.995,moon.z));  // (no dark specks round a full one)
   }
-  return mix(around,mix(earthshine,lit,phase),1.-smoothstep(1.-aa,1.+aa,r));
+  return mix(background,mix(earthshine,lit,phase),1.-smoothstep(1.-aa,1.+aa,r));
 }
 
 vec3 sky(vec2 p, float aspect, bool camera) {
@@ -324,20 +312,19 @@ vec3 sky(vec2 p, float aspect, bool camera) {
   // On the light picture's pale sky a low sun's glow would burn out to white: there it keeps its colour, and only
   // the disc itself is white.
   col = mix(col,col/max(1.,max(col.r,max(col.g,col.b))),light*(1.-high)*(1.-pale())*(1.-exp(-sq(r/.075))));
-  // The ice halo follows the visible disc. Keep it out of the reflected sky:
+  // The ice halo follows the Sun's visible disc (the Moon has none). Keep it out of the reflected sky:
   // the panels have their own highlight, independent of the halo's strength.
-  if (camera && frost>0.) {
-    bool solar = sun>0.;
-    float radius = length((p-(solar ? disc : moon.xy))*vec2(aspect,1.));
-    float arcIce = radius-(solar ? .186 : .102);
-    float intensity = frost*(solar ? .50 : .25);
+  if (camera && frost>0. && sun>0.) {
+    float radius = length((p-disc)*vec2(aspect,1.));
+    float arcIce = radius-.186;
+    float intensity = frost*.50;
     vec3 prismatic = exp(-pow(abs((vec3(arcIce)+vec3(.003,0.,-.003))*125.),vec3(2.)));
     col += intensity*(.154*prismatic+vec3(.095,.16,.236)*exp(-sq(arcIce*33.))*.59+
       vec3(.094,.15,.227)*exp(-radius*8.));
   }
   if (moonlight > 0.) {
-    vec2 q = (p-moon.xy)*vec2(aspect,1.)/moonSize();
-    if (camera) col = mix(col,moonDisc(col,q,blur/moonSize()*.72),moonlight);
+    vec2 q = (p-moon.xy)*vec2(aspect,1.)/.028;
+    if (camera) col = mix(col,moonDisc(col,q,blur/.028*.72),moonlight);
     else col += vec3(.16,.18,.21)*glow(q*.4)*moonlight*moon.z;
   }
   // (Worked out only where they show: they are gone from .525 down, the band above the haze.)
