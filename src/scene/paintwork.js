@@ -598,16 +598,268 @@ vec2 folds(float a, float z, float x, float y, vec2 hub, bool tail, float pillar
   return s*rise(.0,.03,lampEdge(a,y));
 }`, trim: `
   if (x>3.9 && !plain) frontLight(col,vec2(z+.57*(5.02-x),y-.652),px);` },
+  executive: { reverseSlot: true, calm: "1.", spill: "*exp(-max(0.,burning(vec2(a,y)).x)/.022)", lines: `
+// Solid dark glass: nothing is drawn behind it. The colour under what it mirrors.
+#define DARK_GLASS vec3(.012,.014,.018)+vec3(.010,.012,.015)*rise(1.10,1.36,y)
+// The lamp: one black glass across the tail, slim over the boot. Its head is level; its foot steps down twice on the way
+// out, runs level under the lit bracket, and climbs in one curve to a point on the flank.
+const vec3 LAMP = vec3(.029,.055,1.352);
+float opened(float a) { return clamp((a-.518)/.082,0.,1.); }
+float lampFoot(float a) {
+  return 1.008-.022*clamp((a-.151)/.052,0.,1.)-.031*opened(a)+.0025*rise(.65,.95,a)+.0815*pow(clamp((a-.80)/.552,0.,1.),2.7);
+}
+float lampHead(float a) { return 1.066-.025*pow(max(0.,(a-.98)/.372),1.6); }
+float lampMiddle(float a) { return .5*(lampFoot(a)+lampHead(a)); }
+float lampEdge(float a, float y) {
+  return smax(max((lampFoot(a)-y)*.94,y-lampHead(a)),(a-LAMP.z)*.6,.006);
+}
+#define OWN_LAMP
+// What burns behind it. x: the way to the bracket, a line under the lamp's head that swells as it goes out, turns the
+// corner and thins as it runs down; y: to the reverse light under it. z: how hot the bracket is there, the corner most.
+vec3 burning(vec2 p) {
+  const vec2 from = vec2(.380,1.0465), turn = vec2(.866,1.0465), foot = vec2(.884,.977);
+  float t = clamp((p.x-from.x)/(turn.x-from.x),0.,1.), u = clamp(dot(p-turn,foot-turn)/dot(foot-turn,foot-turn),0.,1.);
+  float along = length(p-mix(from,turn,t))-.0083*(.12+.88*rise(0.,.62,t));
+  float down = length(p-mix(turn,foot,u))-.0083*(1.-.66*rise(.25,1.,u));
+  float bar = clamp((p.x-.560)/.281,0.,1.);
+  float white = max(abs(p.y-1.0215)-.0062*(.12+.88*rise(0.,.7,bar)),abs(p.x-.7005)-.1405);
+  return vec3(min(along,down),white,min(.35+.65*t,1.-.55*u));
+}
+vec3 lampGlass(vec2 at, float lamp, vec3 n, vec3 round, vec3 rising, vec3 view, float px) {
+  // the lens, its edge rolled back; and how far the ray on through it slips for each metre further in
+  const float e = .002;
+  vec2 edge = vec2(lampEdge(at.x+e,at.y)-lampEdge(at.x-e,at.y),lampEdge(at.x,at.y+e)-lampEdge(at.x,at.y-e))/(2.*e);
+  float roll = sq(clamp(1.+lamp/.010,0.,1.));
+  vec3 lens = normalize(n+(round*edge.x+rising*edge.y)*.8*roll);
+  float facing = max(.12,dot(lens,view)), fresnel = .045+.95*pow(1.-min(1.,facing),5.);
+  vec3 into = refract(-view,lens,1./1.42);
+  vec2 slip = vec2(dot(into,round),dot(into,rising))/max(.35,-dot(into,n));
+  vec3 col = vec3(.0075,.008,.0095)*(1.+.8*rise(-.03,0.,lamp));
+  // the bracket stands .045 deep: its dim sides run back from the bright face behind the glass
+  vec3 red = vec3(1.,.035,.018);
+  for (int i=4; i>=0; i--) {
+    float back = float(i)/4.;
+    vec3 fire = burning(at+slip*(.012+.045*back));
+    vec2 there = vec2(rise(px,-px,fire.x),rise(px,-px,fire.y))*min(1.,.014/px);
+    if (i>0) {
+      there *= .55;
+      col = mix(col,vec3(.017,.010,.011)+lamps.x*red*(.30-.20*back)*fire.z,there.x);
+      col = mix(col,vec3(.018)+lamps.y*vec3(.30,.29,.27)*(1.-.6*back),there.y);
+      continue;
+    }
+    float core = rise(0.,-.007,fire.x);
+    vec3 lit = lamps.x*(red*(.62+.45*fire.z)+vec3(.30,.27,.19)*core*sq(fire.z));
+    col = mix(col,vec3(.050,.017,.018)+lit,there.x);
+    col = mix(col,vec3(.052,.054,.060)+lamps.y*vec3(1.,.985,.94)*1.12,there.y);
+    // and the haze round them in the glass
+    col += lamps.x*vec3(.24,.007,.005)*fire.z*exp(-max(0.,fire.x)/.013)+lamps.y*vec3(.23,.225,.21)*exp(-max(0.,fire.y)/.013);
+  }
+  // what it mirrors, and the light along its rolled upper edge
+  col += min(bayAt(world,reflect(-view,lens),.8*roll),vec3(mix(3.,.7,roll)))*(fresnel*1.1+.012);
+  col += vec3(.30,.31,.34)*roll*sq(max(0.,edge.y))*min(1.,.0025/px);
+  return col;
+}
+// The foot of the rear window, where the lid's cut runs under it. (The glass itself is drawn below: glassTop.)
+float windowEdge(float z, float y) { return 1.163-.075*z*z-y; }
+float lidEdge(float z, float y, float x) {
+  float side = .705+.069*rise(1.04,.74,y)-.045*rise(.68,.60,y);
+  return smax(smax(y>1.10 ? z-.650 : z+max(0.,x-.36)-side,.606-y,.03),x-.625,.06);
+}
+// The bright strip along the foot of the side windows: slim beside the doors, a step up behind them and then a flat blade.
+vec2 stripAt(float x) {
+  float t = (x-2.375)/1.29;
+  float low = mix(((.0108*t-.0056)*t-.0865)*t+1.0461,1.127-.0345*(x-.97),rise(1.55,1.30,x));
+  return vec2(low,low+.0125+.0165*rise(1.435,1.285,x)-.0085*rise(1.285,.94,x));
+}
+float sideEdge(float x, float y) {
+  float t = clamp((x-2.375)/1.29,-1.,1.);
+  float head = (((((.1461*t-.0843)*t-.2265)*t+.0463)*t-.2922)*t-.0322)*t+1.4287;
+  float foot = stripAt(x).y;
+  return smax((y-head)*.93,foot-y,.006)+max(0.,abs(x-2.375)-1.285);
+}
+float pillars(float x, float y) {
+  float main = abs(x-2.5475+.155*(y-1.))-.0755+.052*(y-1.);
+  return min(main,min(abs(x-1.647)-.006,min(abs(x-3.539+.375*(y-.96)),abs(x-1.334+.5*(y-1.08)))-.006));
+}
+float cube(float v) { return v*v*v; }
+// The doors, and where the bumpers meet the wings.
+float doorEdge(float x, float y) {
+  if (y>1.115 || y<.25) return 1e3;
+  float front = x-3.727+9.1*cube(max(0.,y-.80))+.05*sq(max(0.,.60-y));
+  float centre = x-2.606+.0283*(y-.25)+4.9*cube(max(0.,y-.85));
+  float back = y>.715 ? x-1.520-.75*sq(max(0.,.93-y))-12.*cube(max(0.,y-.93)) : 1e3;
+  float gap = min(abs(front),min(abs(centre),abs(back)));
+  float tailCut = abs(x-.954-.688*(.95-y))*.824, noseCut = abs(y-.822+.42*(4.582-x))*.92;
+  if (x<1.14 && y>.70 && y<1.04) gap = min(gap,tailCut);
+  return x>4.40 && x<4.582 ? min(gap,noseCut) : gap;
+}
+float roofEdge(float x, float z) { return 1e3; }
+float screenEdge(float x, float z) { return 1e3; }
+float bumperEdge(float a, float y) { return y-.603+.262*rise(.97,1.53,a); }
+float diffuserEdge(float a, float y) { return smax(abs(y-.428)-.056,a-.93-.5*(.484-y),.02); }
+float ventLean(float a, float y) { return 0.; }
+float ventEdge(float a, float y) { return 1e3; }
+float reflectorEdge(float a, float y) { return smax(abs(a-.735)-.225,abs(y-.4705)-.0145,.006); }
+// All the glass on top, from the bonnet to the boot, from above.
+float glassTop(float x, float z) {
+  float wide = x<1.45 ? .546+.066*(1.43-x) : x<3.09 ? .5795-.053*sq(x-2.35) : .560+.225*(x-3.09)+.05*sq(x-3.09);
+  return smax(z-wide,max(.592+.075*z*z-x,x-3.854+.36*z*z+.10*sq(z*z)),.045);
+}
+const vec3 THIRD = vec3(1.380,.15,.0035);
+const float GLASS = .955, LID = 1.30, FLAP = .076, SPOILER = 0., LAST_GLASS = -1.;
+const vec3 HANDLES = vec3(0.,0.,9.), WIRES = vec3(0.,0.,1.);  // (its own handles, below; no wires)
+float handleEdge(float x, float y) {
+  vec2 h = x>2.3 ? vec2(x-2.805,y-.889) : vec2(x-1.761,y-.960);
+  h = abs(vec2(h.x,h.y+.058*h.x))-vec2(.110,.0165)+.011;
+  return length(max(h,0.))+min(max(h.x,h.y),0.)-.011;
+}
+// Round the nose, from its middle: b, as a is round the tail.
+float noseLamp(float b, float y) {
+  float t = clamp((b-.92)/.41,-1.02,1.);
+  float head = (((-.0172*t+.0204)*t-.0047)*t+.0274)*t+.7953;
+  float foot = (((((.0780*t-.0134)*t-.0397)*t+.0550)*t-.0046)*t+.0269)*t+.7273;
+  return max(max(y-head,foot-y)*.95,max((.505+1.25*(.727-y)-b)*.62,b-1.324));
+}
+float grilleSide(float b, float y) { return smax((b-.507-.30*(y-.544))*.96,.4255+.087*b-y,.075); }
+float grilleEdge(float b, float y) { return smax(grilleSide(b,y),max(y-.717,(b+y-1.207)*.707),.008); }
+// The black band the grille and the lamps stand in, and what hangs from it to the ground between the wheels.
+float maskEdge(float b, float y) {
+  float upper = max(smax((b-.702-.36*(y-.464))*.94,.344+.11*(b-.44)-y,.11),y-min(.7235,max(.7235-.83*(b-.5),.672+.13*(b-.555))));
+  return min(upper,max(y-.37,max((b-.44-1.51*(.344-y))*.55,b-.60)));
+}`, parts: `
+  if (mat==M_gloss && y<.75 && z>.7) {
+    // the calipers and the hubs' caps: dark metal
+    return vec3(.085,.088,.096)*(.35+.9*lit)+min(seen,vec3(1.6))*(fresnel*.6+.02);
+  }`, folds: `
+// (its light and its hollows are in the net: only two faint lines more, along the shoulder and over the doors' foot)
+vec2 folds(float a, float z, float x, float y, vec2 hub, bool tail, float pillar, float soft) {
+  vec2 s = vec2(0.);
+  if (!tail) s += .13*vec2(.05,1.)*fold(y-.955+.05*(x-1.6),.05,.10,soft)*rise(1.0,1.35,x)*rise(4.1,3.5,x);
+  return s*rise(.0,.03,lampEdge(a,y));
+}`, trim: `
+  if (!tail && !top) {
+    // the handles, flush in the doors
+    float pull = handleEdge(x,y);
+    col = mix(col,paint*(.88+.20*rise(.88,.99,y)),rise(px,-px,pull));
+    col *= 1.-.55*rise(.0024+px,0.,abs(pull))*min(1.,.004/px);
+    vec2 blade = stripAt(x);
+    float strip = max(max(blade.x-y,y-blade.y),max(.975-x,x-3.66));
+    vec3 chrome = vec3(.42,.43,.45)*(.35+.65*lit)+vec3(.62)*min(seen,vec3(1.6));
+    col *= 1.-.55*rise(.005+px,0.,abs(strip))*step(0.,strip)*min(1.,.006/px);
+    col = mix(col,chrome,rise(px,-px,strip)*min(1.,.012/px+.35));
+    // the black foot of the doors, ribbed, and a bright line under it
+    float skirt = max(y-.371+.042*(x-2.25),max(1.975-x+(y-.246)*1.38,x-3.62+(y-.246)*1.87)*.6);
+    col = mix(col,plastic*(.8+.35*lines(vec2(y/.0098,.5),vec2(.3,0.))),rise(px,-px,skirt));
+    col = mix(col,plastic,rise(px,-px,y-.246)*step(.9,x)*step(x,4.7));
+    if (x>1.8 && x<3.88) col = mix(col,chrome*.8,rise(.0045+px,.0045-px,abs(y-.2475))*min(1.,.0065/px));
+  }
+  if (tail && !top) {
+    // the hollow in the boot's lid
+    float hollow = smax(z-.285,abs(y-.800)-.075,.04);
+    col *= 1.-.16*rise(.006,-.006,hollow)*rise(.72,.90,y)-.34*rise(.004+px,0.,abs(hollow))*min(1.,.005/px);
+  }
+  if (x>3.6 && z<.86) {
+    // the bonnet's shut line
+    float lid = smax(z-.793+.093*cube(max(0.,(4.5-x)/.81)),x-5.126+.09*z*z+.90*cube(z*z),.05);
+    if (y>.70) col *= 1.-.80*rise(.0028+px,0.,abs(lid))*min(1.,.0045/px);
+  }
+  if (x>4.45) {
+    float b = z+max(0.,5.05-x);
+    vec3 white = vec3(.86,.93,1.);
+    float mask = maskEdge(b,y);
+    col *= 1.-.5*rise(.004+px,0.,abs(mask));
+    vec3 gloss = black*(.8+.4*lit);
+    col = mix(col,gloss,rise(px,-px,mask));
+    if (mask<0.) {
+      // the grille: a dark panel of bright lozenges that shrink on their way down, in a frame of light
+      float side = grilleSide(b,y), panel = grilleEdge(b,y);
+      vec2 cell = vec2(z/.0520,(.7105-y)/.0122);
+      float row = floor(cell.y);
+      vec2 q = abs(vec2(fract(cell.x+.5*mod(row,2.))-.5,fract(cell.y)-.5))*vec2(.0520,.0122);
+      float size = mix(1.,.34,rise(.715,.44,y)), fine = min(1.,.016/px);
+      float lozenge = q.x*.42+q.y*.91-.0066*size;
+      vec3 mesh = vec3(.010,.011,.013)+vec3(.30,.31,.33)*(.25+.75*lit)*size*mix(.22,rise(px,-px,lozenge),fine)+.05*min(seen,vec3(1.));
+      col = mix(col,mesh,rise(px,-px,panel));
+      float frame = max(abs(side-.0118)-.0062,y-.664), burn = headlights.x;
+      // the slats of light beside it, and the dark eye beyond them
+      float slats = max(max(.026-side,b-.602-.49*(y-.572)),max(y-.664,.462-y));
+      float bars = rise(.5+.5*px/.0135,.5-.5*px/.0135,abs(fract(y/.0135)-.5)*2.-.12);
+      col = mix(col,vec3(.11,.115,.125)*(.4+.8*lit)+white*burn*.95,rise(px,-px,slats)*mix(.55,bars,min(1.,.008/px)));
+      float eye = max(max((b-.757-.1*(y-.62))*1.,.678+.55*(y-.66)*step(.66,y)-.36*(.66-y)*step(y,.66)-b),max(.590-y,y-.688+.55*(b-.688)));
+      col = mix(col,vec3(.018,.019,.022)+.06*min(seen,vec3(1.4)),rise(px,-px,eye));
+      col = mix(col,vec3(.30,.31,.33)*(.4+.7*lit)+white*burn*1.15,rise(px,-px,frame)*min(1.,.011/px+.2));
+      col += white*burn*.26*exp(-max(0.,frame)/.014);
+      // the mouth under them: two slats across the dark, and the posts behind
+      float mouth = max(max(y-.392+.55*max(0.,b-.27)*max(0.,b-.27)*2.,.214-y),(b-.355-1.575*(.374-y))*.53);
+      vec3 inside = vec3(.006,.0065,.0075)+vec3(.02)*rise(.004+px,0.,abs(abs(z-.21)-.07)-.002);
+      float slat = min(abs(y-.283),abs(y-.342))-.0045;
+      inside = mix(inside,plastic*.9+.07*min(seen,vec3(1.2)),rise(px,-px,slat));
+      col = mix(col,inside,rise(px,-px,mouth));
+    }
+    // the lamps: black glass, a blade of light along the foot, two hooks over it
+    float lamp = noseLamp(b,y);
+    if (lamp<.02) {
+      float t = clamp((b-.92)/.41,-1.02,1.);
+      float foot = (((((.0780*t-.0134)*t-.0397)*t+.0550)*t-.0046)*t+.0269)*t+.7273;
+      float up = y-foot-.0045, tall = mix(.030,.0125,rise(.66,.92,b))*(1.-.45*rise(1.0,1.24,b));
+      float blade = max(max(-up,up-tall),lamp+.004);
+      vec2 h = vec2(b,y);
+      float hook = min(length(h-vec2(clamp(b,.86,.985),.772+.20*(clamp(b,.86,.985)-.86)+.9*sq(max(0.,clamp(b,.86,.985)-.93)))),
+        length(h-vec2(clamp(b,.70,.80),.7435+.10*(clamp(b,.70,.80)-.70)+1.6*sq(max(0.,clamp(b,.70,.80)-.755)))))-.0030;
+      vec3 glass = vec3(.009,.010,.012)+.02*rise(-.015,0.,lamp);
+      glass += white*headlights.x*.10*exp(-max(0.,blade)/.012);
+      glass = mix(glass,vec3(.17,.18,.195)*(.45+.75*lit)+white*(headlights.x*.95+headlights.y*.55),rise(px,-px,blade));
+      glass = mix(glass,vec3(.13,.138,.15)*(.45+.75*lit)+white*headlights.x*.9,rise(px,-px,hook)*min(1.,.006/px+.2));
+      glass += min(seen,vec3(3.))*(fresnel*1.2+.012);
+      col *= 1.-.6*rise(.004+px,0.,max(lamp,0.));
+      col = mix(col,glass,rise(px,-px,lamp));
+      col += white*(headlights.x*.10+headlights.y*.30)*exp(-max(0.,lamp)/.016)*rise(.02,.008,lamp);
+    }
+    // a slot for the air behind the corner, the black lip under it all and the bright line on its shoulder
+    float slot = max(abs(b-1.1475+.185*(y-.272))-.0125,abs(y-.410)-.140);
+    col = mix(col,vec3(.012,.013,.015),rise(px,-px,slot));
+    float chin = .219+.034*rise(.60,.98,b);
+    col = mix(col,plastic,rise(px,-px,y-mix(.200,chin-.004,rise(.58,.66,b))));
+    vec3 line = vec3(.40,.41,.43)*(.35+.65*lit)+vec3(.55)*min(seen,vec3(1.5));
+    col = mix(col,line,rise(.0045+px,.0045-px,abs(y-chin))*rise(.60,.68,b)*rise(4.62,4.70,x)*min(1.,.007/px));
+  }`, windscreen: `
+  // Glass from the bonnet to the boot, in one: the rear window, the roof and the windscreen, parted by a black joint.
+  if (x>.50 && x<3.95 && y>.95) {
+    float above = glassTop(x,z), whole = rise(px,-px,above);
+    float joint = min(abs(x-1.4535+.07*z*z),abs(x-3.1085+.085*z*z))-.003;
+    float clear = rise(-.020+px,-.026-px,above)*rise(.018-px,.024+px,joint);
+    vec3 pane = vec3(.009,.010,.012)+vec3(.012,.0145,.018)*clear+min(seen,vec3(5.))*(fresnel*1.3+.02);
+    pane *= 1.-.75*rise(px,-px,joint)*min(1.,.006/px);
+    // the wipers, parked in the black under the windscreen
+    float cowl = 3.854-.36*z*z-.10*z*z*z*z;
+    float blade = min(max(abs(x-cowl+.050+.03*(across+.62))-.007,abs(across+.30)-.33),max(abs(x-cowl+.044+.03*(across-.10))-.007,abs(across-.36)-.30));
+    pane = mix(pane,plastic*.55,rise(px,-px,blade)*min(1.,.012/px));
+    col = mix(col,pane,whole);
+    col *= 1.-.7*rise(.0035+px,0.,abs(above))*min(1.,.005/px);
+    float well = max(max(cowl-x,x-cowl-.030),z-.70);
+    col = mix(col,plastic*.35,rise(px,-px,well));
+    if (tail && lamps.x>0.) {
+      float bar = max(z-THIRD.y,abs(y-THIRD.x)-THIRD.z);
+      col = mix(col,vec3(1.,.13,.09),lamps.x*rise(px,-px,bar)*min(1.,.012/px))+lamps.x*vec3(.34,.012,.008)*exp(-max(bar,0.)/.009);
+    }
+  }`, foot: `
+  if (x<1.2 && y<.56) {
+    // a bright line round the bumper's hollow
+    vec3 bright = vec3(.40,.41,.43)*(.35+.65*lit)+vec3(.55)*min(seen,vec3(1.5));
+    float rail = max(abs(smax((a-1.09)*.8,y-.4965,.115))-.0058,.392-y);
+    col *= 1.-.5*rise(.005+px,0.,max(rail,0.));
+    col = mix(col,bright,rise(px,-px,rail)*min(1.,.010/px));
+  }` },
 };
 
 // The white lengths of each car's lamp as it backs: from and to, round the car (a) from the middle of its tail.
-export const BACKING = { suv: [.47,.70], sedan: [.44,.68], hatchback: [.709,.755], mpv: [.654,.822] };
+export const BACKING = { suv: [.47,.70], sedan: [.44,.68], hatchback: [.709,.755], mpv: [.654,.822], executive: [.560,.700] };
 // A car's body and wheels (cars.js), in a shader of its own, made the first time that car is in the garage: the house's
 // need not know of either. Its body is one skin; everything on it is drawn here.
 export function carSurface(car) {
   const { rearAxle, frontAxle, wheelRadius, archRadius, plug } = cars[car];
   const { lines, folds, trim = "", guide, parts = "", coat = "", tint = "", sideEnd = "4.", shade = "1.43,1.50",
-    hinge = "1.40", frontSeat, reverseSlot } = drawn[car];
+    hinge = "1.40", frontSeat, reverseSlot, spill = reverseSlot ? "*rise(.03,.005,lamp)" : "", foot = "", calm = "rise(2.,2.6,x)" } = drawn[car];
   // (the detail is the Sun's shadow's alone, and none falls in here: one shader does for every level)
   return `#version 300 es
 #define DETAIL 0
@@ -726,6 +978,7 @@ vec3 turned(vec3 n, vec3 view, vec2 spoke, vec3 metal, float lit) {
   return metal*(.60*lit+.80*fans+.85*min(bayAt(world,r,0.),vec3(1.25)));
 }
 
+#ifndef DARK_GLASS
 vec3 seatHide(vec2 p, float lit) {
   // a headrest over a seat back, stitched down the middle
   p.y += SEATS.z;
@@ -760,6 +1013,8 @@ vec3 cabinAt(vec3 p, vec3 r, float px) {
   }
   return col;
 }
+#endif
+#ifndef OWN_LAMP
 
 // The tail lamp's glass and what stands behind it. at: how far round the car and how high; lamp: the way to its edge
 // (lampEdge); n, round, rising: the skin here, its way out, round and up.
@@ -847,6 +1102,7 @@ vec3 lampGlass(vec2 at, float lamp, vec3 n, vec3 round, vec3 rising, vec3 view, 
   col += vec3(.55,.57,.62)*roll*sq(max(0.,edge.y))*(.25+.75*max(0.,lens.y))*mix(.3,.55,fine);
   return col;
 }
+#endif
 
 vec3 crossover(vec3 n, vec3 view) {
   float x = own.x, y = own.y, across = own.z-(${carZ}), z = abs(across), a = roundTail(own);
@@ -882,7 +1138,7 @@ vec3 crossover(vec3 n, vec3 view) {
   float bonnet = rise(3.55,3.95,x);
   fresnel *= 1.-.65*bonnet;
   // (a groove's lips, and there a crest, are far narrower than a pixel: what they mirror is kept from glittering)
-  vec3 seen = mix(bayAt(world,r,.8*bonnet),vec3(.35),max(rise(.12,.5,steep),rise(.10,.45,length(fwidth(r)))*rise(2.,2.6,x)));
+  vec3 seen = mix(bayAt(world,r,.8*bonnet),vec3(.35),max(rise(.12,.5,steep),rise(.10,.45,length(fwidth(r)))*${calm}));
   // The light on it: the strips above, the doorway behind, and what the walls and the floor hand back.
   float under = rise(.10,.75,world.y);
   vec3 lit = vec3(.30+.2*under)+vec3(.46,.457,.448)*max(0.,n.y)-.30*max(0.,-n.y)+vec3(.21,.22,.235)*(.45+.55*day)*max(0.,-n.x)
@@ -965,8 +1221,12 @@ ${coat}
     vec3 into = refract(-view,n,1./1.25);
     float frit = rise(-.050+px,-.050-px,edge);
     if (!tail) frit = rise(-.018+px,-.018-px,edge)*rise(-px,px,pillars(x,y));
+#ifdef DARK_GLASS
+    vec3 pane = DARK_GLASS;
+#else
     vec3 room = cabinAt(world,into,.012+px);
     vec3 pane = room*vec3(.78,.84,.86);${tint}
+#endif
     if (tail) {
       float wires = lines(vec2((y-WIRES.x)/WIRES.z,.5),vec2(.035,0.));
       pane += .02*wires*rise(WIRES.x+.005,WIRES.x+.02,y)*rise(WIRES.y,WIRES.y-.02,y)*rise(.56,.54,z);
@@ -977,7 +1237,9 @@ ${coat}
     col = mix(col,glazed,inside);
   }
   if (tail && !top && y>GLASS-.01 && uv.x<LAST_GLASS) col *= 1.-.8*rise(.004+px,0.,abs(rear-.002))*min(1.,.006/px);
+#ifndef DARK_GLASS
   if (!tail && y>GLASS-.02) col = mix(col,satin,rise(px,-px,abs(edge-.006)-.006));
+#endif
 
 ${trim}
   // The brake lamp high in the window: a slim bar, seen only as it burns.
@@ -1026,6 +1288,7 @@ ${drawn[car].windscreen ?? ""}
       col = mix(col,satin*.5,rise(px,-px,abs(vent-.006)-.005)*rise(-.02,.03,ventLean(a,y)));
     }
   }
+${foot}
 
   // The tail lamp, switched off: a thick, rounded lens of smoked glass over a deep dark housing.
   float lamp = lampEdge(a,y);
@@ -1034,7 +1297,7 @@ ${drawn[car].windscreen ?? ""}
     if (lamps.x+lamps.y>0.) {
       // lit, it shines on the paint round it
       float white = lamps.y*rise(BACKING.x-.05,BACKING.x+.02,a)*rise(BACKING.y+.05,BACKING.y-.02,a);
-      float spill = exp(-max(lamp,0.)/.02)${reverseSlot ? "*rise(.03,.005,lamp)" : ""};
+      float spill = exp(-max(lamp,0.)/.02)${spill};
       col += (lamps.x*(1.-white)*vec3(.42,.010,.008)+white*vec3(.30,.29,.27))*spill;
     }
     vec3 glass = lampGlass(vec2(a,y),lamp,bare,round,rising,view,px);

@@ -45,7 +45,7 @@ const corners = (mesh, names) => {
 const range = (points, axis) => points.reduce(([low, high], p) => [Math.min(low, p[axis]), Math.max(high, p[axis])], [Infinity, -Infinity]);
 
 test("the scene parks the car the config asks for, a saloon by default", () => {
-  assert.deepEqual(names.sort(), ["hatchback", "mpv", "sedan", "suv"]);
+  assert.deepEqual(names.sort(), ["executive", "hatchback", "mpv", "sedan", "suv"]);
   for (const car of names) assert.equal(uniforms({ battery1: {}, battery2: {}, car }).car, car);
   assert.equal(uniforms({ battery1: {}, battery2: {} }).car, "sedan");
   const height = (mesh) => range(corners(mesh, ["pearl"]), 1)[1];
@@ -200,6 +200,29 @@ test("a car has left the picture only when none of it is in the frame", () => {
       assert.ok(out > 5 && out < 32, `${car} in ${size}: ${out}`);
     }
   }
+});
+
+test("the executive saloon has nothing behind its glass, and five pairs of blades on every wheel", () => {
+  const code = carSurface("executive"), before = code.slice(0, code.indexOf("vec3 seatHide"));
+  assert.ok(before.includes("#define DARK_GLASS") && before.trimEnd().endsWith("#ifndef DARK_GLASS"), "the cabin is left out");
+  assert.ok(!carSurface("sedan").includes("#define DARK_GLASS") && !carSurface("sedan").includes("#define OWN_LAMP"));
+  const { vertices, indices, wheels, flatEnd } = houseMesh({}, "executive"), { rearAxle, frontAxle, wheelRadius } = cars.executive;
+  for (const span of [indices.subarray(wheels, flatEnd), indices.subarray(flatEnd)]) for (const axle of [rearAxle, frontAxle]) for (const side of [-1, 1]) {
+    // the bright faces half way out, by the turn they stand at
+    const turns = new Set();
+    for (let i = 0; i < span.length; i += 3) {
+      const at = [0, 1, 2].map((k) => vertices.subarray(span[i + k] * 9, span[i + k] * 9 + 9));
+      if (at.some((v) => v[8] !== materials.indexOf("alloy") || Math.abs(v[0] - axle) > .4 || (v[2] - carZ) * side < 0)) continue;
+      const [x, y] = [0, 1].map((k) => (at[0][k] + at[1][k] + at[2][k]) / 3 - [axle, wheelRadius][k]), out = Math.hypot(x, y);
+      if (out < .12 || out > .245) continue;
+      turns.add(Math.round((Math.atan2(y, x) / (2 * Math.PI) * 5 + 5) % 1 * 40));
+      assert.ok(at[0][5] * side > .5, "facing out");
+    }
+    assert.ok(turns.size > 1 && turns.size < 24, `${turns.size}`);
+  }
+  // the glow of its lamps keeps to the corners: the band between them is dark
+  const spots = tailLamp("executive");
+  assert.ok(spots.length <= 24 && spots.every(([, y, out]) => Math.abs(out) > .4 && y > .93 && y < 1.07));
 });
 
 test("the car's paint is the scene's own unless one is chosen", () => {

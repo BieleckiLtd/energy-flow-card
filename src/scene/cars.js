@@ -108,6 +108,32 @@ export const cars = {
     nose: [[4.960,.165],[5.040,.285],[5.068,.400],[5.064,.500],[5.048,.590],[5.020,.662],[4.985,.716],[4.935,.758],[4.870,.794],[4.800,.824],[4.720,.850]],
     top: [[1.995,1.360],[2.180,1.378],[2.460,1.388],[2.820,1.384],[3.200,1.316],[3.700,1.052],[4.240,.955]],
   },
+  // An executive saloon, 4.92 m long, 1.90 m wide and 1.49 m high: a long, arched roof that runs down to the lip of the
+  // boot, its glass dark from the bonnet to that lip. Its points stand off the skin (snug 0): they were worked out so
+  // that the smooth skin itself lies where a far finer model has it, within 2 mm nearly everywhere.
+  executive: {
+    beams: [5.13,.705,.66], fullDetail: true, blades: true, wedgeMirrors: true, smoothApron: true, shadow: [2.80,2.16,.87],
+    snug: 0, track: .930, rearAxle: 1.375, frontAxle: 4.270, wheelRadius: .3513, archRadius: .407, plug: [1.205,.910,.905],
+    foot: .170, sill: .238, arch: ["cladding",.52], mirror: [3.435,1.052,.978], boxes: [[[.34,0,.93],[5.20,1.02]],[[.78,1.02,.76],[3.62,1.47]]],
+    across: [[0,0,0],[.4,.07,.12],[.77,.34,.45],[1,1,1]],
+    crisp: { tail: [], flank: [] },
+    rows: [
+      [[.851,1.225,1.670,2.171,2.718,3.290,3.862,4.434,5.018], [.170,.170,.170,.170,.170,.170,.170,.170,.170], [.914,.900,.913,.875,.881,.872,.904,.914,.857]],
+      [[.661,1.153,1.665,2.186,2.740,3.319,3.880,4.431,4.981], [.275,.254,.258,.286,.320,.305,.259,.248,.222], [.931,.955,.959,.933,.947,.934,.952,.955,.901]],
+      [[.556,1.109,1.655,2.190,2.756,3.348,3.898,4.431,4.905], [.562,.500,.476,.497,.543,.520,.456,.416,.368], [.932,.931,.966,.870,.883,.878,.952,.953,.917]],
+      [[.686,1.090,1.613,2.177,2.763,3.356,3.909,4.446,4.956], [.697,.697,.676,.647,.631,.614,.601,.566,.515], [.899,.957,.957,.925,.910,.888,.956,.947,.916]],
+      [[.585,1.055,1.585,2.165,2.764,3.357,3.918,4.466,5.020], [.888,.843,.838,.792,.743,.713,.721,.694,.649], [.895,.932,.947,.914,.927,.921,.947,.964,.878]],
+      [[.467,1.042,1.609,2.189,2.778,3.363,3.922,4.474,5.099], [1.093,.987,.992,.961,.914,.853,.839,.810,.724], [.800,.863,.889,.875,.882,.878,.906,.937,.768]],
+      [[.486,1.101,1.680,2.239,2.800,3.363,3.917,4.469,5.113], [1.104,1.087,1.085,1.053,1.008,.947,.938,.897,.748], [.731,.804,.801,.800,.817,.826,.827,.868,.689]],
+      [[.669,1.240,1.792,2.317,2.835,3.357,3.893,4.439,5.024], [1.091,1.173,1.185,1.126,1.040,.969,.987,.926,.795], [.774,.752,.774,.776,.798,.790,.781,.778,.678]],
+      [[.940,1.454,1.953,2.439,2.913,3.374,3.851,4.363,4.869], [1.194,1.294,1.303,1.228,1.116,.987,.987,.957,.851], [.747,.721,.725,.735,.786,.792,.768,.718,.661]],
+      [[1.272,1.715,2.160,2.613,3.058,3.464,3.800,4.210,4.662], [1.315,1.394,1.400,1.342,1.218,1.048,1.012,.979,.908], [.689,.680,.665,.688,.723,.784,.729,.630,.553]],
+      [[1.621,1.990,2.387,2.814,3.233,3.531,3.658,3.995,4.445], [1.406,1.453,1.461,1.435,1.323,1.096,1.012,1.017,.947], [.644,.635,.627,.655,.695,.778,.633,.512,.422]],
+    ],
+    tail: [[.556,.170],[.367,.298],[.270,.578],[.443,.672],[.333,.915],[.325,1.147],[.334,1.161],[.568,1.138],[.918,1.267],[1.329,1.383],[1.710,1.460]],
+    nose: [[5.222,.170],[5.247,.200],[5.180,.342],[5.214,.476],[5.243,.613],[5.241,.710],[5.224,.728],[5.110,.792],[4.935,.854],[4.681,.920],[4.393,.968]],
+    top: [[2.074,1.488],[2.422,1.488],[2.764,1.470],[3.103,1.400],[3.488,1.237],[3.810,1.029],[4.071,1.012]],
+  },
 };
 // Where a car's tail lamps glow, from one corner round the tail to the other: points about the lamp's height, [x, y, out
 // from the centreline], near enough to run together.
@@ -118,6 +144,8 @@ export function tailLamp(car) {
     const bar = range(14,t => [.365+.105*(2*t-1)**4,1.259,(2*t-1)*.92]);
     return bar.concat([-1,1].flatMap(side => range(3,t => [.519+.018*t,.719+.425*t,.919*side])));
   }
+  // The executive saloon's lit bracket: along under the top of the lamp, then down.
+  if (car==="executive") return [-1,1].flatMap(side => [[.36,1.046,.42*side],[.38,1.046,.50*side],...range(2,t => [.39+.03*t,1.036,(.57+.14*t)*side]),[.49,1.03,.755*side],[.495,.990,.757*side]]);
   // The hatch has separate upright lights, so there is no glow across the middle of the boot.
   if (car==="hatchback") return [-1,1].flatMap(side => [[.465,.80,.66*side],[.49,.89,.73*side],[.51,.98,.70*side]]);
   const { rows, tail } = cars[car], y = LAMP_HEIGHTS[car];
@@ -141,12 +169,13 @@ const ease = (a, b, x) => { const t = Math.max(0,Math.min(1,(x-a)/(b-a))); retur
 const range = (n, f) => Array.from({ length: n+1 }, (_, i) => f(i/n));
 
 // Between the centreline (0) and the edge (1): how far out, how far forward (or back) and how far down.
+// A car may have its own (across).
 const ACROSS = [[0,0,0],[.40,.07,.12],[.77,.34,.45],[1,1,1]];
 
 const key = (a, b) => a<b ? a*65536+b : b*65536+a;
 
 // Points and faces of the net's half on the side of positive z (the other mirrors it); edges to keep crisp, and how crisp.
-function netOf({ rows, tail, nose, top, crisp: sharp }) {
+function netOf({ rows, tail, nose, top, crisp: sharp, across = ACROSS }) {
   const points = [], faces = [], index = new Map(), crisp = new Map(), over = [tail.at(-1),...top,nose.at(-1)];
   const at = p => {
     const k = Math.round(p[0]*1e4)*4e8+Math.round(p[1]*1e4)*2e4+Math.round(p[2]*1e4);
@@ -155,14 +184,14 @@ function netOf({ rows, tail, nose, top, crisp: sharp }) {
   };
   const flank = (r, c) => rows[r].map(list => list[c]);
   const between = (mid, edge, j) => {
-    const [out,along,down] = ACROSS[j];
+    const [out,along,down] = across[j];
     return [mid[0]+(edge[0]-mid[0])*along,mid[1]+(edge[1]-mid[1])*down,edge[2]*out];
   };
   const grids = [
-    ["tail",rows.map((_, r) => ACROSS.map((_, j) => between(tail[r],flank(r,0),j)))],
+    ["tail",rows.map((_, r) => across.map((_, j) => between(tail[r],flank(r,0),j)))],
     ["flank",rows.map((row, r) => row[0].map((_, c) => flank(r,c)))],
-    ["top",over.map((mid, c) => ACROSS.map((_, j) => between(mid,flank(10,c),j)))],
-    ["nose",rows.map((_, r) => ACROSS.map((_, j) => between(nose[r],flank(r,8),j)))],
+    ["top",over.map((mid, c) => across.map((_, j) => between(mid,flank(10,c),j)))],
+    ["nose",rows.map((_, r) => across.map((_, j) => between(nose[r],flank(r,8),j)))],
   ];
   for (const [name,rows] of grids) {
     const ids = rows.map(row => row.map(at));
@@ -410,6 +439,24 @@ export function carBody(car, { vertex, face, indices, z: centre }) {
   const [mx,my,mz] = car.mirror;
   for (const side of [-1,1]) {
     const curve = v => Math.sign(v)*Math.abs(v)**.72;  // rounder than a box, squarer than an oval
+    if (car.wedgeMirrors) {
+      // A gloss-black wedge that tapers forwards from its flat glass, turned a little towards the car, on an arm from the
+      // door. out, up and ahead: from its middle.
+      const place = (out,up,ahead) => at([mx+.980*ahead-.199*out,my+up+.10*(.980*out+.199*ahead),mz+.980*out+.199*ahead],side);
+      const ring = (ahead,much) => {
+        const t = Math.max(0,Math.min(1,(ahead+.06)/.20));
+        return range(19,k => {
+          const a = 2*Math.PI*k*19/20, c = Math.cos(a), s = Math.sin(a), wide = .106*(1-.16*t*t)*much, round = v => Math.sign(v)*Math.abs(v)**.54;
+          return place(wide*round(c),(s>0 ? .060 : .052)*(1-.10*round(c))*(1-.42*t*t)*much*round(s),ahead);
+        });
+      };
+      sweep("gloss",[[-.062,.93],[-.056,1],[-.02,1],[.02,1],[.055,.965],[.085,.865],[.107,.70],[.120,.50],[.127,.26]].map(([ahead,much]) => ring(ahead,much)),{ soft: true });
+      sweep("gloss",range(4,t => [3.545-.080*t,.918+.092*t,.845+.110*t]).map(([x,y,z]) => range(9,k => {
+        const a = 2*Math.PI*k*9/10;
+        return at([x+.026*Math.cos(a),y+.036*Math.sin(a)*.6,z+.024*Math.sin(a)*.6],side);
+      })),{ soft: true });
+      continue;
+    }
     const oval = (x,y,z,w,h) => range(15,k => { const a = 2*Math.PI*k*15/16; return at([mx+x+w*curve(Math.cos(a)),my+y+h*curve(Math.sin(a)),mz+z],side); });
     if (car.mirrorHousing) {
       // A deep gloss-black shell, on a swept pedestal rising from below the front quarterlight.
@@ -478,11 +525,44 @@ function turbineSpokes(point, wheelVertex, indices, flat) {
   }
 }
 
+// Five arms, a slimmer one beside each: bright cut faces, wedges that broaden to the rim, on dark flanks that fall away
+// beside them; a dark plate fills what is left. at(across,along,depth) places a point of the arm that stands upright.
+function bladeSpokes(place, plate, flat) {
+  // the arm: how far along, its bright face from and to, and how far its dark side reaches
+  const arm = [[.066,-.0014,.0032,-.033],[.146,-.0036,.0058,-.0405],[.180,-.0065,.0088,-.041],[.205,-.0177,.0110,-.0412],[.257,-.0400,.0135,-.0418]];
+  const slim = [[.0715,.2490],[.1270,.2250],[.1085,.1985],[.0265,.1385],[.0290,.1740]];  // the slimmer arm's bright face
+  const side = [[.1085,.1985],[.1210,.1960],[.0560,.0620],[.0420,.0660],[.0225,.1330],[.0265,.1385]];  // and its dark side
+  const filler = [[.1240,.2260],[.1720,.1920],[.2110,.1480],[.2420,.0930],[.2150,.0800],[.1120,.0770],[.1080,.1760]];
+  const gap = [[.0125,.2570],[.0740,.2490],[.0310,.1740],[.0240,.1360],[.0060,.1380]];
+  const top = (x,y) => .8865+.0265*ease(.05,.235,Math.hypot(x,y));
+  for (let i=0; i<5; i++) {
+    const at = place(i*2*Math.PI/5), on = (x,y,drop = 0) => at(x,y,top(x,y)-drop);
+    for (let k=1; k<arm.length; k++) {
+      const [y,l,r,d] = arm[k-1], [v,m,s,e] = arm[k];
+      plate("alloy",[on(l,y),on(r,y),on(s,v),on(m,v)]);
+      if (flat) continue;
+      plate("graphite",[on(d,y,.50*(l-d)),on(l,y),on(m,v),on(e,v,.50*(m-e))]);
+      plate("graphite",[on(r,y),on(r+.003,y,.044),on(s+.003,v,.044),on(s,v)]);
+      plate("graphite",[on(d,y,.50*(l-d)),on(d-.003,y,.052),on(e-.003,v,.052),on(e,v,.50*(m-e))]);
+    }
+    plate("alloy",slim.map(([x,y]) => on(x,y)));
+    if (flat) continue;
+    const low = ([x,y],k) => on(x,y,k===0 || k===5 ? 0 : Math.min(.022,.62*(k===2 || k===3 ? .055 : .011)));
+    const shown = side.map(low);
+    plate("graphite",[shown[0],shown[1],shown[2],shown[5]]);
+    plate("graphite",[shown[5],shown[2],shown[3],shown[4]]);
+    for (const [[x,y],[u,v],drop,fall] of [[side[1],side[2],.007,.022],[side[4],side[3],.007,.022],[slim[1],side[1],0,.007],[slim[0],slim[1],0,0],[slim[4],slim[0],0,0],[side[5],slim[4],0,0]])
+      plate("graphite",[on(x,y,drop),on(u,v,fall),on(u,v,.050),on(x,y,.050)]);
+    plate("graphite",filler.map(([x,y]) => on(x,y,.0125)));
+    plate("graphite",gap.map(([x,y]) => on(x,y,.0155)));
+  }
+}
+
 // flat: the few flat faces that do for the shadow, the floor's reflection and Low.
 // Drawn for a tyre of wheelSize and scaled to the car's.
 export const wheelSize = .39;
-export function carWheels({ rearAxle, frontAxle, wheelRadius, track, aero, turbine }, { vertex, face, indices, z: centre }, flat) {
-  const segments = flat ? 32 : 64, rim = .272, out = track, size = wheelRadius/wheelSize;
+export function carWheels({ rearAxle, frontAxle, wheelRadius, track, aero, turbine, blades }, { vertex, face, indices, z: centre }, flat) {
+  const segments = flat ? 32 : 64, rim = blades ? .297 : .272, out = track, size = wheelRadius/wheelSize;
   for (const axle of [rearAxle,frontAxle]) for (const side of [-1,1]) {
     const outward = mul(Z,side);
     // The full wheel profile is drawn for the wide cars. Set it inboard for the narrower hatch,
@@ -516,6 +596,18 @@ export function carWheels({ rearAxle, frontAxle, wheelRadius, track, aero, turbi
       lathe("alloy",[.278,.946],[.262,.956],[.254,.93]);
       lathe("graphite",[.257,.92],[.24,.79],[.065,.79],[.065,.904],[.035,.935]);
       lathe("gloss",[.036,.935],[0,.938]);
+    } else if (blades && !flat) {
+      const tread = [];
+      for (let i=0; i<3; i++) tread.push([wheelSize,.705+i*.07],[wheelSize,.758+i*.07],[wheelSize-.009,.759+i*.07],[wheelSize-.009,.771+i*.07]);
+      // a lower sidewall, its shoulder rounded, round a broader rim with one bright edge
+      lathe("rubber",[0,.71],[.255,.71],[.292,.664],[.362,.66],[wheelSize-.006,.67],...tread,[wheelSize,.912]);
+      lathe("rubber",[wheelSize,.912],[wheelSize-.004,.929],[wheelSize-.013,.943],[.362,.953],[.344,.959],[.326,.959],[.308,.955],[.297,.944]);
+      lathe("alloy",[.297,.944],[.2962,.950],[.2925,.9535],[.2885,.951],[.287,.946]);
+      lathe("graphite",[.287,.946],[.277,.915],[.268,.76]);
+      lathe("graphite",[.268,.775],[.044,.775]);
+      lathe("skid",[.185,.795],[.185,.815],[.180,.818],[.103,.818]);
+      lathe("graphite",[.080,.830],[.0745,.8935],[.070,.8955],[.036,.8955]);
+      lathe("gloss",[.036,.893],[.034,.8975],[.0,.9005]);
     } else if (flat) {
       lathe("rubber",[wheelSize,.67],[wheelSize,out-.02]);
       disc("rubber",wheelSize,out-.02);
@@ -540,7 +632,14 @@ export function carWheels({ rearAxle, frontAxle, wheelRadius, track, aero, turbi
     // its edges cut back at a slant and painted, over deep painted sides.
     // The city car wears five broad, swept aero blades in the same rim.
     const steps = flat ? 2 : 9;
-    if (turbine) turbineSpokes(point,wheelVertex,indices,flat);
+    if (blades) {
+      // (its own drawing is of a wheel of .3513 m)
+      const scale = wheelSize/.3513, facing = (finish, points) => {
+        const n = cross(sub(points[1],points[0]),sub(points[2],points[0]));
+        plate(finish,points,Math.abs(dot(unit(n),outward))>.05 && dot(n,outward)<0 ? mul(n,-1) : n);
+      };
+      bladeSpokes(turn => (x,y,d) => point(Math.PI/2-turn-Math.atan2(x,y),scale*Math.hypot(x,y),d+.025),facing,flat);
+    } else if (turbine) turbineSpokes(point,wheelVertex,indices,flat);
     else for (let i=0; i<5; i++) for (const way of aero ? [1] : [-1,1]) {
       const mid = i*2*Math.PI/5+.31;
       const rows = range(steps,t => {
@@ -565,9 +664,9 @@ export function carWheels({ rearAxle, frontAxle, wheelRadius, track, aero, turbi
     }
     // The bolts, set in the hub; the brake caliper, behind the blades.
     if (!flat) {
-      const bolts = turbine ? 6 : 5;
+      const bolts = turbine ? 6 : 5, boltsAt = blades ? .899 : .921;
       for (let i=0; i<bolts; i++) {
-        const a = i*2*Math.PI/bolts+.31+Math.PI/bolts, c = point(a,.056,.921);
+        const a = i*2*Math.PI/bolts+.31+Math.PI/bolts, c = point(a,.056,boltsAt);
         plate("skid",Array.from({ length: 6 }, (_, k) => add(c,[.0066*Math.cos(k*Math.PI/3),.0066*Math.sin(k*Math.PI/3),0])),outward);
       }
       const arc = range(10,t => {
