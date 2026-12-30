@@ -982,7 +982,7 @@ export class EnergyFlowCard extends HTMLElement {
       const battery = kind === "battery", grid = kind === "grid";
       const color = kind === "home" ? (this.light ? "#b45213" : "#ff9f66") :
         grid ? themed(this.view.cfg, "grid", "color") : part.color;
-      parts.push({ id, kind, power, level, color, name: part.name, invert: !!part.invert, soc: part.soc,
+      parts.push({ id, kind, power, level, color, capacity: battery ? this.capacityOf(id) : null, name: part.name, invert: !!part.invert, soc: part.soc,
         forecast: kind === "solar" && !!part.arrays.length,
         entity: battery ? part.power : part.entity, plus: battery ? part.discharge : grid ? part.import : null,
         minus: battery ? part.charge : grid ? part.export : null });

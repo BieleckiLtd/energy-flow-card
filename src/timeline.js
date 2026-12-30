@@ -158,6 +158,7 @@ svg.trace { position:absolute; inset:0; width:100%; height:100%; overflow:visibl
 .low { transform:translateY(calc(var(--h) - var(--p) - 1em - min(.55em,(var(--box)*var(--down) - 1em)/2))) }
 .key { margin-left:.6em }
 .key::before { content:""; display:inline-block; width:1.15em; margin-right:.35em; vertical-align:middle; border-top:1.6px dashed var(--forecast) }
+.key.level::before { border-color:var(--tone) }
 .key.clouds::before { border-top:1.5px solid currentColor; opacity:.6 }
 .key.buy::before { border-color:var(--quiet) }
 .key.sell::before { border-color:var(--green) }
@@ -272,6 +273,47 @@ export function dailyTotals(points, end) {
     peak = Math.max(peak, Math.abs(v));
   }
   return { pos, neg, peak };
+}
+
+// The mean of a reading over the last half a minute. `samples`, [seconds, value], stays from one call to the next.
+const DAILY_RECENT = 30;
+export function dailyRecent(samples, now, value) {
+  samples.push([now, value]);
+  while (samples[0][0] < now - DAILY_RECENT) samples.shift();
+  const span = now - samples[0][0];
+  const sum = samples.reduce((all, [t, v], i) => i ? all + (v + samples[i - 1][1]) / 2 * (t - samples[i - 1][0]) : 0, 0);
+  return span > 0 ? sum / span : value;
+}
+
+// How a battery's charge level moves at `watts` (+ gives out), in % an hour, or null where nothing tells. A level
+// falls faster than the power alone explains: the inverter takes its share too, idle ones as well. What that comes to
+// is in the history (`power` and `levels`, five minutes apart), from when the battery did the same as now.
+export function dailyDrain(power, levels, watts, kwh) {
+  const does = v => Math.abs(v) < 25 ? 0 : Math.sign(v), now = does(watts), by = new Map(power);
+  let hours = 0, energy = 0, drop = 0;
+  levels.forEach(([t, level], i) => {
+    const next = levels[i + 1], a = by.get(t), b = by.get(next?.[0]);
+    if (!next || next[0] - t !== POPUP_BUCKET_S || !Number.isFinite(a) || !Number.isFinite(b) || does(a) !== now || does(b) !== now) return;
+    hours += POPUP_BUCKET_S / 3600;
+    energy += (a + b) / 2 * POPUP_BUCKET_S / 3600;
+    drop += level - next[1];
+  });
+  const whole = kwh > 0 ? kwh * 10 : null;  // Wh in one per cent
+  const seen = now && drop * now >= 2 ? energy / drop : null;  // and what one took, all in all
+  if (whole && now >= 0) {
+    const lost = hours >= 1 ? dailyClamp((drop * whole - energy) / hours, 0, 150 + Math.abs(energy / hours) / 4) : 0;
+    return -Math.max(0, watts + lost) / whole;
+  }
+  if (!now) return 0;
+  const each = whole && seen ? dailyClamp(seen, whole * .9, whole * 1.5) : seen || whole;
+  return each ? -watts / each : null;
+}
+
+// The level from now to the day's end at that rate: it ends where the battery is empty, and a full one stays full.
+export function dailyAhead(now, level, rate, end) {
+  const spent = rate ? now + ((rate < 0 ? 0 : 100) - level) / rate * 3600 : end;
+  if (spent >= end) return [[now, level], [end, level + rate * (end - now) / 3600]];
+  return rate < 0 ? [[now, level], [spent, 0]] : [[now, level], [spent, 100], [end, 100]];
 }
 
 // Match the house's power balance when there is no dedicated home meter.
@@ -399,6 +441,8 @@ function dailyPlot(row, page, index) {
   }
   area += filledPath(run, zero, tenths);
   const curve = smoothPath(expected.map(([t, v]) => [x(t), y(v)]));
+  const ahead = Number.isFinite(row.rate) && Number.isFinite(live) ?
+    "M" + dailyAhead(page.now, live, row.rate, end).map(([t, v]) => x(t) + " " + y(v)).join("L") : "";
   const clouds = solar ? smoothPath(dailyWithin(forecast.sky, start, end).map(([t, c]) => [x(t), 100 - c])) : "";
   // What a kWh costs and earns, hour by hour, over the grid's own trace.
   const prices = kind === "grid" ? row.prices : null, priceY = row.priceY = prices && dailyPriceScale(prices, row.words);
@@ -406,7 +450,7 @@ function dailyPlot(row, page, index) {
   const tariff = prices ? [["buy", "var(--quiet)"], ["sell", "var(--green)"]].filter(([side]) => prices[side]?.length) : [];
   const [upper, lower] = (dailySides[kind] || ["", ""]).map(s => s && `<i>${say(s)}</i>`);
   const up = `--up:${zero / 100 || 1}`;
-  const keys = (curve ? `<i class="key">${say("Forecast")}</i>` : "") + (clouds ? `<i class="key clouds">${say("Cloud cover")}</i>` : "") +
+  const keys = (curve || ahead ? `<i class="key${ahead ? " level" : ""}">${say("Forecast")}</i>` : "") + (clouds ? `<i class="key clouds">${say("Cloud cover")}</i>` : "") +
     tariff.map(([side], i) => `<i class="key ${side}"><span>${say(side === "buy" ? "Import rate" : "Export rate")}</span><span class="short">${i < tariff.length - 1 ? "" : say("Rate")}</span></i>`).join("");
   let hours = "", quarters = "";
   for (let t = start + 3600; t < end; t += 3600) {
@@ -424,6 +468,7 @@ function dailyPlot(row, page, index) {
         ${clouds ? `<path d="${clouds}" stroke="currentColor" opacity=".32"/>` : ""}</g>
       ${area ? `<path d="${area}" fill="url(#${id}fill)"/>` : ""}
       ${curve ? `<path d="${curve}" stroke="var(--forecast)" stroke-width="1.6" stroke-dasharray="4 3" opacity=".86"/>` : ""}
+      ${ahead ? `<path class="ahead" d="${ahead}" stroke="${tone}" stroke-width="1.6" stroke-dasharray="4 3" opacity=".86"/>` : ""}
       ${tariff.length ? `<g class="extra">${tariff.map(([side, ink]) => `<path d="${steps(prices[side])}" stroke="${ink}" stroke-width="1.6" stroke-dasharray="4 3" stroke-opacity=".9" style="stroke-linecap:butt"/>`).join("")}</g>` : ""}
       ${trace ? `<path d="${trace}" stroke="url(#${id}line)" stroke-width="1.45"/>` : ""}
     </g></svg>
@@ -448,6 +493,7 @@ export class DailyTimeline {
     this.head = this.root.querySelector("header");
     this.cache = new Map();
     this.costs = new Map();  // each day's prices
+    this.recent = new Map();  // each battery's power in the last half a minute
     this.offset = 0;
     this.today = popToday();
     [this.prev, this.day, this.next] = this.head.children;
@@ -479,6 +525,7 @@ export class DailyTimeline {
 
   // Parts arrive in display order. A charge level follows its own power trace.
   // `behind` gives the colour [r, g, b] behind a box of the window, or null where it is not known (view.behind).
+  // `capacity`: what a battery holds in kWh, where it is known, for the forecast of its charge level.
   // `prices` reads a day's prices for the grid's chart: createPrices() in prices.js, or null.
   update(parts, weather, { light = false, hour12 = null, prices = null, locale = theLocale(), behind = null } = {}) {
     this.speak(locale);
@@ -488,8 +535,8 @@ export class DailyTimeline {
       this.prices = prices;
       this.costs.clear();
     }
-    const rows = [], live = {};
-    for (const { id, kind, name, color, entity, plus, minus, invert, power, soc, level, derived, forecast } of parts) {
+    const rows = [], live = {}, pace = {}, now = Date.now() / 1000;
+    for (const { id, kind, name, color, entity, plus, minus, invert, power, soc, level, capacity, derived, forecast } of parts) {
       if (entity || plus || minus || derived || forecast) {
         rows.push({ id, kind, name, color, entity, plus, minus, invert, derived });
         live[id] = power;
@@ -498,12 +545,17 @@ export class DailyTimeline {
         const key = id + "-soc";
         rows.push({ id: key, kind: "soc", name: entity || plus || minus ? "" : name, title: say("{name} charge level", { name }), color, entity: soc });
         live[key] = level;
+        if (kind === "battery" && Number.isFinite(power)) {
+          if (!this.recent.has(id)) this.recent.set(id, []);
+          pace[key] = { id, capacity, watts: dailyRecent(this.recent.get(id), now, power) };
+        }
       }
     }
     const home = rows.find(r => r.derived);
     if (home) live[home.id] ??= dailyHome(rows.filter(r => r.kind !== "soc" && r !== home), id => live[id]);
     this.host.classList.toggle("light", light);
     this.live = live;
+    this.pace = pace;
     this.weather = weather;
     const key = JSON.stringify([rows, hour12, locale.key]);
     if (key !== this.key || this.today !== popToday()) {
@@ -550,6 +602,8 @@ export class DailyTimeline {
     this.request(this.page);
     this.price(this.page);
     this.paint(this.page);
+    // Yesterday tells the charge levels' forecast how fast they move. It waits for today's charts.
+    if (!this.offset && this.cache.get(this.page.start)?.until && this.rows.some(r => r.kind === "soc")) this.request(this.span(-1));
     if (this.offset < 0 && this.can(this.offset - 1)) {  // ready for the next step back
       this.request(this.span(this.offset - 1));
       this.price(this.span(this.offset - 1));
@@ -885,11 +939,13 @@ export class DailyTimeline {
       const live = !offset && Number.isFinite(this.live[spec.id]) ? this.live[spec.id] : null;
       const minute = offset ? 0 : Math.floor(page.now / 60);
       const prices = spec.kind === "grid" && this.prices && this.costs.get(start)?.data || null;
-      if (row.y && row.points === points && row.live === live && row.minute === minute && row.error === entry?.error && row.prices === prices &&
+      const rate = offset || spec.kind !== "soc" ? null : this.rate(spec.id);
+      if (row.y && row.points === points && row.live === live && row.rate === rate && row.minute === minute && row.error === entry?.error && row.prices === prices &&
         (spec.kind !== "solar" || page.forecastKey === forecastKey)) continue;
       changed = true;
       row.error = entry?.error;
       row.live = live;
+      row.rate = rate;
       row.minute = minute;
       row.points = points;
       row.prices = prices;
@@ -908,6 +964,15 @@ export class DailyTimeline {
     page.forecastKey = forecastKey;
     page.painted = true;
     if (changed || page.el.classList.contains("holding")) this.indicate(page, this.inspect);
+  }
+
+  // How today's charge level moves from here, by the battery's last half a minute, in tenths of a per cent an hour.
+  rate(key) {
+    const { id, capacity, watts } = this.pace[key] || {};
+    if (!id) return null;
+    const days = [-1, 0].map(offset => this.cache.get(this.span(offset).start)?.series || {});
+    const rate = dailyDrain(days.flatMap(d => d[id] || []), days.flatMap(d => d[key] || []), watts, capacity);
+    return rate === null ? null : Math.round(rate * 10) / 10;
   }
 
   indicate(page, at) {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dailyAt, dailyScale, dailyTotals, dailyHaHistory, dailyHeights, dailyReading, dailySpring, dailyWithin } from "../src/timeline.js";
+import { dailyAhead, dailyAt, dailyDrain, dailyRecent, dailyScale, dailyTotals, dailyHaHistory, dailyHeights, dailyReading, dailySpring, dailyWithin } from "../src/timeline.js";
 
 test("energy keeps import and export separate and counts only the elapsed part of the last bucket", () => {
   const points = [[0, 1200], [300, -2400], [900, 2400]];
@@ -124,4 +124,48 @@ test("the weather's hours stay inside the day drawn, also when the home's day st
   assert.deepEqual([own[0], own.at(-1)], [[0, 0], [24 * H, 92]]);
   assert.deepEqual(dailyWithin([[-H, 10], [H, 30], [2 * H, null]], 0, 24 * H), [[0, 20], [H, 30]]);  // cut between two hours
   assert.deepEqual(dailyWithin([], 0, 24 * H), []);
+});
+
+test("a battery's power counts for the last half a minute only", () => {
+  const samples = [];
+  assert.equal(dailyRecent(samples, 1000, 400), 400);
+  assert.equal(dailyRecent(samples, 1010, 600), 500);
+  assert.equal(dailyRecent(samples, 1030, 600), (10 * 500 + 20 * 600) / 30);
+  assert.equal(dailyRecent(samples, 1035, 600), 600);  // the 400 W are gone
+  assert.equal(dailyRecent(samples, 2000, -900), -900);  // nobody was looking for a while
+  assert.equal(samples.length, 1);
+});
+
+test("a charge level's forecast goes by the power, and by what the history says is lost on the way", () => {
+  const day = (watts, perHour, from = 50, hours = 4) => Array.from({ length: hours * 12 + 1 }, (_, i) => i).reduce((all, i) => {
+    all.power.push([300 * i, watts]);
+    all.levels.push([300 * i, from + perHour * i / 12]);
+    return all;
+  }, { power: [], levels: [] });
+  const near = (a, b) => assert.ok(Math.abs(a - b) < .02, `${a} is not ${b}`);
+  near(dailyDrain([], [], 1350, 13.5), -10);
+  near(dailyDrain([], [], -1350, 13.5), 10);
+  assert.equal(dailyDrain([], [], 500, null), null);  // nothing to go by
+  // 500 W and 4.5 % an hour out of 13.5 kWh: 107 W more than the meter sees, at any power.
+  const out = day(500, -4.5);
+  near(dailyDrain(out.power, out.levels, 500, 13.5), -4.5);
+  near(dailyDrain(out.power, out.levels, 3000, 13.5), -(3000 + 107.5) / 135);
+  near(dailyDrain(out.power, out.levels, 500, null), -4.5);
+  near(dailyDrain(out.power, out.levels, -1350, 13.5), 10);  // charging is not judged by it
+  const full = day(-5000, 32, 5, 2);
+  near(dailyDrain(full.power, full.levels, -2500, 13.5), 16);
+  const idle = day(-8, -.4);
+  near(dailyDrain(idle.power, idle.levels, -8, 14.3), -.4);
+  near(dailyDrain([], [], 0, 13.5), 0);
+  // A BMS that corrects its level by half is no loss.
+  const jump = day(300, -20);
+  assert.ok(dailyDrain(jump.power, jump.levels, 300, 13.5) > -4);
+});
+
+test("the forecast ends at the day's end, or where the battery is empty; a full one stays full", () => {
+  assert.deepEqual(dailyAhead(0, 50, -5, 7200), [[0, 50], [7200, 40]]);
+  assert.deepEqual(dailyAhead(0, 5, -5, 7200), [[0, 5], [3600, 0]]);
+  assert.deepEqual(dailyAhead(0, 90, 10, 7200), [[0, 90], [3600, 100], [7200, 100]]);
+  assert.deepEqual(dailyAhead(0, 30, 0, 7200), [[0, 30], [7200, 30]]);
+  assert.deepEqual(dailyAhead(0, 0, -5, 7200), [[0, 0], [0, 0]]);
 });
