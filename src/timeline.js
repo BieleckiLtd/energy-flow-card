@@ -309,11 +309,53 @@ export function dailyDrain(power, levels, watts, kwh) {
   return each ? -watts / each : null;
 }
 
-// The level from now to the day's end at that rate: it ends where the battery is empty, and a full one stays full.
-export function dailyAhead(now, level, rate, end) {
-  const spent = rate ? now + ((rate < 0 ? 0 : 100) - level) / rate * 3600 : end;
-  if (spent >= end) return [[now, level], [end, level + rate * (end - now) / 3600]];
-  return rate < 0 ? [[now, level], [spent, 0]] : [[now, level], [spent, 100], [end, 100]];
+// What a charge level usually does at each time of the day: its change over every five minutes from midnight, the mean
+// of the days whose midnights are `starts`. Null where there is no history of it.
+const DAILY_WEEK = 7;
+export function dailyUsual(levels, starts) {
+  const at = new Map(levels), slots = 86400 / POPUP_BUCKET_S;
+  let any = false;
+  const usual = Array.from({ length: slots }, (_, i) => {
+    const moves = starts.map(t => at.get(t + (i + 1) * POPUP_BUCKET_S) - at.get(t + i * POPUP_BUCKET_S))
+      .filter(v => Math.abs(v) < 10);  // more than that is a BMS correcting itself
+    any ||= moves.length > 0;
+    return moves.length ? moves.reduce((a, b) => a + b, 0) / moves.length : 0;
+  });
+  return any ? usual : null;
+}
+
+// When the cheap hours that `now` is in are over, by the day's import rates [from, to, price]; null outside them.
+export function dailyCheapUntil(rows, now) {
+  const prices = (rows || []).map(r => r[2]), low = Math.min(...prices);
+  let i = (rows || []).findIndex(([a, b, price]) => now >= a && now < b && price === low);
+  if (i < 0 || Math.max(...prices) === low) return null;
+  while (rows[i + 1]?.[0] === rows[i][1] && rows[i + 1][2] === low) i++;
+  return rows[i][1];
+}
+
+// The charge level from now to the day's end. It sets off at `rate` (% an hour) and within an hour or so turns into what
+// is `usual` at that time. Charging in the cheap hours goes on until they are over, or until the battery is full, and
+// says nothing about the time after them. The line ends where the battery stays empty.
+export function dailyAhead({ now, level, rate, start, end, usual = null, until = null }) {
+  const points = [[now, level]];
+  for (let t = now, v = level; t < end;) {
+    const slot = Math.floor((t - start) / POPUP_BUCKET_S), next = Math.min(end, start + (slot + 1) * POPUP_BUCKET_S);
+    const own = until && t >= until ? 0 : !usual || (until && rate > 0) ? 1 : Math.exp((now - t) / 3600);
+    const often = (usual?.[slot] || 0) * 3600 / POPUP_BUCKET_S;
+    v = dailyClamp(v + (own * rate + (1 - own) * often) * (next - t) / 3600, 0, 100);
+    points.push([t = next, v]);
+  }
+  while (points.length > 2 && !points.at(-1)[1] && !points.at(-2)[1]) points.pop();
+  return points;
+}
+
+// A line's value at `ts`, between the two points beside it; null past its ends.
+export function dailyBetween(points, ts) {
+  const i = (points || []).findIndex(p => p[0] >= ts);
+  if (i < 0 || (!i && points[0][0] > ts)) return null;
+  if (!i) return points[0][1];
+  const [[a, v], [b, w]] = [points[i - 1], points[i]];
+  return v + (w - v) * (ts - a) / (b - a);
 }
 
 // Match the house's power balance when there is no dedicated home meter.
@@ -441,8 +483,9 @@ function dailyPlot(row, page, index) {
   }
   area += filledPath(run, zero, tenths);
   const curve = smoothPath(expected.map(([t, v]) => [x(t), y(v)]));
-  const ahead = Number.isFinite(row.rate) && Number.isFinite(live) ?
-    "M" + dailyAhead(page.now, live, row.rate, end).map(([t, v]) => x(t) + " " + y(v)).join("L") : "";
+  row.ahead = Number.isFinite(row.rate) && Number.isFinite(live) ?
+    dailyAhead({ now: page.now, level: live, rate: row.rate, start, end, usual: row.usual, until: row.until }) : null;
+  const ahead = row.ahead ? "M" + row.ahead.map(([t, v]) => x(t) + " " + y(v)).join("L") : "";
   const clouds = solar ? smoothPath(dailyWithin(forecast.sky, start, end).map(([t, c]) => [x(t), 100 - c])) : "";
   // What a kWh costs and earns, hour by hour, over the grid's own trace.
   const prices = kind === "grid" ? row.prices : null, priceY = row.priceY = prices && dailyPriceScale(prices, row.words);
@@ -494,6 +537,7 @@ export class DailyTimeline {
     this.cache = new Map();
     this.costs = new Map();  // each day's prices
     this.recent = new Map();  // each battery's power in the last half a minute
+    this.week = { at: 0 };  // what the batteries usually do
     this.offset = 0;
     this.today = popToday();
     [this.prev, this.day, this.next] = this.head.children;
@@ -543,7 +587,7 @@ export class DailyTimeline {
       }
       if (soc) {
         const key = id + "-soc";
-        rows.push({ id: key, kind: "soc", name: entity || plus || minus ? "" : name, title: say("{name} charge level", { name }), color, entity: soc });
+        rows.push({ id: key, kind: "soc", name: entity || plus || minus ? "" : name, title: say("{name} charge level", { name }), color, entity: soc, battery: kind === "battery" });
         live[key] = level;
         if (kind === "battery" && Number.isFinite(power)) {
           if (!this.recent.has(id)) this.recent.set(id, []);
@@ -565,6 +609,7 @@ export class DailyTimeline {
       this.rows = rows;
       this.today = popToday();
       this.cache.clear();
+      this.week = { at: 0 };
       this.offset = 0;
       this.page = null;
       if (!rows.some(r => r.id === this.active)) this.active = null;
@@ -603,7 +648,10 @@ export class DailyTimeline {
     this.price(this.page);
     this.paint(this.page);
     // Yesterday tells the charge levels' forecast how fast they move. It waits for today's charts.
-    if (!this.offset && this.cache.get(this.page.start)?.until && this.rows.some(r => r.kind === "soc")) this.request(this.span(-1));
+    if (!this.offset && this.cache.get(this.page.start)?.until && this.rows.some(r => r.battery)) {
+      this.request(this.span(-1));
+      this.habits();
+    }
     if (this.offset < 0 && this.can(this.offset - 1)) {  // ready for the next step back
       this.request(this.span(this.offset - 1));
       this.price(this.span(this.offset - 1));
@@ -638,6 +686,22 @@ export class DailyTimeline {
       entry.at = Date.now();
       if (this.cache.get(start) !== entry || this.drag || this.moving || this.page?.frame) return;
       if (this.page?.start === start) this.paint(this.page);
+    });
+  }
+
+  // The charge levels of the last week, once a day.
+  habits() {
+    const { week } = this, rows = this.rows.filter(r => r.battery);
+    if (week.pending || week.usual || Date.now() - week.at < 60000) return;
+    const starts = Array.from({ length: DAILY_WEEK }, (_, i) => popAddDays(this.today, i - DAILY_WEEK) / 1000);
+    week.pending = true;
+    Promise.resolve().then(() => this.load(rows, starts[0], this.today / 1000)).then(series => {
+      week.usual = Object.fromEntries(rows.map(r => [r.id, dailyUsual(series[r.id] || [], starts)]));
+    }).catch(() => {}).finally(() => {
+      week.pending = false;
+      week.at = Date.now();
+      if (this.week !== week || this.destroyed || this.drag || this.moving || this.page?.frame) return;
+      if (this.page && !this.page.offset) this.paint(this.page);
     });
   }
 
@@ -939,13 +1003,17 @@ export class DailyTimeline {
       const live = !offset && Number.isFinite(this.live[spec.id]) ? this.live[spec.id] : null;
       const minute = offset ? 0 : Math.floor(page.now / 60);
       const prices = spec.kind === "grid" && this.prices && this.costs.get(start)?.data || null;
-      const rate = offset || spec.kind !== "soc" ? null : this.rate(spec.id);
-      if (row.y && row.points === points && row.live === live && row.rate === rate && row.minute === minute && row.error === entry?.error && row.prices === prices &&
+      const rate = offset || !spec.battery ? null : this.rate(spec.id);
+      const usual = rate === null ? null : this.week.usual?.[spec.id] || null;
+      const until = rate === null ? null : dailyCheapUntil(this.costs.get(start)?.data?.buy, page.now);
+      if (row.y && row.points === points && row.live === live && row.rate === rate && row.usual === usual && row.until === until && row.minute === minute && row.error === entry?.error && row.prices === prices &&
         (spec.kind !== "solar" || page.forecastKey === forecastKey)) continue;
       changed = true;
       row.error = entry?.error;
       row.live = live;
       row.rate = rate;
+      row.usual = usual;
+      row.until = until;
       row.minute = minute;
       row.points = points;
       row.prices = prices;
@@ -998,19 +1066,21 @@ export class DailyTimeline {
     for (const row of page.rows) {
       const { spec, dot, points } = row;
       let value = row.live;
-      if (held) {
+      const coming = held && !offset && ts > page.now;  // only what is forecast has a reading there
+      if (coming) value = spec.kind === "solar" ? dailyBetween(forecast.pts, ts) ?? dailyAt(forecast.pts, ts, 3600) : dailyBetween(row.ahead, ts);
+      else if (held) {
         // Today's trace ends in the live reading: saved history is always some minutes behind it.
         const series = future ? forecast.pts : value === null ? points : [...points, [page.now, value]];
         value = dailyAt(series, ts, future ? 3600 : 300);
       }
       // Without a live reading the last saved one stands for now.
-      if (value === null && !offset && points.length && ts >= points.at(-1)[0] && ts - points.at(-1)[0] < 600) value = points.at(-1)[1];
+      if (value === null && !coming && !offset && points.length && ts >= points.at(-1)[0] && ts - points.at(-1)[0] < 600) value = points.at(-1)[1];
       const known = Number.isFinite(value);
       dot.hidden = !known || !show;
       if (!dot.hidden) {
         row.mark = [pos, row.y(value)];
         this.scale(page, row);
-        dot.style.setProperty("--dot", value < 0 ? row.negative : "var(--tone)");
+        dot.style.setProperty("--dot", value < 0 ? row.negative : coming && spec.kind === "solar" ? "var(--forecast)" : "var(--tone)");
       }
       if (future) {
         page.el.querySelector(".topline b").textContent = held ? (known ? dailyWatts(value) : "–") :
@@ -1022,7 +1092,7 @@ export class DailyTimeline {
       if (row.value.textContent !== text) row.value.textContent = text;
       const current = !held ? row.reading : known && dailySigned(spec.kind) ? dailyWatts(value) : text;
       if (row.big.textContent !== current) row.big.textContent = current;
-      const details = held ? (dailySigned(spec.kind) && (known || !row.prices) ? [dailyDirection(spec.kind, value)] : []) : row.details;
+      const details = coming ? known ? [say("Forecast")] : [] : held ? (dailySigned(spec.kind) && (known || !row.prices) ? [dailyDirection(spec.kind, value)] : []) : row.details;
       let markup = details.map(s => `<span>${popEsc(s)}</span>`).join("");
       for (const [i, side] of ["buy", "sell"].entries()) {
         const tag = row.tags[i], price = held && tag ? dailyPriceAt(row.prices?.[side], ts) : undefined;
@@ -1213,7 +1283,7 @@ export class DailyTimeline {
       const { start, end, offset, axis } = this.page;
       const rect = axis.getBoundingClientRect();
       const t = start + Math.round((x - rect.left) / rect.width * (end - start) / 300) * 300;
-      const ahead = offset || this.page.rows.some(r => r.prices && r.spec.id === this.drag?.key);  // the day's prices are known to its end
+      const ahead = offset || this.page.forecast?.pts.length || this.page.rows.some(r => r.prices || r.ahead);  // known to the day's end
       const next = dailyClamp(t, start, ahead ? end - 300 : Date.now() / 1000);
       if (next === this.inspect) return;
       this.inspect = next;

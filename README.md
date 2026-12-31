@@ -107,7 +107,7 @@ The average goes by capacity, so a large battery counts for more than a small on
 
 Enable `daily_charts: true` (or **Daily charts** in the top-right `⚙` menu) to show 5-minute Home Assistant recorder history beside the house on wide panels and below it on narrow cards. Tap a row to expand, hold and drag to scrub all rows together, use arrows or swipe to change day (swipe left on Solar for tomorrow's forecast), or tap the date for a calendar. Home Assistant keeps 10 days of history unless `purge_keep_days` is higher. Extra packs (`battery3`, `battery4`, etc.) work here in YAML; only batteries 1 and 2 appear on the house.
 
-A dashed line carries each battery's charge on from now to the end of the day, at its power of the last 30 seconds. It ends where the battery would be empty. What the inverter takes for itself is learned from today's and yesterday's history, best with the battery's `capacity` set.
+A dashed line carries each battery's charge on from now to the end of the day. It sets off at the battery's power of the last 30 seconds and within an hour or so turns into what the battery usually does at that time, by its last 7 days. Charging in the cheap hours of your [`prices`](#energy-prices) goes on until they are over or the battery is full. What the inverter takes for itself is learned from today's and yesterday's history, best with the battery's `capacity` set. Hold a chart and drag past now to read the forecast.
 
 ### Energy prices
 

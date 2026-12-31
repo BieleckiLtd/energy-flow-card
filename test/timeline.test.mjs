@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { dailyAhead, dailyAt, dailyDrain, dailyRecent, dailyScale, dailyTotals, dailyHaHistory, dailyHeights, dailyReading, dailySpring, dailyWithin } from "../src/timeline.js";
+import { dailyAhead, dailyAt, dailyBetween, dailyCheapUntil, dailyDrain, dailyRecent, dailyUsual, dailyScale, dailyTotals, dailyHaHistory, dailyHeights, dailyReading, dailySpring, dailyWithin } from "../src/timeline.js";
 
 test("energy keeps import and export separate and counts only the elapsed part of the last bucket", () => {
   const points = [[0, 1200], [300, -2400], [900, 2400]];
@@ -162,10 +162,57 @@ test("a charge level's forecast goes by the power, and by what the history says 
   assert.ok(dailyDrain(jump.power, jump.levels, 300, 13.5) > -4);
 });
 
-test("the forecast ends at the day's end, or where the battery is empty; a full one stays full", () => {
-  assert.deepEqual(dailyAhead(0, 50, -5, 7200), [[0, 50], [7200, 40]]);
-  assert.deepEqual(dailyAhead(0, 5, -5, 7200), [[0, 5], [3600, 0]]);
-  assert.deepEqual(dailyAhead(0, 90, 10, 7200), [[0, 90], [3600, 100], [7200, 100]]);
-  assert.deepEqual(dailyAhead(0, 30, 0, 7200), [[0, 30], [7200, 30]]);
-  assert.deepEqual(dailyAhead(0, 0, -5, 7200), [[0, 0], [0, 0]]);
+test("the forecast sets off at the present pace and turns into what is usual at each time of the day", () => {
+  const noon = 43200, end = 86400, last = p => p.at(-1), day = v => Array(288).fill(v / 12);
+  const go = more => dailyAhead({ now: noon, level: 50, rate: -5, start: 0, end, ...more });
+  assert.ok(Math.abs(last(go({}))[1]) < 1e-9);  // nothing usual is known: the pace alone, here 60 % in 12 h
+  assert.ok(Math.abs(last(go({}))[0] - (noon + 36000)) <= 300);  // and the line ends where the battery is empty
+  const eased = go({ usual: day(-1) });
+  assert.ok(Math.abs(dailyBetween(eased, noon + 300) - (50 - 5 / 12)) < .05, "as fast as now at first");
+  assert.ok(Math.abs(last(eased)[1] - (50 - 12 - 4)) < .3, `${last(eased)}`);  // 4 % an hour more for about an hour
+  assert.equal(last(eased)[0], end);
+  assert.equal(last(go({ rate: 0 }))[1], 50);
+  assert.equal(last(go({ level: 99, rate: 5 }))[1], 100);  // a full one stays full
+});
+
+test("charging in the cheap hours stops when they do, and what follows is the usual day", () => {
+  const usual = Array.from({ length: 288 }, (_, i) => i < 72 ? 3 / 12 : i < 204 ? 0 : -2 / 12);  // rests from 6 to 17
+  const line = (level, rate) => dailyAhead({ now: 1800, level, rate, start: 0, end: 86400, usual, until: 21600 });
+  const slow = line(24, 3.4);
+  assert.ok(Math.abs(dailyBetween(slow, 21600) - (24 + 5.5 * 3.4)) < .01);
+  assert.ok(Math.abs(dailyBetween(slow, 61200) - (24 + 5.5 * 3.4)) < .01, "not a bit more after six");
+  assert.ok(Math.abs(slow.at(-1)[1] - (24 + 5.5 * 3.4 - 14)) < .01);
+  const quick = line(20, 32);
+  assert.equal(dailyBetween(quick, 14400), 100);
+  assert.ok(Math.abs(quick.at(-1)[1] - 86) < .01);
+});
+
+test("the usual day is the mean of the days before, without gaps and leaps", () => {
+  const starts = [0, 86400, 172800];
+  const levels = starts.flatMap((s, d) => Array.from({ length: 288 }, (_, i) => [s + 300 * i, d === 2 && i > 100 ? 90 : 50 + (d + 1) * i / 100]));
+  const usual = dailyUsual(levels, starts);
+  assert.equal(usual.length, 288);
+  assert.ok(Math.abs(usual[10] - .02) < 1e-9);
+  assert.ok(Math.abs(usual[100] - .015) < 1e-9);  // the third day leaps there
+  assert.equal(dailyUsual([], starts), null);
+});
+
+test("the cheap hours end where the day's lowest import rate does", () => {
+  const tou = [[0, 21600, .06], [21600, 86400, .27]], hourly = [[0, 3600, .06], [3600, 7200, .06], [7200, 10800, .2], [10800, 14400, .06]];
+  assert.equal(dailyCheapUntil(tou, 1800), 21600);
+  assert.equal(dailyCheapUntil(tou, 21600), null);
+  assert.equal(dailyCheapUntil(hourly, 100), 7200);
+  assert.equal(dailyCheapUntil(hourly, 11000), 14400);
+  assert.equal(dailyCheapUntil([[0, 86400, .25]], 100), null);  // one price all day
+  for (const none of [undefined, null, []]) assert.equal(dailyCheapUntil(none, 100), null);
+});
+
+test("a held line reads the forecast between its points", () => {
+  const line = [[100, 50], [400, 40], [700, 40]];
+  assert.equal(dailyBetween(line, 250), 45);
+  assert.equal(dailyBetween(line, 100), 50);
+  assert.equal(dailyBetween(line, 700), 40);
+  assert.equal(dailyBetween(line, 50), null);
+  assert.equal(dailyBetween(line, 701), null);
+  assert.equal(dailyBetween(null, 100), null);
 });
